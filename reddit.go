@@ -162,6 +162,7 @@ func redditFetch(ctx context.Context, sub, query string, after int64) ([]redditP
 	q.Set("subreddit", sub)
 	q.Set("after", fmt.Sprint(after))
 	q.Set("limit", fmt.Sprint(redditPerRequest))
+	q.Set("sort", "asc") // les plus anciens d'abord : un curseur plafonné ne saute rien
 	if query != "" {
 		q.Set("query", query)
 	}
@@ -232,7 +233,12 @@ func redditRemoved(p redditPost) bool {
 // mis à jour (curseurs, dernière erreur) et si un relevé a bien eu lieu.
 func redditPoll(ctx context.Context, a *Account, st *SourceState, now time.Time, force bool) (items []*Item, ran bool) {
 	cfg := a.Sources.Reddit
-	if len(cfg.Subs) == 0 || (!force && !st.RedditTriedAt.IsZero() && now.Sub(st.RedditTriedAt) < cfg.every()) {
+	if len(cfg.Subs) == 0 {
+		// plus de veille Reddit : l'ancienne erreur et les curseurs n'ont plus lieu d'être
+		st.RedditError, st.RedditAfter = "", nil
+		return nil, false
+	}
+	if !force && !st.RedditTriedAt.IsZero() && now.Sub(st.RedditTriedAt) < cfg.every() {
 		return nil, false
 	}
 	st.RedditTriedAt = now
@@ -253,7 +259,7 @@ subs:
 		if !hadCursor {
 			after = now.Add(-redditFirstWindow).Unix()
 		}
-		newest := after
+		newest, cappedMin := after, int64(0) // cappedMin : plus petit maximum des requêtes pleines
 		var found []redditPost
 		for _, q := range queries {
 			posts, err := redditFetch(ctx, sub, q, after)
@@ -268,6 +274,15 @@ subs:
 					break subs
 				}
 				continue subs // ce sub reste au même curseur ; les autres continuent
+			}
+			qmax := after
+			for _, p := range posts {
+				if ts := int64(p.CreatedUTC); ts > qmax {
+					qmax = ts
+				}
+			}
+			if len(posts) >= redditPerRequest && (cappedMin == 0 || qmax < cappedMin) {
+				cappedMin = qmax
 			}
 			found = append(found, posts...)
 		}
@@ -288,6 +303,11 @@ subs:
 				it.PostedAt = time.Unix(int64(p.CreatedUTC), 0).UTC()
 			}
 			items = append(items, it)
+		}
+		if cappedMin > 0 {
+			// une requête a rendu sa page pleine : le curseur ne dépasse pas son dernier fil,
+			// le reste sera relevé au passage suivant (dédoublonné par URL)
+			newest = cappedMin
 		}
 		st.RedditAfter[key] = newest
 	}

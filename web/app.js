@@ -1421,7 +1421,7 @@ function sourcesBox(a) {
     <div class="hint">Lecture seule via l'archive publique Arctic Shift, une fois toutes les 2 h : le studio n'appelle jamais Reddit. Vide : pas de veille Reddit.
       <a href="#" data-act="reddit-prefill">Proposer les subs conseillés</a> (appliqués seulement à l'enregistrement).</div>
     <label class="l">Reddit : mots-clés facultatifs (un par ligne)</label><textarea data-src="redditKeywords" rows="2">${esc((rd.keywords || []).join("\n"))}</textarea>
-    <label class="toggle" style="margin-top:14px"><input type="checkbox" data-src="redditWarmup" ${rd.warmup === false ? "" : "checked"}><span class="sw"></span>Réchauffement actif (ni lien ni mention du produit dans les réponses)</label>
+    <label class="toggle" style="margin-top:14px"><input type="checkbox" data-src="redditWarmup" ${rd.warmup === false ? "" : "checked"}><span class="sw"></span>Réchauffement actif (aucune mention de KinFlux ni aucun lien dans les réponses)</label>
     <label class="l">Méthode de récupération (consignes libres)</label><textarea data-src="method" rows="3" placeholder="Ex. : garde les annonces officielles et les retours d'expérience chiffrés, ignore les rumeurs.">${esc(src.method || "")}</textarea>
     <div class="hint">Transmise à l'IA à chaque tri de la veille.</div>
     <div class="row" style="margin-top:12px"><span class="small muted" data-src-status="${esc(a.name)}"></span><span class="spacer"></span>

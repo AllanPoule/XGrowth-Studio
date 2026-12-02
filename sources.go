@@ -357,7 +357,7 @@ func (s *Studio) PollSources(ctx context.Context, account string, force bool) []
 		}
 		r.Error = strings.Join(errs, " ; ")
 		st.LastError = r.Error
-		redditItems, _ := redditPoll(ctx, a, &st, now, force)
+		redditItems, redditRan := redditPoll(ctx, a, &st, now, force)
 		_ = s.updateSources(a.Name, func(d *Data, x *SourceState) {
 			*x = st
 			d.Items = append(d.Items, items...)
@@ -375,9 +375,11 @@ func (s *Studio) PollSources(ctx context.Context, account string, force bool) []
 					r.Reddit++
 				}
 			}
-			r.RedditErr = st.RedditError
-			if st.RedditError != "" {
-				d.AddLog("error", "Reddit de @%s : %s", a.Handle, st.RedditError)
+			if redditRan {
+				r.RedditErr = st.RedditError
+				if st.RedditError != "" {
+					d.AddLog("error", "Reddit de @%s : %s", a.Handle, st.RedditError)
+				}
 			}
 			if r.Error != "" {
 				d.AddLog("error", "sources de @%s : %s", a.Handle, r.Error)

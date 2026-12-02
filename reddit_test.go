@@ -17,12 +17,14 @@ import (
 
 // fakeArctic : faux Arctic Shift. Les fils sont servis par sub ; chaque requête est notée.
 type fakeArctic struct {
-	mu     sync.Mutex
-	posts  map[string][]map[string]any
-	status int
-	reqs   []*http.Request
-	times  []time.Time
-	srv    *httptest.Server
+	mu      sync.Mutex
+	posts   map[string][]map[string]any
+	status  int
+	keyed   map[string][]map[string]any // fils par mot-clé (prioritaires sur posts)
+	failSub map[string]bool             // 500 pour ces subs seulement
+	reqs    []*http.Request
+	times   []time.Time
+	srv     *httptest.Server
 }
 
 func thread(sub, id, title, text string, ts int64) map[string]any {
@@ -42,6 +44,10 @@ func newRedditEnv(t *testing.T, subs ...string) (*env, *fakeArctic) {
 		defer f.mu.Unlock()
 		f.reqs = append(f.reqs, r)
 		f.times = append(f.times, redditNow())
+		if f.failSub[r.URL.Query().Get("subreddit")] {
+			http.Error(w, "panne", 500)
+			return
+		}
 		if f.status != 200 {
 			http.Error(w, "panne", f.status)
 			return
@@ -51,6 +57,9 @@ func newRedditEnv(t *testing.T, subs ...string) (*env, *fakeArctic) {
 			return
 		}
 		data := f.posts[r.URL.Query().Get("subreddit")]
+		if k, ok := f.keyed[r.URL.Query().Get("query")]; ok {
+			data = k
+		}
 		if data == nil {
 			data = []map[string]any{}
 		}
@@ -405,8 +414,90 @@ func TestRedditLinkedInExcludedAndNoSubsNotPolled(t *testing.T) {
 	if f.count() != 0 {
 		t.Fatal("sans sub, aucun relevé")
 	}
-	_ = e.st.SaveAccount(&Account{Name: "li", Handle: "li", Platform: PlatformLinkedIn, Backend: "dryrun", Timezone: "UTC", Slots: []string{"09:00"}})
-	if _, err := e.st.SaveSources("li", SourceSettings{Reddit: RedditSettings{Subs: []string{"abc"}}}, nil); err == nil {
-		t.Fatal("LinkedIn ne relève pas Reddit")
+	if err := e.st.SaveAccount(&Account{Name: "li", Handle: "li", Platform: PlatformLinkedIn, Line: "perso", Backend: "dryrun", Timezone: "UTC", Slots: []string{"09:00"}}); err != nil {
+		t.Fatal(err)
+	}
+	_, err := e.st.SaveSources("li", SourceSettings{Reddit: RedditSettings{Subs: []string{"abc"}}}, nil)
+	if err == nil || !strings.Contains(err.Error(), "pas de sub pour un compte LinkedIn") {
+		t.Fatalf("LinkedIn ne relève pas Reddit : %v", err)
+	}
+}
+
+func TestRedditOutageLoggedOncePerAttempt(t *testing.T) {
+	e, f := newRedditEnv(t, "aaa")
+	f.status = 500
+	ctx := context.Background()
+	e.st.PollSources(ctx, "", false)
+	for i := 0; i < 10; i++ {
+		e.now = e.now.Add(time.Minute)
+		e.st.PollSources(ctx, "", false)
+	}
+	if f.count() != 1 {
+		t.Fatalf("une seule requête dans l'intervalle : %d", f.count())
+	}
+	n := 0
+	for _, l := range e.st.store.Snapshot().Log {
+		if strings.Contains(l.Message, "Reddit de") {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Fatalf("une seule ligne de journal Reddit : %d", n)
+	}
+}
+
+func TestRedditErrorClearedWhenSubsRemoved(t *testing.T) {
+	e, f := newRedditEnv(t, "aaa")
+	f.status = 500
+	ctx := context.Background()
+	e.st.PollSources(ctx, "", true)
+	if e.st.sourcesStatus()["accounts"].(map[string]SourceStatus)["main"].RedditError == "" {
+		t.Fatal("erreur attendue")
+	}
+	cl := filepath.Join(t.TempDir(), "CHANGELOG.md")
+	_ = os.WriteFile(cl, []byte("v1\n"), 0o600)
+	if _, err := e.st.SaveSources("main", SourceSettings{Changelog: cl}, nil); err != nil {
+		t.Fatal(err)
+	}
+	e.st.PollSources(ctx, "", true)
+	if got := e.st.sourcesStatus()["accounts"].(map[string]SourceStatus)["main"].RedditError; got != "" {
+		t.Fatalf("sans sub, plus d'erreur Reddit : %q", got)
+	}
+}
+
+func TestRedditNonConsecutiveFailuresDoNotStop(t *testing.T) {
+	e, f := newRedditEnv(t, "aaa", "bbb", "ccc", "ddd", "eee", "fff")
+	f.failSub = map[string]bool{"aaa": true, "ccc": true, "eee": true}
+	e.st.PollSources(context.Background(), "", true)
+	if f.count() != 6 {
+		t.Fatalf("échec/succès/échec/succès/échec/succès : les 6 subs sont demandés (%d)", f.count())
+	}
+}
+
+func TestRedditCappedQueryHoldsCursor(t *testing.T) {
+	e, f := newRedditEnv(t, "agency")
+	saveReddit(t, e, RedditSettings{Subs: []string{"agency"}, Keywords: []string{"old", "new"}})
+	f.mu.Lock()
+	f.keyed = map[string][]map[string]any{}
+	base := e.now.Add(-10 * time.Hour).Unix()
+	var full []map[string]any
+	for i := 0; i < redditPerRequest; i++ {
+		full = append(full, thread("agency", fmt.Sprintf("o%d", i), "T", "", base+int64(i)))
+	}
+	f.keyed["old"] = full // page pleine : plafonnée
+	f.keyed["new"] = []map[string]any{thread("agency", "n1", "T", "", e.now.Unix()-60)}
+	f.mu.Unlock()
+	ctx := context.Background()
+	e.st.PollSources(ctx, "", true)
+	f.mu.Lock()
+	f.reqs = nil
+	f.mu.Unlock()
+	e.st.PollSources(ctx, "", true)
+	want := fmt.Sprint(base + int64(redditPerRequest-1))
+	if got := f.reqs[0].URL.Query().Get("after"); got != want {
+		t.Fatalf("le curseur repart du max de la requête plafonnée (%s), reçu %s", want, got)
+	}
+	if f.reqs[0].URL.Query().Get("sort") != "asc" {
+		t.Fatal("sort=asc attendu")
 	}
 }
