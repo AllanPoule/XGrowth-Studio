@@ -202,6 +202,7 @@ type Item struct {
 	Reason    string    `json:"reason,omitempty"`
 	Angle     string    `json:"angle,omitempty"`
 	FetchedAt time.Time `json:"fetchedAt"`
+	PostedAt  time.Time `json:"postedAt,omitzero"` // date du contenu d'origine, quand la source la donne (Reddit)
 	// Le tri par l'IA ne fait que suggérer : seul l'utilisateur change Status
 	// (sauf les brouillons automatiques, qui passent le contenu en « drafted »).
 	Suggestion string     `json:"suggestion,omitempty"` // keep | skip

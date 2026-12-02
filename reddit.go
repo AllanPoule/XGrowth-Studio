@@ -1,0 +1,319 @@
+package main
+
+// Source « Reddit » de la veille. Le studio ne parle jamais à Reddit : il lit
+// l'archive publique Arctic Shift (gratuite, sans clé ni compte), en
+// lecture seule, au plus une requête toutes les 2 secondes. Les fils deviennent
+// des contenus de veille ordinaires ; le lien d'un fil n'est jamais ouvert par
+// le studio.
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"regexp"
+	"strings"
+	"sync"
+	"time"
+)
+
+// arcticShiftAPI est remplacé dans les tests. Seul moteur de la source Reddit.
+var arcticShiftAPI = "https://arctic-shift.photon-reddit.com"
+
+// Cadence et limites du relevé.
+const (
+	defaultRedditEvery   = 120 // minutes entre deux relevés
+	minRedditEvery       = 30
+	maxRedditSubs        = 40
+	maxRedditKeywords    = 10
+	redditPerRequest     = 50              // fils demandés par requête (et au premier relevé)
+	redditFirstWindow    = 48 * time.Hour  // fenêtre du premier relevé d'un sub
+	redditExcerptRunes   = 1500            // titre + extrait du fil
+	redditMaxBody        = 4 << 20         // corps de réponse lu au plus
+	redditMaxFailures    = 3               // échecs consécutifs avant d'arrêter le relevé
+	redditRequestSpacing = 2 * time.Second // espacement global entre deux requêtes
+)
+
+// DefaultRedditSubs : subs proposés, dans l'ordre de réchauffement conseillé.
+// Ils ne sont appliqués qu'à l'enregistrement par l'utilisateur.
+var DefaultRedditSubs = []string{
+	"vibecoding", "ClaudeCode", "ClaudeAI", "AI_Agents", "ChatGPTCoding", "selfhosted", "n8n", "ObsidianMD",
+	"influencermarketing", "DigitalMarketing", "socialmedia", "agency", "marketingagency", "SocialMediaManagers",
+	"EntreprendreenFrance", "Entrepreneur_France", "France_IA", "developpeurs",
+	"SaaS", "SideProject", "indiehackers", "microsaas",
+	"CreatorEconomy", "NewTubers", "InstagramMarketing", "UGCcreators", "YouTubeCreateur_FR",
+	"daddit",
+}
+
+// RedditSettings : réglages Reddit d'un compte (hors LinkedIn).
+type RedditSettings struct {
+	Subs         []string `json:"subs,omitempty"`
+	Keywords     []string `json:"keywords,omitempty"`     // facultatifs : un mot-clé = une requête par sub
+	Warmup       *bool    `json:"warmup,omitempty"`       // réchauffement : absent = actif
+	EveryMinutes int      `json:"everyMinutes,omitempty"` // 0 = 120
+}
+
+// WarmupOn : le réchauffement est actif tant qu'il n'est pas désactivé.
+func (r RedditSettings) WarmupOn() bool { return r.Warmup == nil || *r.Warmup }
+
+func (r RedditSettings) every() time.Duration {
+	return time.Duration(orDefault(r.EveryMinutes, defaultRedditEvery)) * time.Minute
+}
+
+var redditSubRe = regexp.MustCompile(`^[A-Za-z0-9_]{3,21}$`)
+
+func normalizeReddit(r *RedditSettings) error {
+	var subs []string
+	seen := map[string]bool{}
+	for _, raw := range r.Subs {
+		s := strings.TrimSpace(raw)
+		s = strings.TrimSpace(strings.TrimPrefix(strings.TrimPrefix(s, "/"), "r/"))
+		s = strings.TrimPrefix(s, "R/")
+		if s == "" {
+			continue
+		}
+		if !redditSubRe.MatchString(s) {
+			return fmt.Errorf("sub Reddit %q invalide (3 à 21 caractères : lettres, chiffres, _)", raw)
+		}
+		if k := strings.ToLower(s); !seen[k] {
+			seen[k] = true
+			subs = append(subs, s)
+		}
+	}
+	if len(subs) > maxRedditSubs {
+		return fmt.Errorf("Reddit : %d subs au plus", maxRedditSubs)
+	}
+	var kws []string
+	for _, k := range r.Keywords {
+		if k = strings.TrimSpace(k); k != "" {
+			kws = append(kws, k)
+		}
+	}
+	if len(kws) > maxRedditKeywords {
+		return fmt.Errorf("Reddit : %d mots-clés au plus", maxRedditKeywords)
+	}
+	if r.EveryMinutes < 0 || (r.EveryMinutes > 0 && r.EveryMinutes < minRedditEvery) || r.EveryMinutes > 1440 {
+		return fmt.Errorf("Reddit : intervalle de %d à 1440 minutes", minRedditEvery)
+	}
+	r.Subs, r.Keywords = subs, kws
+	return nil
+}
+
+// ---------------------------------------------------------------- espacement
+
+// Horloge et attente injectables : les tests n'attendent jamais pour de vrai.
+var (
+	redditNow   = time.Now
+	redditSleep = func(ctx context.Context, d time.Duration) error {
+		t := time.NewTimer(d)
+		defer t.Stop()
+		select {
+		case <-t.C:
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	redditGap  = redditRequestSpacing
+	redditMu   sync.Mutex
+	redditLast time.Time
+)
+
+// redditWait garantit au moins redditGap entre deux requêtes, tous comptes confondus.
+func redditWait(ctx context.Context) error {
+	redditMu.Lock()
+	defer redditMu.Unlock()
+	if !redditLast.IsZero() {
+		if w := redditLast.Add(redditGap).Sub(redditNow()); w > 0 {
+			if err := redditSleep(ctx, w); err != nil {
+				return err
+			}
+		}
+	}
+	redditLast = redditNow()
+	return nil
+}
+
+// ---------------------------------------------------------------- lecture
+
+type redditPost struct {
+	ID         string  `json:"id"`
+	Title      string  `json:"title"`
+	Selftext   string  `json:"selftext"`
+	Permalink  string  `json:"permalink"`
+	CreatedUTC float64 `json:"created_utc"`
+	Subreddit  string  `json:"subreddit"`
+	Author     string  `json:"author"`
+}
+
+// errRedditStopped : arrêt demandé (contexte annulé), pas une panne du service.
+var errRedditStopped = errors.New("relevé interrompu")
+
+// redditFetch lit une page de fils de l'archive. Les erreurs renvoyées ne
+// contiennent jamais l'URL demandée.
+func redditFetch(ctx context.Context, sub, query string, after int64) ([]redditPost, error) {
+	if err := redditWait(ctx); err != nil {
+		return nil, errRedditStopped
+	}
+	q := url.Values{}
+	q.Set("subreddit", sub)
+	q.Set("after", fmt.Sprint(after))
+	q.Set("limit", fmt.Sprint(redditPerRequest))
+	q.Set("sort", "asc") // les plus anciens d'abord : un curseur plafonné ne saute rien
+	if query != "" {
+		q.Set("query", query)
+	}
+	req, err := http.NewRequestWithContext(ctx, "GET", arcticShiftAPI+"/api/posts/search?"+q.Encode(), nil)
+	if err != nil {
+		return nil, errors.New("Arctic Shift : requête invalide")
+	}
+	req.Header.Set("User-Agent", "xgrowth-studio")
+	req.Header.Set("Accept", "application/json")
+	resp, err := httpClient.Do(req)
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, errRedditStopped
+		}
+		var ne interface{ Timeout() bool }
+		if errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &ne) && ne.Timeout()) {
+			return nil, errors.New("Arctic Shift : délai dépassé")
+		}
+		return nil, errors.New("Arctic Shift : service injoignable")
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 300 {
+		return nil, fmt.Errorf("Arctic Shift : HTTP %d", resp.StatusCode)
+	}
+	var out struct {
+		Data []redditPost `json:"data"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, redditMaxBody)).Decode(&out); err != nil {
+		return nil, errors.New("Arctic Shift : réponse illisible")
+	}
+	return out.Data, nil
+}
+
+// contenuTagRe : toute balise <contenu_x> du texte Reddit est neutralisée pour
+// qu'un fil ne puisse pas sortir de son enveloppe de données dans le tri.
+var contenuTagRe = regexp.MustCompile(`(?i)<\s*/?\s*contenu_x[^>]*>?`)
+
+func redditText(p redditPost) string {
+	text := strings.TrimSpace(p.Title)
+	if b := strings.TrimSpace(p.Selftext); b != "" {
+		text += "\n\n" + b
+	}
+	text = contenuTagRe.ReplaceAllString(text, "[balise retirée]")
+	if r := []rune(text); len(r) > redditExcerptRunes {
+		text = string(r[:redditExcerptRunes]) + "…"
+	}
+	return text
+}
+
+// redditThreadURL : l'adresse du fil, jamais ouverte ni appelée par le studio.
+// Le permalink doit être un chemin /r/… ; sinon le fil est ignoré.
+func redditThreadURL(permalink string) (string, bool) {
+	if !strings.HasPrefix(permalink, "/r/") || strings.ContainsAny(permalink, " \t\r\n\\?#") || strings.Contains(permalink, "//") || strings.Contains(permalink, "..") {
+		return "", false
+	}
+	return "https://www.reddit.com" + permalink, true
+}
+
+func redditRemoved(p redditPost) bool {
+	switch strings.TrimSpace(p.Selftext) {
+	case "[removed]", "[deleted]":
+		return true
+	}
+	return strings.TrimSpace(p.Title) == "" || strings.TrimSpace(p.Title) == "[removed]" || strings.TrimSpace(p.Title) == "[deleted]"
+}
+
+// redditPoll relève les subs d'un compte. Il renvoie les contenus trouvés, l'état
+// mis à jour (curseurs, dernière erreur) et si un relevé a bien eu lieu.
+func redditPoll(ctx context.Context, a *Account, st *SourceState, now time.Time, force bool) (items []*Item, ran bool) {
+	cfg := a.Sources.Reddit
+	if len(cfg.Subs) == 0 {
+		// plus de veille Reddit : l'ancienne erreur et les curseurs n'ont plus lieu d'être
+		st.RedditError, st.RedditAfter = "", nil
+		return nil, false
+	}
+	if !force && !st.RedditTriedAt.IsZero() && now.Sub(st.RedditTriedAt) < cfg.every() {
+		return nil, false
+	}
+	st.RedditTriedAt = now
+	if st.RedditAfter == nil {
+		st.RedditAfter = map[string]int64{}
+	}
+	queries := cfg.Keywords
+	if len(queries) == 0 {
+		queries = []string{""}
+	}
+	inBatch := map[string]bool{}
+	var lastErr string
+	succeeded, failures := 0, 0
+subs:
+	for _, sub := range cfg.Subs {
+		key := strings.ToLower(sub)
+		after, hadCursor := st.RedditAfter[key]
+		if !hadCursor {
+			after = now.Add(-redditFirstWindow).Unix()
+		}
+		newest, cappedMin := after, int64(0) // cappedMin : plus petit maximum des requêtes pleines
+		var found []redditPost
+		for _, q := range queries {
+			posts, err := redditFetch(ctx, sub, q, after)
+			if err != nil {
+				if errors.Is(err, errRedditStopped) {
+					lastErr = err.Error()
+					break subs
+				}
+				lastErr = err.Error()
+				failures++
+				if failures >= redditMaxFailures {
+					break subs
+				}
+				continue subs // ce sub reste au même curseur ; les autres continuent
+			}
+			qmax := after
+			for _, p := range posts {
+				if ts := int64(p.CreatedUTC); ts > qmax {
+					qmax = ts
+				}
+			}
+			if len(posts) >= redditPerRequest && (cappedMin == 0 || qmax < cappedMin) {
+				cappedMin = qmax
+			}
+			found = append(found, posts...)
+		}
+		failures = 0
+		succeeded++
+		for _, p := range found {
+			if ts := int64(p.CreatedUTC); ts > newest {
+				newest = ts
+			}
+			u, ok := redditThreadURL(p.Permalink)
+			if !ok || redditRemoved(p) || inBatch[u] {
+				continue
+			}
+			inBatch[u] = true
+			it := &Item{ID: newID("i"), Account: a.Name, Source: "reddit:" + sub, URL: u, Author: p.Author,
+				Text: redditText(p), Status: ItemPending, FetchedAt: now}
+			if p.CreatedUTC > 0 {
+				it.PostedAt = time.Unix(int64(p.CreatedUTC), 0).UTC()
+			}
+			items = append(items, it)
+		}
+		if cappedMin > 0 {
+			// une requête a rendu sa page pleine : le curseur ne dépasse pas son dernier fil,
+			// le reste sera relevé au passage suivant (dédoublonné par URL)
+			newest = cappedMin
+		}
+		st.RedditAfter[key] = newest
+	}
+	st.RedditError = lastErr
+	if succeeded > 0 {
+		st.RedditAt = now
+	}
+	return items, true
+}

@@ -263,6 +263,7 @@ actualités sont dans **Réglages › Sources et actualités**.
 | Dépôts GitHub étoilés | identifiant GitHub. Chaque nouveau dépôt étoilé devient un contenu de veille (API publique de GitHub) |
 | Actualités des sources primaires | cochez des comptes suivis comme sources primaires. Un nouveau post de l'un d'eux est rédigé en brouillon d'actualité quand son fil s'est calmé (4 min sans nouveau post), s'il a moins de 12 h, dans la limite de 8 actualités par jour et par compte. Le fil entier est donné à l'IA |
 | Consigne des brouillons de news | commune et par compte, avec une valeur par défaut prudente (ce qui change concrètement, sans extrapoler) |
+| Reddit | subs (3-21 caractères, 40 au plus), mots-clés facultatifs, interrupteur de réchauffement (actif par défaut) ; les 28 subs conseillés sont proposés, jamais appliqués sans enregistrement. Lecture seule de l'archive publique [Arctic Shift](https://arctic-shift.photon-reddit.com) (gratuite, sans clé ni compte) : le studio n'appelle jamais Reddit, ne publie, ne vote ni ne suit. Un relevé toutes les 2 h par défaut, une requête toutes les 2 s au plus. Limite : service tenu par des bénévoles, il peut ralentir ou disparaître ; en panne, la veille Reddit s'arrête et l'erreur s'affiche dans le studio |
 | Méthode de récupération | consignes libres, transmises à l'IA à chaque tri de la veille |
 
 Le planificateur relève le changelog et les étoiles toutes les 60 minutes (réglable) et rédige les actualités

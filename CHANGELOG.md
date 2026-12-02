@@ -18,6 +18,9 @@ dernière version.
   recopiés que si la source n'a pas changé pendant l'appel ; les variables Vertex AI de Gemini (hors chemin de clés) sont transmises.
 
 ### Ajouté
+- **Source Reddit (lot 1)** : réglages par compte (subs, mots-clés, réchauffement), relevé en lecture seule de l'archive
+  Arctic Shift (un relevé / 2 h, une requête / 2 s), contenus `reddit:<sub>` dédoublonnés par URL, texte traité comme
+  donnée non fiable, statut et dernière erreur dans les sources. Aucun appel vers Reddit, aucune clé.
 - **Révision des règles apprises** : chaque règle en place a une échéance de réexamen (90 jours par défaut, réglable
   par règle et, pour toutes, par le champ « Réexamen des règles (jours) » des réglages, `ruleReviewDays`). Une règle échue est signalée « À réexaminer » mais reste en
   place : rien n'est désactivé automatiquement. Les exemples qui justifient une règle (retours, posts) sont copiés

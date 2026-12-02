@@ -1406,7 +1406,7 @@ const actions = {
 let SRC = null; // état des sources (GET /api/sources), chargé avec les réglages
 
 function sourcesBox(a) {
-  const src = a.sources || {}, users = (a.watch || []).filter(w => w.kind === "user");
+  const src = a.sources || {}, rd = src.reddit || {}, users = (a.watch || []).filter(w => w.kind === "user");
   return `<details class="tune" style="margin-top:18px" data-sources="${esc(a.name)}"><summary>${I.radar} Sources de ce compte</summary>
     <label class="l">Changelog du produit (build in public)</label><input data-src="changelog" value="${esc(src.changelog || "")}" placeholder="https://exemple.fr/CHANGELOG.md ou /chemin/absolu/CHANGELOG.md">
     <div class="hint">Les nouvelles lignes arrivent dans la veille ; le premier relevé sert de référence.</div>
@@ -1417,6 +1417,11 @@ function sourcesBox(a) {
     ${users.length ? `<div class="chips">${users.map(w => `<label class="chip ${w.primary ? "on" : ""}"><input type="checkbox" data-primary="${w.id}" ${w.primary ? "checked" : ""}>@${esc(w.value)}</label>`).join("")}</div>
       <div class="hint">Un nouveau post d'une source primaire est rédigé en actualité une fois son fil calmé.</div>` : `<div class="hint">Suivez d'abord des comptes dans la Veille.</div>`}
     <label class="l">Consigne des brouillons de news</label><textarea data-src="newsPrompt" rows="3" placeholder="${esc(S.settings.newsPrompt || SRC?.defaults?.newsPrompt || "Vide : la consigne commune")}">${esc(src.newsPrompt || "")}</textarea>
+    <label class="l">Reddit : subs à relever (un par ligne)</label><textarea data-src="redditSubs" rows="4" placeholder="${esc((SRC?.defaults?.redditSubs || []).join("\n") || "vibecoding\nClaudeCode")}">${esc((rd.subs || []).join("\n"))}</textarea>
+    <div class="hint">Lecture seule via l'archive publique Arctic Shift, une fois toutes les 2 h : le studio n'appelle jamais Reddit. Vide : pas de veille Reddit.
+      <a href="#" data-act="reddit-prefill">Proposer les subs conseillés</a> (appliqués seulement à l'enregistrement).</div>
+    <label class="l">Reddit : mots-clés facultatifs (un par ligne)</label><textarea data-src="redditKeywords" rows="2">${esc((rd.keywords || []).join("\n"))}</textarea>
+    <label class="toggle" style="margin-top:14px"><input type="checkbox" data-src="redditWarmup" ${rd.warmup === false ? "" : "checked"}><span class="sw"></span>Réchauffement actif (aucune mention de KinFlux ni aucun lien dans les réponses)</label>
     <label class="l">Méthode de récupération (consignes libres)</label><textarea data-src="method" rows="3" placeholder="Ex. : garde les annonces officielles et les retours d'expérience chiffrés, ignore les rumeurs.">${esc(src.method || "")}</textarea>
     <div class="hint">Transmise à l'IA à chaque tri de la veille.</div>
     <div class="row" style="margin-top:12px"><span class="small muted" data-src-status="${esc(a.name)}"></span><span class="spacer"></span>
@@ -1444,21 +1449,30 @@ async function loadSources() {
     const parts = [];
     if (x.changelogAt) parts.push(`changelog relevé ${rel(x.changelogAt)}`);
     if (x.starsAt) parts.push(`étoiles relevées ${rel(x.starsAt)}`);
+    if (x.redditAt) parts.push(`Reddit relevé ${rel(x.redditAt)}`);
     if (x.newsCount) parts.push(`${x.newsCount} actualité(s) aujourd'hui`);
-    el.innerHTML = esc(parts.join(" · ")) + (x.lastError ? ` <span style="color:var(--bad)">${esc(x.lastError)}</span>` : "");
+    el.innerHTML = esc(parts.join(" · ")) + (x.lastError ? ` <span style="color:var(--bad)">${esc(x.lastError)}</span>` : "") + (x.redditError ? ` <span style="color:var(--bad)">Reddit : ${esc(x.redditError)}</span>` : "");
   });
   const d = SRC.defaults || {};
   $$("[data-srcg]").forEach(i => { if (!i.placeholder && d[i.dataset.srcg] != null) i.placeholder = d[i.dataset.srcg] });
 }
 
+const lines = v => v.split("\n").map(x => x.trim()).filter(Boolean);
 Object.assign(actions, {
+  "reddit-prefill"(b, e) {
+    e?.preventDefault?.();
+    const ta = b.closest("[data-sources]").querySelector('[data-src="redditSubs"]');
+    if (!ta.value.trim()) ta.value = (SRC?.defaults?.redditSubs || []).join("\n");
+  },
   async "src-save"(b) {
     const box = b.closest("[data-sources]"), g = k => box.querySelector(`[data-src="${k}"]`);
-    const sources = { changelog: g("changelog").value.trim(), githubUser: g("githubUser").value.trim(), news: g("news").checked, newsPrompt: g("newsPrompt").value.trim(), method: g("method").value.trim() };
+    const sources = { changelog: g("changelog").value.trim(), githubUser: g("githubUser").value.trim(), news: g("news").checked, newsPrompt: g("newsPrompt").value.trim(), method: g("method").value.trim(),
+      reddit: { subs: lines(g("redditSubs").value), keywords: lines(g("redditKeywords").value), warmup: g("redditWarmup").checked,
+        ...(acct(b.dataset.name)?.sources?.reddit?.everyMinutes ? { everyMinutes: acct(b.dataset.name).sources.reddit.everyMinutes } : {}) } };
     const primary = $$("[data-primary]", box).filter(c => c.checked).map(c => c.dataset.primary);
     await run(b, () => api(`/api/accounts/${encodeURIComponent(b.dataset.name)}/sources`, { sources, primary }), "Sources enregistrées");
   },
-  async "src-poll"(b) { await run(b, () => api("/api/sources/poll", { account: b.dataset.name }), r => r.length ? r.map(x => x.error || (x.baseline ? "Référence enregistrée" : `${x.changelog} nouveauté(s) du changelog, ${x.stars} dépôt(s) étoilé(s)`)).join(" · ") : "Aucune source réglée pour ce compte", { wait: "Relevé…" }) },
+  async "src-poll"(b) { await run(b, () => api("/api/sources/poll", { account: b.dataset.name }), r => r.length ? r.map(x => x.error || x.redditError || (x.baseline ? "Référence enregistrée" : `${x.changelog} nouveauté(s) du changelog, ${x.stars} dépôt(s) étoilé(s), ${x.reddit || 0} fil(s) Reddit`)).join(" · ") : "Aucune source réglée pour ce compte", { wait: "Relevé…" }) },
   async "news-now"(b) { await run(b, () => api("/api/news/draft", {}), r => r.length ? r.map(x => x.error || `${x.drafted} actualité(s) rédigée(s)`).join(" · ") : "Aucune actualité prête (fil encore actif, déjà traitée ou rien de nouveau)", { wait: "Écriture…" }) },
   async "src-common-save"(b) {
     const box = $("#src-common"), o = {};
