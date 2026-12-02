@@ -32,6 +32,8 @@ type SourceSettings struct {
 	News       bool   `json:"news,omitempty"`       // rédiger les actualités des sources primaires
 	NewsPrompt string `json:"newsPrompt,omitempty"` // consigne des brouillons de news (vide = commune)
 	Method     string `json:"method,omitempty"`     // méthode de récupération (consignes libres)
+
+	Reddit RedditSettings `json:"reddit,omitzero"` // veille Reddit (Arctic Shift), hors LinkedIn
 }
 
 // SourceState : ce que le studio a déjà vu, par compte (jamais envoyé par l'interface).
@@ -44,6 +46,11 @@ type SourceState struct {
 	NewsDay       string    `json:"newsDay,omitempty"`
 	NewsCount     int       `json:"newsCount,omitempty"`
 	LastError     string    `json:"lastError,omitempty"`
+
+	RedditAfter   map[string]int64 `json:"redditAfter,omitempty"` // par sub : dernier created_utc vu
+	RedditAt      time.Time        `json:"redditAt,omitzero"`     // dernier relevé réussi
+	RedditTriedAt time.Time        `json:"redditTriedAt,omitzero"`
+	RedditError   string           `json:"redditError,omitempty"`
 }
 
 // Valeurs par défaut des réglages communs des actualités (comme Timon).
@@ -135,6 +142,9 @@ func normalizeSources(s *SourceSettings) error {
 			return errors.New("changelog : une URL http(s) ou un chemin absolu sur le serveur")
 		}
 	}
+	if err := normalizeReddit(&s.Reddit); err != nil {
+		return err
+	}
 	if s.GitHubUser != "" && !githubUserRe.MatchString(s.GitHubUser) {
 		return fmt.Errorf("utilisateur GitHub %q invalide", s.GitHubUser)
 	}
@@ -153,6 +163,9 @@ func (s *Studio) SaveSources(account string, src SourceSettings, primary []strin
 		a := d.Account(account)
 		if a == nil {
 			return fmt.Errorf("compte %q inconnu", account)
+		}
+		if isLinkedIn(a) && len(src.Reddit.Subs) > 0 {
+			return errors.New("Reddit : pas de sub pour un compte LinkedIn")
 		}
 		a.Sources = src
 		if primary != nil {
@@ -245,6 +258,8 @@ type SourcesResult struct {
 	Account   string `json:"account"`
 	Changelog int    `json:"changelog"` // nouveaux passages du changelog
 	Stars     int    `json:"stars"`     // nouveaux dépôts étoilés
+	Reddit    int    `json:"reddit"`    // nouveaux fils Reddit
+	RedditErr string `json:"redditError,omitempty"`
 	Baseline  bool   `json:"baseline,omitempty"`
 	Error     string `json:"error,omitempty"`
 }
@@ -258,7 +273,7 @@ func (s *Studio) PollSources(ctx context.Context, account string, force bool) []
 	every := time.Duration(orDefault(d.Settings.SourcesEveryMinutes, defaultSourcesEvery)) * time.Minute
 	out := []SourcesResult{} // toujours une liste, même vide
 	for _, a := range d.Accounts {
-		if isLinkedIn(a) || (account != "" && !strings.EqualFold(a.Name, account)) || (a.Sources.Changelog == "" && a.Sources.GitHubUser == "") {
+		if isLinkedIn(a) || (account != "" && !strings.EqualFold(a.Name, account)) || (a.Sources.Changelog == "" && a.Sources.GitHubUser == "" && len(a.Sources.Reddit.Subs) == 0) {
 			continue
 		}
 		st := states.get(a.Name)
@@ -342,9 +357,28 @@ func (s *Studio) PollSources(ctx context.Context, account string, force bool) []
 		}
 		r.Error = strings.Join(errs, " ; ")
 		st.LastError = r.Error
+		redditItems, _ := redditPoll(ctx, a, &st, now, force)
 		_ = s.updateSources(a.Name, func(d *Data, x *SourceState) {
 			*x = st
 			d.Items = append(d.Items, items...)
+			// dédoublonnage par URL contre tous les contenus, y compris traités
+			known := map[string]bool{}
+			for _, it := range d.Items {
+				if it.Account == a.Name && it.URL != "" {
+					known[it.URL] = true
+				}
+			}
+			for _, it := range redditItems {
+				if !known[it.URL] {
+					known[it.URL] = true
+					d.Items = append(d.Items, it)
+					r.Reddit++
+				}
+			}
+			r.RedditErr = st.RedditError
+			if st.RedditError != "" {
+				d.AddLog("error", "Reddit de @%s : %s", a.Handle, st.RedditError)
+			}
 			if r.Error != "" {
 				d.AddLog("error", "sources de @%s : %s", a.Handle, r.Error)
 			}
@@ -473,6 +507,8 @@ type SourceStatus struct {
 	NewsDay     string    `json:"newsDay,omitempty"`
 	NewsCount   int       `json:"newsCount"`
 	LastError   string    `json:"lastError,omitempty"`
+	RedditAt    time.Time `json:"redditAt,omitzero"`
+	RedditError string    `json:"redditError,omitempty"`
 }
 
 func (s *Studio) sourcesStatus() map[string]any {
@@ -480,10 +516,11 @@ func (s *Studio) sourcesStatus() map[string]any {
 	out := map[string]SourceStatus{}
 	for _, a := range d.Accounts {
 		if x := states[strings.ToLower(a.Name)]; x != nil {
-			out[a.Name] = SourceStatus{ChangelogAt: x.ChangelogAt, StarsAt: x.StarsAt, NewsDay: x.NewsDay, NewsCount: x.NewsCount, LastError: x.LastError}
+			out[a.Name] = SourceStatus{ChangelogAt: x.ChangelogAt, StarsAt: x.StarsAt, NewsDay: x.NewsDay, NewsCount: x.NewsCount, LastError: x.LastError, RedditAt: x.RedditAt, RedditError: x.RedditError}
 		}
 	}
 	return map[string]any{"accounts": out, "defaults": map[string]any{
 		"newsPrompt": DefaultNewsPrompt, "newsQuietMinutes": defaultNewsQuiet, "newsMaxAgeHours": defaultNewsMaxAge,
-		"newsMaxPerDay": defaultNewsPerDay, "sourcesEveryMinutes": defaultSourcesEvery}}
+		"newsMaxPerDay": defaultNewsPerDay, "sourcesEveryMinutes": defaultSourcesEvery,
+		"redditSubs": DefaultRedditSubs, "redditEveryMinutes": defaultRedditEvery}}
 }
