@@ -304,6 +304,34 @@ func main() {
 		check(err)
 		emit(p)
 
+	// Reddit : brouillons de réponse seulement. Le studio ne publie, ne vote, ne
+	// suit et n'écrit à personne sur Reddit ; Allan publie, puis « reddit-published ».
+	case "reddit-draft":
+		usage := "reddit-draft --account <compte> --item <id>"
+		if a.str("account") == "" || a.str("item") == "" {
+			fail("invalid_input", fmt.Errorf("usage : %s", usage))
+		}
+		p, err := st.DraftRedditReply(ctx, a.str("account"), a.str("item"))
+		check(err)
+		emit(p)
+
+	case "reddit-add":
+		usage := "reddit-add --account <compte> --url <lien du fil> [--draft]"
+		if a.str("account") == "" || a.str("url") == "" {
+			fail("invalid_input", fmt.Errorf("usage : %s", usage))
+		}
+		res, err := st.AddRedditThreadAndDraft(ctx, a.str("account"), a.str("url"), a.boolean("draft"))
+		check(err)
+		emit(res)
+
+	case "reddit-published":
+		p, err := st.MarkRedditPublished(need(a, 0, "reddit-published <id> [--url <lien de la réponse>]"), a.str("url"))
+		check(err)
+		emit(p)
+
+	case "reddit-stats":
+		emit(st.RedditOverview())
+
 	case "posts":
 		d := store.Snapshot()
 		var out []*Post
@@ -1181,6 +1209,12 @@ SOURCES (changelog du produit, dépôts GitHub étoilés, actualités des source
   sources news                           rédige les actualités dont le fil s'est calmé
   sources status
   settings [--news-quiet 4] [--news-max-age 12] [--news-per-day 8] [--sources-every 60] [--news-prompt "..."]
+
+REDDIT (lecture seule via Arctic Shift ; rien n'est jamais publié sur Reddit, vous publiez vous-même)
+  reddit-draft --account c --item <id>   brouillon de réponse à un fil de la veille (reddit:<sub>)
+  reddit-add --account c --url <lien du fil> [--draft]   ajoute un fil à la main (lu dans Arctic Shift, jamais sur Reddit)
+  reddit-published <id> [--url <lien>]   la réponse est publiée à la main : le brouillon passe à « traité »
+  reddit-stats                           réponses publiées et compteur des mentions (1 pour 9)
 
 VEILLE
   watch add <compte> --user handle | --search "requête" [--every 60]

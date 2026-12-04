@@ -182,6 +182,8 @@ type Post struct {
 	TicsAcknowledged bool       `json:"ticsAcknowledged,omitempty"` // « je garde ces formulations » (tics hauts)
 	// Avertissements non bloquants posés à la validation (ex. visuel manquant).
 	Warnings []string `json:"warnings,omitempty"`
+	// Reddit (réponse à un fil, à poster à la main) : contexte de contrôle figé à la création.
+	Reddit *RedditGuard `json:"reddit,omitempty"`
 
 	CreatedAt time.Time `json:"createdAt"`
 	UpdatedAt time.Time `json:"updatedAt"`

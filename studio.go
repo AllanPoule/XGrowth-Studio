@@ -651,6 +651,9 @@ func (s *Studio) RewritePost(ctx context.Context, id, feedback string) (*Post, e
 		if err := editable(p); err != nil {
 			return err
 		}
+		if err := redditRewriteGuard(p, o.Text); err != nil {
+			return err // une réécriture ne contourne pas les garde-fous Reddit
+		}
 		p.History = append(p.History, Revision{Text: p.Text, Feedback: feedback, At: s.now().UTC()})
 		p.Version++
 		p.Text, p.Rationale = strings.TrimSpace(o.Text), o.Rationale
@@ -802,6 +805,9 @@ func (s *Studio) ValidateWith(id, by string, at *time.Time, now bool, opts Valid
 			return fmt.Errorf("post %q inconnu", id)
 		}
 		if handOnly(d.Account(p.Account), p) {
+			if p.Kind == kindRedditReply {
+				return errRedditHandOnly
+			}
 			return errHandOnly // verrou dur : statut inchangé, aucun appel backend
 		}
 		if p.Status != StatusDraft && p.Status != StatusFailed && p.Status != StatusRejected {

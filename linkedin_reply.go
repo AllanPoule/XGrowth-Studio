@@ -40,7 +40,7 @@ var errHandOnly = errors.New("les commentaires LinkedIn se postent à la main : 
 // main. « comment » n'existe que sur LinkedIn ; « reply » dépend du compte
 // (sur X, les réponses se publient normalement).
 func handOnly(a *Account, p *Post) bool {
-	return p.Kind == kindComment || (isLinkedIn(a) && p.Kind == kindReply)
+	return p.Kind == kindComment || p.Kind == kindRedditReply || (isLinkedIn(a) && p.Kind == kindReply)
 }
 
 // adapté de linkedin-skills : linkedin-reply-handler, linkedin-comment-drafter @32083c0
@@ -97,6 +97,9 @@ func handWarnings(p *Post) {
 	p.Tics = TicCheck(p.Text)
 	if len(p.Tics) > 0 {
 		p.Warnings = append(p.Warnings, "tics d'IA repérés (à retoucher avant de copier) : "+ticSummary(p.Tics))
+	}
+	if p.Kind == kindRedditReply {
+		p.Warnings = append(p.Warnings, redditWarnings(p)...)
 	}
 }
 
