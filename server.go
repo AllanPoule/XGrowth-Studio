@@ -144,6 +144,9 @@ func buildHandler(st *Studio, opt ServeOptions) http.Handler {
 	mux.HandleFunc("GET /api/sources", func(w http.ResponseWriter, r *http.Request) {
 		reply(w, st.sourcesStatus(), nil)
 	})
+	mux.HandleFunc("GET /api/reddit", func(w http.ResponseWriter, r *http.Request) {
+		reply(w, st.RedditOverview(), nil)
+	})
 	mux.HandleFunc("GET /api/providers", func(w http.ResponseWriter, r *http.Request) {
 		reply(w, DetectProviders(r.URL.Query().Get("refresh") == "1"), nil)
 	})
@@ -221,6 +224,16 @@ func buildHandler(st *Studio, opt ServeOptions) http.Handler {
 	})
 	post("/api/posts/{id}/handled", func(r *http.Request, b map[string]any) (any, error) {
 		return st.MarkHandled(r.PathValue("id"))
+	})
+	// ---- Reddit : brouillons seulement ; aucune route ne publie, ne vote, ne suit ni n'écrit
+	post("/api/reddit/draft", func(r *http.Request, b map[string]any) (any, error) {
+		return st.DraftRedditReply(r.Context(), s(b, "account"), s(b, "item"))
+	})
+	post("/api/reddit/add-url", func(r *http.Request, b map[string]any) (any, error) {
+		return st.AddRedditThreadAndDraft(r.Context(), s(b, "account"), s(b, "url"), bl(b, "draft"))
+	})
+	post("/api/posts/{id}/reddit-published", func(r *http.Request, b map[string]any) (any, error) {
+		return st.MarkRedditPublished(r.PathValue("id"), s(b, "url"))
 	})
 	post("/api/write", func(r *http.Request, b map[string]any) (any, error) {
 		return st.AddDraft(s(b, "account"), s(b, "text"), s(b, "replyTo"), s(b, "quoteOf"), s(b, "media"))

@@ -18,6 +18,17 @@ dernière version.
   recopiés que si la source n'a pas changé pendant l'appel ; les variables Vertex AI de Gemini (hors chemin de clés) sont transmises.
 
 ### Ajouté
+- **Reddit (lot 2) : brouillons de réponse, à publier à la main** : « Rédiger une réponse » sur un fil `reddit:<sub>` crée un
+  brouillon `reddit_reply` (la réponse d'abord, du concret, voix du compte, français pour un sub francophone, sinon la
+  langue du fil). Aucune validation ni publication : on copie, on publie soi-même, puis « Marquer publié »
+  (`POST /api/posts/{id}/reddit-published`). Garde-fous contrôlés par le code, avec une seule régénération puis refus
+  (jamais de texte violant enregistré) : réchauffement actif = aucune mention de KinFlux ni lien ; hors réchauffement =
+  ligne « Je suis le fondateur de KinFlux » / « I'm the founder of KinFlux », au plus une mention pour 9 réponses publiées
+  (compteur recalculé sur les réponses publiées, donc persistant), lien seulement vers le domaine configuré ; r/daddit =
+  aucun prénom d'enfant (ceux du fil et ceux des réglages) ni détail identifiant, avec la mention « relecture protection
+  des mineurs ». Ajout manuel d'un fil par son lien (`POST /api/reddit/add-url`, `reddit-add`) : lu dans Arctic Shift
+  par son identifiant (`/api/posts/ids`), jamais sur Reddit. Onglet « Reddit » dans le studio ; commandes `reddit-draft`,
+  `reddit-add`, `reddit-published`, `reddit-stats`. Aucune route ni bouton pour publier, voter, suivre ou écrire sur Reddit.
 - **Source Reddit (lot 1)** : réglages par compte (subs, mots-clés, réchauffement), relevé en lecture seule de l'archive
   Arctic Shift (un relevé / 2 h, une requête / 2 s), contenus `reddit:<sub>` dédoublonnés par URL, texte traité comme
   donnée non fiable, statut et dernière erreur dans les sources. Aucun appel vers Reddit, aucune clé.
