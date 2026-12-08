@@ -92,14 +92,14 @@ func cleanTargetURL(raw string) (string, error) {
 
 // handWarnings : avertissements anti-tics sur un brouillon à poster à la main.
 // Rien n'est bloquant (il n'y a rien à valider) : le texte reste copiable.
-func handWarnings(p *Post) {
+func handWarnings(d *Data, p *Post) {
 	p.Warnings = nil
 	p.Tics = TicCheck(p.Text)
 	if len(p.Tics) > 0 {
 		p.Warnings = append(p.Warnings, "tics d'IA repérés (à retoucher avant de copier) : "+ticSummary(p.Tics))
 	}
 	if p.Kind == kindRedditReply {
-		p.Warnings = append(p.Warnings, redditWarnings(p)...)
+		p.Warnings = append(p.Warnings, redditWarnings(d, p)...)
 	}
 }
 
@@ -139,7 +139,7 @@ func (s *Studio) DraftLinkedInReply(ctx context.Context, account, target, url st
 	}
 	p := s.newPost(a, kind, text, out.Rationale)
 	p.TargetText, p.TargetURL, p.AIText = target, link, p.Text
-	handWarnings(p)
+	handWarnings(d, p)
 	return p, s.store.Update(func(d *Data) error { d.Posts = append(d.Posts, p); return nil })
 }
 
@@ -152,6 +152,9 @@ func (s *Studio) MarkHandled(id string) (*Post, error) {
 		p := d.Post(id)
 		if p == nil {
 			return fmt.Errorf("post %q inconnu", id)
+		}
+		if p.Kind == kindRedditReply {
+			return errMarkRedditViaPublished
 		}
 		if !handOnly(d.Account(p.Account), p) {
 			return errors.New("seule une réponse ou un commentaire LinkedIn peut être marqué comme traité")

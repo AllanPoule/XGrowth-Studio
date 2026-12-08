@@ -17,6 +17,18 @@ dernière version.
   protection réelle et ses limites (Gemini non exécuté pour valider la politique). Les identifiants copiés ne sont
   recopiés que si la source n'a pas changé pendant l'appel ; les variables Vertex AI de Gemini (hors chemin de clés) sont transmises.
 
+### Corrigé
+- **Reddit (lot 2), relecture** : (1) le ratio 1 mention / 9 réponses n'est plus contournable : la mention n'est permise que
+  si 9 réponses sans mention ont été publiées depuis la dernière ET si aucun autre brouillon ouvert n'en porte déjà une
+  (réservation), recalculée sur l'état courant, sous le verrou du store, à la création, à la retouche, à la réécriture
+  IA, à l'affichage des avertissements, au changement des réglages (réchauffement), à la publication et au rejet d'un
+  autre brouillon ; « Marquer publié » ne refuse jamais. (2) Écran Reddit : un seul compte source (le sélecteur) pour les
+  listes, les réglages, le bouton Enregistrer, le compteur et l'ajout par lien ; le changement re-rend l'écran. (3) Un lien
+  Markdown vers le domaine réglé est accepté (hors réchauffement) ; l'hôte inconnu « ? » seulement s'il est indéterminable.
+  (4) Les prénoms d'enfants ne sont plus copiés dans le brouillon : lus dans les réglages au contrôle ; l'ancien champ est
+  ignoré à la lecture et purgé à l'écriture. (5) `POST /api/posts/{id}/handled` et `handled <id>` refusent une réponse Reddit
+  (message vers « Marquer publié »).
+
 ### Ajouté
 - **Reddit (lot 2) : brouillons de réponse, à publier à la main** : « Rédiger une réponse » sur un fil `reddit:<sub>` crée un
   brouillon `reddit_reply` (la réponse d'abord, du concret, voix du compte, français pour un sub francophone, sinon la

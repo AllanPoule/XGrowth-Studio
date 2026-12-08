@@ -250,8 +250,8 @@ func TestRedditWarmupIsDefaultAndPromptSaysSo(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p.Reddit == nil || !p.Reddit.Warmup || p.Reddit.MentionOK {
-		t.Fatalf("garde : %+v", p.Reddit)
+	if g := redditPostGuard(r.st.store.Snapshot(), p); p.Reddit == nil || g == nil || !g.Warmup || g.MentionOK {
+		t.Fatalf("garde : %+v", g)
 	}
 	mustContain(t, "consigne", r.ai.lastUser(), "Aucune mention de KinFlux", "aucun lien")
 	if strings.Contains(r.ai.lastUser(), "ligne exacte") {
@@ -276,8 +276,8 @@ func TestRedditNoWarmupRequiresTransparencyLine(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s : %v", c.sub, err)
 		}
-		if !p.Reddit.MentionOK || p.Reddit.Warmup {
-			t.Errorf("%s : garde %+v", c.sub, p.Reddit)
+		if g := redditPostGuard(r.st.store.Snapshot(), p); !g.MentionOK || g.Warmup {
+			t.Errorf("%s : garde %+v", c.sub, g)
 		}
 		mustContain(t, "consigne", r.ai.lastUser(), "ligne exacte")
 	}
@@ -366,8 +366,8 @@ func TestRedditMentionRatio1In9(t *testing.T) {
 	if err != nil {
 		t.Fatalf("mention refusée après 9 réponses : %v", err)
 	}
-	if !m.Reddit.MentionOK {
-		t.Fatalf("garde : %+v", m.Reddit)
+	if g := redditPostGuard(r.st.store.Snapshot(), m); !g.MentionOK {
+		t.Fatalf("garde : %+v", g)
 	}
 	// Allan la publie : c'est la 10e réponse, la mention suivante est refusée aussitôt
 	if _, err := r.st.MarkRedditPublished(m.ID, ""); err != nil {

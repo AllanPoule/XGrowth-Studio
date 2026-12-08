@@ -158,15 +158,18 @@ func redditLang(sub, thread string) string {
 
 // ---------------------------------------------------------------- contrôles
 
-// RedditGuard : le contexte de contrôle d'un brouillon, figé à sa création pour
-// que les modifications d'Allan soient jugées avec les mêmes règles.
+// RedditGuard : le contexte de contrôle d'un brouillon. Seuls le sub et la langue
+// sont figés dans le brouillon (Post.Reddit) ; réchauffement, domaine, prénoms et
+// droit de mention sont recalculés à chaque contrôle (redditPostGuard) : une valeur
+// figée à la création laisserait passer une mention devenue interdite. ChildNames
+// n'est jamais écrit sur disque (un prénom retiré des réglages ne doit rien laisser).
 type RedditGuard struct {
 	Sub        string   `json:"sub"`
-	Warmup     bool     `json:"warmup"`
 	Lang       string   `json:"lang"`
-	MentionOK  bool     `json:"mentionOk"` // hors réchauffement et ratio respecté : KinFlux peut être cité
+	Warmup     bool     `json:"warmup,omitempty"`
+	MentionOK  bool     `json:"mentionOk,omitempty"` // hors réchauffement, ratio respecté et mention non réservée
 	Domain     string   `json:"domain,omitempty"`
-	ChildNames []string `json:"childNames,omitempty"`
+	ChildNames []string `json:"-"`
 }
 
 func (g *RedditGuard) daddit() bool { return strings.EqualFold(g.Sub, "daddit") }
@@ -188,7 +191,8 @@ var (
 	brandRe = regexp.MustCompile(`(?i)\bk[\W_]{0,3}i[\W_]{0,3}n[\W_]{0,3}f[\W_]{0,3}l[\W_]{0,3}u[\W_]{0,3}x`)
 
 	linkSchemeRe = regexp.MustCompile(`(?i)(?:https?://|ftp://|www\.)([^\s/)\]>"']*)`)
-	linkMarkdown = regexp.MustCompile(`\]\(`)
+	linkMarkdown = regexp.MustCompile(`\]\(\s*<?([^)\s>]*)`)
+	linkDestHost = regexp.MustCompile(`(?i)^(?:(?:https?://|ftp://)|www\.)?[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*\.[a-z]{2,}(?:[/:?#]|$)|^(?:https?://|ftp://)[^/\s]+`)
 	linkDomainRe = regexp.MustCompile(`(?i)\b[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*\.(?:com|net|org|io|co|fr|ai|app|dev|me|ly|xyz|eu|info|biz|tv|gg|cc|ws|de|uk|us|ca|es|nl|ch|tech|site|online|store|shop|page|link|cloud|run|studio|tools|social|club|live|one|pro)\b`)
 	linkIPRe     = regexp.MustCompile(`\b\d{1,3}(?:\.\d{1,3}){3}\b`)
 	linkSpoken   = regexp.MustCompile(`(?i)\b(?:dot|point)\s+(?:com|fr|io|co|ai|app|dev|net|org)\b`)
@@ -210,10 +214,27 @@ func redditLinks(text string) []string {
 	for _, m := range linkIPRe.FindAllString(t, -1) {
 		hosts = append(hosts, m)
 	}
-	if linkMarkdown.MatchString(t) || linkSpoken.MatchString(t) {
+	// lien Markdown : sa destination est déjà lue ci-dessus si elle porte un hôte ;
+	// « ? » seulement quand l'hôte est indéterminable (chemin relatif, mailto:, vide…)
+	for _, m := range linkMarkdown.FindAllStringSubmatch(t, -1) {
+		if !linkDestHasHost(m[1]) {
+			hosts = append(hosts, "?")
+		}
+	}
+	if linkSpoken.MatchString(t) {
 		hosts = append(hosts, "?")
 	}
 	return hosts
+}
+
+// linkDestHasHost : la destination d'un lien Markdown nomme un hôte lisible
+// (déjà relevé par linkSchemeRe, linkDomainRe ou linkIPRe).
+func linkDestHasHost(dest string) bool {
+	d := strings.ToLower(dest)
+	if strings.HasPrefix(d, "mailto:") || strings.HasPrefix(d, "javascript:") || strings.HasPrefix(d, "data:") {
+		return false
+	}
+	return linkDestHost.MatchString(d) || linkIPRe.MatchString(d)
 }
 
 func hostIs(host, domain string) bool {
@@ -259,7 +280,7 @@ func redditCheck(g *RedditGuard, text, thread string) []string {
 		}
 	} else {
 		if mention && !g.MentionOK {
-			v = append(v, "KinFlux ne peut pas être cité pour l'instant : au plus une mention pour 9 réponses publiées")
+			v = append(v, "KinFlux ne peut pas être cité pour l'instant : au plus une mention pour 9 réponses publiées, et aucune autre en attente dans un brouillon ouvert")
 		}
 		if mention && !hasTransparencyLine(text, g.Lang) {
 			v = append(v, "KinFlux est cité sans la ligne de transparence « "+transparencyLine(g.Lang)+" »")
@@ -530,13 +551,57 @@ func redditReplyUser(a *Account, g *RedditGuard, thread, reminder string) string
 	return u.String()
 }
 
-// redditGuardFor prépare le contrôle d'un brouillon : réglages du compte et compteur.
-func redditGuardFor(a *Account, d *Data, sub, thread string) *RedditGuard {
+// redditMentionAllowed : une mention de la marque n'est permise que si (a) au
+// moins 9 réponses publiées sans mention depuis la dernière mention ET (b) aucun
+// AUTRE brouillon ouvert (non traité) du compte n'en porte déjà une (réservation).
+// Toujours évaluée sur l'état courant, sous le verrou du store : jamais une valeur
+// figée. exceptID : le brouillon jugé (il ne se réserve pas lui-même).
+func redditMentionAllowed(d *Data, account, exceptID string) bool {
+	if !redditStats(d, account).MentionOK {
+		return false
+	}
+	for _, p := range d.Posts {
+		if p.Kind == kindRedditReply && p.Account == account && p.Status == StatusDraft && p.ID != exceptID && redditMentionsBrand(p.Text) {
+			return false
+		}
+	}
+	return true
+}
+
+// redditLiveGuard : le contrôle d'un brouillon avec les réglages et le compteur du moment.
+func redditLiveGuard(d *Data, a *Account, sub, lang, exceptID string) *RedditGuard {
 	cfg := a.Sources.Reddit
-	g := &RedditGuard{Sub: sub, Warmup: cfg.WarmupOn(), Lang: redditLang(sub, thread), Domain: cfg.Domain,
+	g := &RedditGuard{Sub: sub, Lang: lang, Warmup: cfg.WarmupOn(), Domain: cfg.Domain,
 		ChildNames: append([]string(nil), cfg.ChildNames...)}
-	g.MentionOK = !g.Warmup && redditStats(d, a.Name).MentionOK
+	g.MentionOK = !g.Warmup && redditMentionAllowed(d, a.Name, exceptID)
 	return g
+}
+
+// redditGuardFor prépare le contrôle d'un nouveau brouillon.
+func redditGuardFor(a *Account, d *Data, sub, thread string) *RedditGuard {
+	return redditLiveGuard(d, a, sub, redditLang(sub, thread), "")
+}
+
+// redditPostGuard : le contrôle d'un brouillon existant (sub et langue figés, le reste en direct).
+func redditPostGuard(d *Data, p *Post) *RedditGuard {
+	if p.Reddit == nil {
+		return nil
+	}
+	a := d.Account(p.Account)
+	if a == nil {
+		return &RedditGuard{Sub: p.Reddit.Sub, Lang: p.Reddit.Lang, Warmup: true} // compte disparu : le plus strict
+	}
+	return redditLiveGuard(d, a, p.Reddit.Sub, p.Reddit.Lang, p.ID)
+}
+
+// refreshRedditWarnings recalcule les avertissements des brouillons ouverts d'un
+// compte : une publication, un rejet, une retouche ou un réglage change le droit de mention des autres.
+func refreshRedditWarnings(d *Data, account string) {
+	for _, p := range d.Posts {
+		if p.Kind == kindRedditReply && p.Account == account && p.Status == StatusDraft {
+			handWarnings(d, p)
+		}
+	}
 }
 
 // ---------------------------------------------------------------- brouillon
@@ -587,10 +652,18 @@ func (s *Studio) DraftRedditReply(ctx context.Context, account, itemID string) (
 		reminder = strings.Join(viol, " ; ")
 	}
 	p := s.newPost(a, kindRedditReply, out.Text, out.Rationale)
-	p.TargetText, p.TargetURL, p.AIText, p.SourceItem, p.Reddit = it.Text, it.URL, p.Text, it.ID, g
-	handWarnings(p)
+	p.TargetText, p.TargetURL, p.AIText, p.SourceItem = it.Text, it.URL, p.Text, it.ID
+	p.Reddit = &RedditGuard{Sub: g.Sub, Lang: g.Lang} // le reste est relu à chaque contrôle
 	err = s.store.Update(func(d *Data) error {
+		// contrôle à nouveau sous le verrou : le compteur et les réservations ont pu
+		// changer pendant l'appel IA (deux brouillons en parallèle)
+		if ca := d.Account(a.Name); ca != nil {
+			if viol := redditCheck(redditLiveGuard(d, ca, g.Sub, g.Lang, ""), p.Text, it.Text); len(viol) > 0 {
+				return fmt.Errorf("brouillon refusé par les garde-fous Reddit, rien n'est enregistré : %s", strings.Join(viol, " ; "))
+			}
+		}
 		d.Posts = append(d.Posts, p)
+		refreshRedditWarnings(d, a.Name)
 		if cur := d.Item(it.ID); cur != nil {
 			cur.Status = ItemDrafted
 		}
@@ -601,8 +674,8 @@ func (s *Studio) DraftRedditReply(ctx context.Context, account, itemID string) (
 
 // redditWarnings : ce qu'Allan voit avec le brouillon (réchauffement,
 // transparence, daddit) et les corrections à faire si son texte viole un contrôle.
-func redditWarnings(p *Post) []string {
-	g := p.Reddit
+func redditWarnings(d *Data, p *Post) []string {
+	g := redditPostGuard(d, p)
 	if g == nil {
 		return nil
 	}
@@ -625,11 +698,11 @@ func redditWarnings(p *Post) []string {
 }
 
 // redditRewriteGuard : une réécriture par l'IA ne peut pas contourner les contrôles.
-func redditRewriteGuard(p *Post, text string) error {
+func redditRewriteGuard(d *Data, p *Post, text string) error {
 	if p.Kind != kindRedditReply || p.Reddit == nil {
 		return nil
 	}
-	viol := redditCheck(p.Reddit, text, p.TargetText)
+	viol := redditCheck(redditPostGuard(d, p), text, p.TargetText)
 	if len(viol) > 0 {
 		return fmt.Errorf("réécriture refusée par les garde-fous Reddit : %s", strings.Join(viol, " ; "))
 	}
@@ -640,11 +713,14 @@ func redditRewriteGuard(p *Post, text string) error {
 
 var errRedditHandOnly = errors.New("les réponses Reddit se publient à la main : rien n'est validé ni envoyé par l'outil")
 
+var errMarkRedditViaPublished = errors.New("une réponse Reddit se marque avec « Marquer publié » (onglet Reddit), pas comme simple réponse traitée : le compteur des mentions en dépend")
+
 var errNotRedditReply = errors.New("seul un brouillon de réponse Reddit peut être marqué publié")
 
 // MarkRedditPublished : Allan a publié la réponse lui-même sur Reddit. Aucun
 // envoi, aucune requête : le brouillon passe à « traité » et compte pour le
-// ratio des mentions. L'adresse de la réponse, facultative, n'est que gardée.
+// ratio des mentions. Ne refuse JAMAIS pour une mention : Allan a déjà publié, le
+// compteur doit seulement rester juste. L'adresse de la réponse, facultative, n'est que gardée.
 func (s *Studio) MarkRedditPublished(id, replyURL string) (*Post, error) {
 	link, err := cleanRedditReplyURL(replyURL)
 	if err != nil {
@@ -671,6 +747,7 @@ func (s *Studio) MarkRedditPublished(id, replyURL string) (*Post, error) {
 			p.PostURN = link
 		}
 		d.AddLog("info", "réponse Reddit %s publiée à la main (r/%s)", id, redditSubOf(p))
+		refreshRedditWarnings(d, p.Account) // le compteur a bougé : les autres brouillons ouverts sont rejugés
 		out = p
 		return nil
 	})

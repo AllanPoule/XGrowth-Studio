@@ -1799,10 +1799,13 @@ function redditDraftCard(p) {
 }
 
 function vReddit(v) {
-  const accs = redditAccounts(), cur = accs.some(a => a.name === ctxName()) ? ctxName() : store.get("rdAcc", accs[0]?.name), f = store.get("rdf", "items");
-  const items = (S.items || []).filter(i => inCtx(i.account) && isRedditItem(i) && (i.status === "pending" || i.status === "kept")).slice().reverse();
-  const drafts = (S.posts || []).filter(p => inCtx(p.account) && isRedditDraft(p) && p.status === "draft").slice().reverse();
-  const done = (S.posts || []).filter(p => inCtx(p.account) && isRedditDraft(p) && p.status === "handled").slice().reverse();
+  // UN SEUL compte source pour tout l'écran (listes, réglages, bouton Enregistrer, compteur, ajout par lien) :
+  // le choix du sélecteur Reddit ; le compte du contexte global ne sert que tant qu'aucun choix valide n'existe.
+  const accs = redditAccounts(), saved = store.get("rdAcc", null);
+  const cur = accs.some(a => a.name === saved) ? saved : (accs.some(a => a.name === ctxName()) ? ctxName() : accs[0]?.name), f = store.get("rdf", "items");
+  const items = (S.items || []).filter(i => i.account === cur && isRedditItem(i) && (i.status === "pending" || i.status === "kept")).slice().reverse();
+  const drafts = (S.posts || []).filter(p => p.account === cur && isRedditDraft(p) && p.status === "draft").slice().reverse();
+  const done = (S.posts || []).filter(p => p.account === cur && isRedditDraft(p) && p.status === "handled").slice().reverse();
   const lists = { items: [items, redditItemCard], drafts: [drafts, redditDraftCard], done: [done, redditDraftCard] };
   const tabs = [["items", "Fils à traiter", items.length], ["drafts", "Brouillons", drafts.length], ["done", "Publiées", done.length]];
   const a = acct(cur), stats = (RDT?.accounts || []).find(x => x.account === cur)?.stats;
@@ -1816,7 +1819,7 @@ function vReddit(v) {
     ${lists[f][0].length ? `<div class="${f === "items" ? "items-grid" : ""}">${lists[f][0].slice(0, 120).map(lists[f][1]).join("")}</div>` : empty(I.radar, "Rien ici", f === "items" ? "Réglez vos subs ci-dessous puis lancez « Relever maintenant », ou ajoutez un fil par son lien." : f === "drafts" ? "Rédigez une réponse depuis un fil." : "Les réponses que vous avez marquées publiées apparaissent ici.")}
     ${a ? `<h2>Réglages Reddit</h2>${sourcesBox(a)}` : ""}`;
   const sel = $("#rd-acc", v);
-  if (sel) sel.onchange = e => store.set("rdAcc", e.target.value);
+  if (sel) sel.onchange = e => { store.set("rdAcc", e.target.value); render(); }; // tout l'écran suit : listes, réglages, compteur
   vQueueBind();
   setTimeout(loadSources, 0);
   if (!RDT) api("/api/reddit").then(r => { RDT = r; if (route() === "reddit" && !dirty) render() }).catch(() => {});

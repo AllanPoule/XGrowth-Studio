@@ -280,9 +280,13 @@ Garde-fous, contrôlés par le code (le brouillon qui les viole est régénéré
 - **Réchauffement actif (défaut)** : aucune mention de KinFlux, aucun lien ni adresse de site.
 - **Hors réchauffement** : KinFlux n'est cité que si la réponse y répond, avec la ligne « Je suis le fondateur de KinFlux »
   (« I'm the founder of KinFlux » en anglais) ; au plus une mention pour 9 réponses marquées publiées (compteur calculé
-  sur les réponses publiées, donc conservé entre les redémarrages) ; un lien n'est permis que vers le domaine réglé.
+  sur les réponses publiées, donc conservé entre les redémarrages) ; une mention n'est de plus permise que si aucun AUTRE
+  brouillon ouvert n'en porte déjà une (réservation, évaluée à chaque contrôle sur l'état courant, jamais figée) ;
+  « Marquer publié » ne refuse jamais (vous avez déjà publié) : il compte, le brouillon resté « À corriger » est signalé ;
+  un lien (y compris `[texte](https://domaine/…)`) n'est permis que vers le domaine réglé.
 - **r/daddit** : aucun prénom d'enfant (ceux du fil et ceux que vous listez dans les réglages), aucun âge exact, école,
-  ville, date de naissance ni photo ; en cas de doute, le brouillon est refusé. Une relecture « protection des mineurs »
+  ville, date de naissance ni photo ; les prénoms sont lus dans les réglages au moment du contrôle, jamais copiés dans
+  le brouillon ni dans `data.json` ; en cas de doute, le brouillon est refusé. Une relecture « protection des mineurs »
   par vous reste affichée avec le brouillon.
 
 Limites : détection par motifs (une graphie très inventive peut passer ; relisez toujours), langue du fil devinée par
