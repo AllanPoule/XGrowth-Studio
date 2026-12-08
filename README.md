@@ -275,6 +275,10 @@ fil). **Le studio ne publie rien sur Reddit** : vous copiez le texte, vous le pu
 envoyer un message, et des tests le vérifient. Le lien d'un fil n'est jamais ouvert par le studio ; « Ajouter par lien »
 lit le fil dans Arctic Shift par son identifiant, jamais sur Reddit.
 
+Équivalents en ligne de commande : `reddit-draft`, `reddit-add`, `reddit-published`, `reddit-stats` (voir « CLI et
+agents »). Routes du studio : `GET /api/reddit`, `POST /api/reddit/draft`, `POST /api/reddit/add-url`,
+`POST /api/posts/{id}/reddit-published`. `POST /api/posts/{id}/handled` (et `handled <id>`) refuse une réponse Reddit.
+
 Garde-fous, contrôlés par le code (le brouillon qui les viole est régénéré une fois, puis refusé, jamais enregistré) :
 
 - **Réchauffement actif (défaut)** : aucune mention de KinFlux, aucun lien ni adresse de site.
@@ -352,6 +356,10 @@ Chaque commande imprime une enveloppe JSON : `{"ok":true,"schema_version":"1","d
 ./xgrowth rules analyze                           # règles proposées à partir des performances mesurées
 ./xgrowth validate <id> --by Prénom              # prochain créneau libre
 ./xgrowth watch add moncompte --search "agents IA lang:fr -is:retweet"
+./xgrowth reddit-add --account moncompte --url <lien du fil> --draft   # Reddit : fil ajouté à la main (lu dans Arctic Shift)
+./xgrowth reddit-draft --account moncompte --item <id>                 # Reddit : brouillon de réponse (rien n'est publié)
+./xgrowth reddit-published <id> --url <lien>      # Reddit : vous avez publié à la main
+./xgrowth reddit-stats                            # Reddit : réponses publiées, compteur des mentions (1 pour 9)
 ./xgrowth run                                     # planificateur seul (publication, veille, tri, stats)
 ./xgrowth help                                    # tout le reste
 ```
