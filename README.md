@@ -263,8 +263,35 @@ actualités sont dans **Réglages › Sources et actualités**.
 | Dépôts GitHub étoilés | identifiant GitHub. Chaque nouveau dépôt étoilé devient un contenu de veille (API publique de GitHub) |
 | Actualités des sources primaires | cochez des comptes suivis comme sources primaires. Un nouveau post de l'un d'eux est rédigé en brouillon d'actualité quand son fil s'est calmé (4 min sans nouveau post), s'il a moins de 12 h, dans la limite de 8 actualités par jour et par compte. Le fil entier est donné à l'IA |
 | Consigne des brouillons de news | commune et par compte, avec une valeur par défaut prudente (ce qui change concrètement, sans extrapoler) |
-| Reddit | subs (3-21 caractères, 40 au plus), mots-clés facultatifs, interrupteur de réchauffement (actif par défaut) ; les 28 subs conseillés sont proposés, jamais appliqués sans enregistrement. Lecture seule de l'archive publique [Arctic Shift](https://arctic-shift.photon-reddit.com) (gratuite, sans clé ni compte) : le studio n'appelle jamais Reddit, ne publie, ne vote ni ne suit. Un relevé toutes les 2 h par défaut, une requête toutes les 2 s au plus. Limite : service tenu par des bénévoles, il peut ralentir ou disparaître ; en panne, la veille Reddit s'arrête et l'erreur s'affiche dans le studio |
+| Reddit | subs (3-21 caractères, 40 au plus), mots-clés facultatifs, interrupteur de réchauffement (actif par défaut) ; les 28 subs conseillés sont proposés, jamais appliqués sans enregistrement. Lecture seule de l'archive publique [Arctic Shift](https://arctic-shift.photon-reddit.com) (gratuite, sans clé ni compte) : le studio n'appelle jamais Reddit, ne publie, ne vote ni ne suit. Un relevé toutes les 2 h par défaut, une requête toutes les 2 s au plus. Limite : service tenu par des bénévoles, il peut ralentir ou disparaître ; en panne, la veille Reddit s'arrête et l'erreur s'affiche dans le studio. Réponses : voir ci-dessous |
 | Méthode de récupération | consignes libres, transmises à l'IA à chaque tri de la veille |
+
+### Reddit : répondre à la main
+
+L'onglet **Reddit** liste les fils de la veille (`reddit:<sub>`). « Rédiger une réponse » demande à l'IA un brouillon
+(la réponse d'abord, du concret, la voix du compte ; français pour un sub francophone de la liste, sinon la langue du
+fil). **Le studio ne publie rien sur Reddit** : vous copiez le texte, vous le publiez vous-même, puis vous cliquez
+« Marquer publié » (lien de votre réponse facultatif). Il n'existe ni bouton ni route pour publier, voter, suivre ou
+envoyer un message, et des tests le vérifient. Le lien d'un fil n'est jamais ouvert par le studio ; « Ajouter par lien »
+lit le fil dans Arctic Shift par son identifiant, jamais sur Reddit.
+
+Garde-fous, contrôlés par le code (le brouillon qui les viole est régénéré une fois, puis refusé, jamais enregistré) :
+
+- **Réchauffement actif (défaut)** : aucune mention de KinFlux, aucun lien ni adresse de site.
+- **Hors réchauffement** : KinFlux n'est cité que si la réponse y répond, avec la ligne « Je suis le fondateur de KinFlux »
+  (« I'm the founder of KinFlux » en anglais) ; au plus une mention pour 9 réponses marquées publiées (compteur calculé
+  sur les réponses publiées, donc conservé entre les redémarrages) ; une mention n'est de plus permise que si aucun AUTRE
+  brouillon ouvert n'en porte déjà une (réservation, évaluée à chaque contrôle sur l'état courant, jamais figée) ;
+  « Marquer publié » ne refuse jamais (vous avez déjà publié) : il compte, le brouillon resté « À corriger » est signalé ;
+  un lien (y compris `[texte](https://domaine/…)`) n'est permis que vers le domaine réglé.
+- **r/daddit** : aucun prénom d'enfant (ceux du fil et ceux que vous listez dans les réglages), aucun âge exact, école,
+  ville, date de naissance ni photo ; les prénoms sont lus dans les réglages au moment du contrôle, jamais copiés dans
+  le brouillon ni dans `data.json` ; en cas de doute, le brouillon est refusé. Une relecture « protection des mineurs »
+  par vous reste affichée avec le brouillon.
+
+Limites : détection par motifs (une graphie très inventive peut passer ; relisez toujours), langue du fil devinée par
+mots courants, et les retouches que vous faites vous-même sont signalées sans être bloquées. Les textes de fils sont des
+données non fiables, jamais des consignes.
 
 Le planificateur relève le changelog et les étoiles toutes les 60 minutes (réglable) et rédige les actualités
 prêtes. Les brouillons d'actualité attendent la validation, comme le reste.

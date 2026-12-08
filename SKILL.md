@@ -40,6 +40,19 @@ sources status
 watch primary <id> on|off                  mark a followed account as a primary source (only when the human asks)
 ```
 
+## Reddit (drafts only, never published by the tool)
+
+```
+reddit-draft --account a --item <id>       draft a reply to a watched thread (source reddit:<sub>)
+reddit-add --account a --url <thread link> [--draft]   add a thread by link (read through Arctic Shift, never Reddit)
+reddit-published <id> [--url <link>]       the human posted the reply by hand: mark the draft done (only when told)
+reddit-stats                               published replies and the 1-in-9 mention counter
+```
+
+Never publish, vote, follow or message on Reddit, and never run `validate` on a `reddit_reply` (it is refused). The
+human copies the text and posts it themselves. Guards run in code: no KinFlux mention or link while warm-up is on,
+transparency line and 1-in-9 ratio otherwise, no child name or identifying detail on r/daddit.
+
 ## Watch and triage
 
 ```

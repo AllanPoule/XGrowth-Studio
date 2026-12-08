@@ -168,6 +168,7 @@ func (s *Studio) SaveSources(account string, src SourceSettings, primary []strin
 			return errors.New("Reddit : pas de sub pour un compte LinkedIn")
 		}
 		a.Sources = src
+		refreshRedditWarnings(d, a.Name) // réchauffement, domaine, prénoms : les brouillons ouverts sont rejugés
 		if primary != nil {
 			keep := map[string]bool{}
 			for _, id := range primary {

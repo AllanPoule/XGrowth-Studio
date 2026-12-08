@@ -54,6 +54,9 @@ type RedditSettings struct {
 	Keywords     []string `json:"keywords,omitempty"`     // facultatifs : un mot-clé = une requête par sub
 	Warmup       *bool    `json:"warmup,omitempty"`       // réchauffement : absent = actif
 	EveryMinutes int      `json:"everyMinutes,omitempty"` // 0 = 120
+	// Lot 2 : garde-fous des brouillons de réponse (voir reddit_reply.go).
+	Domain     string   `json:"domain,omitempty"`     // seul domaine autorisé pour un lien, hors réchauffement
+	ChildNames []string `json:"childNames,omitempty"` // prénoms jamais cités dans un brouillon r/daddit
 }
 
 // WarmupOn : le réchauffement est actif tant qu'il n'est pas désactivé.
@@ -98,7 +101,15 @@ func normalizeReddit(r *RedditSettings) error {
 	if r.EveryMinutes < 0 || (r.EveryMinutes > 0 && r.EveryMinutes < minRedditEvery) || r.EveryMinutes > 1440 {
 		return fmt.Errorf("Reddit : intervalle de %d à 1440 minutes", minRedditEvery)
 	}
-	r.Subs, r.Keywords = subs, kws
+	dom, err := normalizeRedditDomain(r.Domain)
+	if err != nil {
+		return err
+	}
+	names, err := normalizeChildNames(r.ChildNames)
+	if err != nil {
+		return err
+	}
+	r.Subs, r.Keywords, r.Domain, r.ChildNames = subs, kws, dom, names
 	return nil
 }
 
@@ -155,9 +166,6 @@ var errRedditStopped = errors.New("relevé interrompu")
 // redditFetch lit une page de fils de l'archive. Les erreurs renvoyées ne
 // contiennent jamais l'URL demandée.
 func redditFetch(ctx context.Context, sub, query string, after int64) ([]redditPost, error) {
-	if err := redditWait(ctx); err != nil {
-		return nil, errRedditStopped
-	}
 	q := url.Values{}
 	q.Set("subreddit", sub)
 	q.Set("after", fmt.Sprint(after))
@@ -166,7 +174,16 @@ func redditFetch(ctx context.Context, sub, query string, after int64) ([]redditP
 	if query != "" {
 		q.Set("query", query)
 	}
-	req, err := http.NewRequestWithContext(ctx, "GET", arcticShiftAPI+"/api/posts/search?"+q.Encode(), nil)
+	return redditGET(ctx, "/api/posts/search", q)
+}
+
+// redditGET : unique point de sortie réseau de la source Reddit. GET anonyme vers
+// l'archive, espacé de redditGap, jamais d'identifiant.
+func redditGET(ctx context.Context, path string, q url.Values) ([]redditPost, error) {
+	if err := redditWait(ctx); err != nil {
+		return nil, errRedditStopped
+	}
+	req, err := http.NewRequestWithContext(ctx, "GET", arcticShiftAPI+path+"?"+q.Encode(), nil)
 	if err != nil {
 		return nil, errors.New("Arctic Shift : requête invalide")
 	}
@@ -262,7 +279,7 @@ subs:
 		newest, cappedMin := after, int64(0) // cappedMin : plus petit maximum des requêtes pleines
 		var found []redditPost
 		for _, q := range queries {
-			posts, err := redditFetch(ctx, sub, q, after)
+			posts, err := redditSource.SearchPosts(ctx, sub, q, after)
 			if err != nil {
 				if errors.Is(err, errRedditStopped) {
 					lastErr = err.Error()

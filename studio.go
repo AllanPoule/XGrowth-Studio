@@ -504,7 +504,10 @@ func (s *Studio) EditPostOpts(id, text string, o EditOptions) (*Post, error) {
 		resetValidation(p)
 		resetTicCheck(p)
 		if handOnly(d.Account(p.Account), p) {
-			handWarnings(p)
+			handWarnings(d, p)
+		}
+		if p.Kind == kindRedditReply {
+			refreshRedditWarnings(d, p.Account)
 		}
 		p.UpdatedAt = s.now().UTC()
 		out = p
@@ -539,7 +542,10 @@ func (s *Studio) RestorePost(id string, index int) (*Post, error) {
 		resetValidation(p)
 		resetTicCheck(p)
 		if handOnly(d.Account(p.Account), p) {
-			handWarnings(p)
+			handWarnings(d, p)
+		}
+		if p.Kind == kindRedditReply {
+			refreshRedditWarnings(d, p.Account)
 		}
 		p.UpdatedAt = now
 		out = p
@@ -651,6 +657,9 @@ func (s *Studio) RewritePost(ctx context.Context, id, feedback string) (*Post, e
 		if err := editable(p); err != nil {
 			return err
 		}
+		if err := redditRewriteGuard(d, p, o.Text); err != nil {
+			return err // une réécriture ne contourne pas les garde-fous Reddit
+		}
 		p.History = append(p.History, Revision{Text: p.Text, Feedback: feedback, At: s.now().UTC()})
 		p.Version++
 		p.Text, p.Rationale = strings.TrimSpace(o.Text), o.Rationale
@@ -658,7 +667,10 @@ func (s *Studio) RewritePost(ctx context.Context, id, feedback string) (*Post, e
 		resetValidation(p)
 		resetTicCheck(p)
 		if handOnly(d.Account(p.Account), p) {
-			handWarnings(p)
+			handWarnings(d, p)
+		}
+		if p.Kind == kindRedditReply {
+			refreshRedditWarnings(d, p.Account)
 		}
 		p.UpdatedAt = s.now().UTC()
 		d.Learnings = append(d.Learnings, Learning{ID: newID("l"), Account: p.Account, Text: feedback, Source: FeedbackRewrite, PostID: p.ID, CreatedAt: s.now().UTC()})
@@ -682,6 +694,9 @@ func (s *Studio) Reject(id, reason string) (*Post, error) {
 		p.Status = StatusRejected
 		p.Error = reason
 		p.UpdatedAt = s.now().UTC()
+		if p.Kind == kindRedditReply {
+			refreshRedditWarnings(d, p.Account) // la mention réservée par ce brouillon est libérée
+		}
 		if strings.TrimSpace(reason) != "" {
 			d.Learnings = append(d.Learnings, Learning{ID: newID("l"), Account: p.Account, Text: "Brouillon rejeté : " + reason, Source: FeedbackReject, PostID: p.ID, CreatedAt: s.now().UTC()})
 		}
@@ -802,6 +817,9 @@ func (s *Studio) ValidateWith(id, by string, at *time.Time, now bool, opts Valid
 			return fmt.Errorf("post %q inconnu", id)
 		}
 		if handOnly(d.Account(p.Account), p) {
+			if p.Kind == kindRedditReply {
+				return errRedditHandOnly
+			}
 			return errHandOnly // verrou dur : statut inchangé, aucun appel backend
 		}
 		if p.Status != StatusDraft && p.Status != StatusFailed && p.Status != StatusRejected {

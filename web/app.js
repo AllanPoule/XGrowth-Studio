@@ -200,9 +200,9 @@ function ring(n, max) {
 
 const STATUS = { draft: ["Brouillon", ""], scheduled: ["Planifié", "accent"], validated: ["Validé", "ok"], publishing: ["Envoi…", "warn"], uncertain: ["Résultat incertain", "bad"], published: ["Publié", "ok"], failed: ["Échec", "bad"], rejected: ["Rejeté", "bad"], manual: ["À publier à la main", "warn"], handled: ["Traité à la main", "ok"] };
 const statusPill = s => { const [l, c] = STATUS[s] || [s, ""]; return `<span class="pill ${c}">${l}</span>` };
-const KIND = { reply: "Réponse", quote: "Citation", comment: "Commentaire", post: "" };
+const KIND = { reply: "Réponse", quote: "Citation", comment: "Commentaire", reddit_reply: "Réponse Reddit", post: "" };
 // LinkedIn : réponses et commentaires = brouillons à poster à la main (jamais validés ni envoyés par l'outil)
-const isHand = p => p.kind === "comment" || (p.kind === "reply" && isLI(p.account));
+const isHand = p => p.kind === "comment" || p.kind === "reddit_reply" || (p.kind === "reply" && isLI(p.account));
 
 // ------------------------------------------------------------------ démarrage
 async function boot() {
@@ -291,17 +291,20 @@ ROUTES.splice(4, 0, ["inbox", "Réponses reçues", I.inbox]);
 ROUTES.splice(ROUTES.length - 1, 0, ["control", "Contrôle", I.check]);
 // l'onglet « Réponses » (LinkedIn, brouillons à poster à la main) n'apparaît que s'il y a un compte LinkedIn
 ROUTES.splice(5, 0, ["replies", "Réponses", I.reply]);
-const routesShown = () => ROUTES.filter(x => x[0] !== "replies" || (S.accounts || []).some(a => a.platform === "linkedin"));
+// l'onglet « Reddit » (brouillons de réponse à publier à la main) apparaît dès qu'un sub est réglé ou qu'un fil est arrivé
+ROUTES.splice(5, 0, ["reddit", "Reddit", I.radar]);
+const routesShown = () => ROUTES.filter(x => (x[0] !== "replies" || (S.accounts || []).some(a => a.platform === "linkedin")) && (x[0] !== "reddit" || hasReddit()));
 const route = () => (location.hash.replace(/^#\/?/, "") || "home").split("/")[0];
 window.addEventListener("hashchange", () => S && render());
 
 function counts() {
   const q = S.posts.filter(p => inCtx(p.account) && (p.status === "draft" || p.status === "failed") && !p.campaignId && !isHand(p)).length;
-  const rp = S.posts.filter(p => inCtx(p.account) && p.status === "draft" && isHand(p)).length;
+  const rp = S.posts.filter(p => inCtx(p.account) && p.status === "draft" && isHand(p) && p.kind !== "reddit_reply").length;
+  const rd = S.posts.filter(p => inCtx(p.account) && p.status === "draft" && p.kind === "reddit_reply").length;
   const w = (S.items || []).filter(i => inCtx(i.account) && i.status === "pending").length;
   const cm = S.posts.filter(p => inCtx(p.account) && (p.status === "draft" || p.status === "failed") && p.campaignId).length;
   const ib = (S.inbox || []).filter(e => inCtx(e.account) && e.status === "todo").length;
-  return { queue: q, watch: w, comments: cm, replies: rp, inbox: ib, control: S.control?.attention || 0 };
+  return { queue: q, watch: w, comments: cm, replies: rp, reddit: rd, inbox: ib, control: S.control?.attention || 0 };
 }
 
 function render() {
@@ -330,7 +333,7 @@ function render() {
     </div>
     <nav class="mnav">${routesShown().filter(x => x[0] !== "published" && (x[0] !== "comments" || (S.campaigns || []).length)).map(([k, l, ic]) => `<a href="#/${k}" class="${k === r ? "on" : ""}">${ic}<span>${l}</span>${c[k] ? `<span class="count">${c[k]}</span>` : ""}</a>`).join("")}</nav>
   </div>`;
-  const views = { home: vHome, queue: vQueue, compose: vCompose, calendar: vCalendar, watch: vWatch, published: vPublished, settings: vSettings, comments: vComments, inbox: vInbox, replies: vReplies, control: vControl };
+  const views = { home: vHome, queue: vQueue, compose: vCompose, calendar: vCalendar, watch: vWatch, published: vPublished, settings: vSettings, comments: vComments, inbox: vInbox, replies: vReplies, reddit: vReddit, control: vControl };
   (views[r] || vHome)($("#view"));
   $("#view").insertAdjacentHTML("afterbegin", liBanner());
 }
@@ -795,6 +798,7 @@ function sortItems(items) {
 const isXPost = i => /^\d{1,25}$/.test(String(i.tweetId || "")) && /(^|\/\/)(x|twitter)\.com\//.test(String(i.url || "https://x.com/"));
 
 function itemCard(i) {
+  if (isRedditItem(i)) return redditItemCard(i); // Reddit : fil à commenter, jamais un post X
   const src = i.source.replace("watch:user:", "@").replace("watch:search:", "🔎 ").replace("bookmarks", "signet").replace("manual", "ajout manuel");
   const sugg = i.suggestion === "keep" ? `<span class="pill ok" title="Suggestion de l'IA">${I.spark.replace("<svg", '<svg style="width:12px;height:12px"')} Suggéré · ${i.score}/10</span>`
     : i.suggestion === "skip" ? `<span class="pill" title="Suggestion de l'IA : rien n'est ignoré sans vous">Peu pertinent · ${i.score}/10</span>` : "";
@@ -1422,6 +1426,9 @@ function sourcesBox(a) {
       <a href="#" data-act="reddit-prefill">Proposer les subs conseillés</a> (appliqués seulement à l'enregistrement).</div>
     <label class="l">Reddit : mots-clés facultatifs (un par ligne)</label><textarea data-src="redditKeywords" rows="2">${esc((rd.keywords || []).join("\n"))}</textarea>
     <label class="toggle" style="margin-top:14px"><input type="checkbox" data-src="redditWarmup" ${rd.warmup === false ? "" : "checked"}><span class="sw"></span>Réchauffement actif (aucune mention de KinFlux ni aucun lien dans les réponses)</label>
+    <label class="l">Reddit : domaine KinFlux autorisé pour un lien (hors réchauffement)</label><input data-src="redditDomain" value="${esc(rd.domain || "")}" placeholder="Vide : aucun lien dans les réponses">
+    <label class="l">Reddit : prénoms d'enfants à ne jamais citer (r/daddit, un par ligne)</label><textarea data-src="redditChildNames" rows="2">${esc((rd.childNames || []).join("\n"))}</textarea>
+    <div class="hint">Jamais envoyés à Reddit : seulement comparés au texte des brouillons. Sur r/daddit, tout prénom d'enfant ou détail identifiant est rejeté.</div>
     <label class="l">Méthode de récupération (consignes libres)</label><textarea data-src="method" rows="3" placeholder="Ex. : garde les annonces officielles et les retours d'expérience chiffrés, ignore les rumeurs.">${esc(src.method || "")}</textarea>
     <div class="hint">Transmise à l'IA à chaque tri de la veille.</div>
     <div class="row" style="margin-top:12px"><span class="small muted" data-src-status="${esc(a.name)}"></span><span class="spacer"></span>
@@ -1467,7 +1474,7 @@ Object.assign(actions, {
   async "src-save"(b) {
     const box = b.closest("[data-sources]"), g = k => box.querySelector(`[data-src="${k}"]`);
     const sources = { changelog: g("changelog").value.trim(), githubUser: g("githubUser").value.trim(), news: g("news").checked, newsPrompt: g("newsPrompt").value.trim(), method: g("method").value.trim(),
-      reddit: { subs: lines(g("redditSubs").value), keywords: lines(g("redditKeywords").value), warmup: g("redditWarmup").checked,
+      reddit: { subs: lines(g("redditSubs").value), keywords: lines(g("redditKeywords").value), warmup: g("redditWarmup").checked, domain: g("redditDomain").value.trim(), childNames: lines(g("redditChildNames").value),
         ...(acct(b.dataset.name)?.sources?.reddit?.everyMinutes ? { everyMinutes: acct(b.dataset.name).sources.reddit.everyMinutes } : {}) } };
     const primary = $$("[data-primary]", box).filter(c => c.checked).map(c => c.dataset.primary);
     await run(b, () => api(`/api/accounts/${encodeURIComponent(b.dataset.name)}/sources`, { sources, primary }), "Sources enregistrées");
@@ -1744,13 +1751,111 @@ const wizard = {
   },
 };
 
+// ------------------------------------------------------------------ Reddit : brouillons de réponse (à publier à la main)
+// ---- reddit:begin
+// Lecture seule : les fils viennent de l'archive Arctic Shift, jamais de Reddit. Le studio ne
+// publie, ne vote, ne suit et n'écrit à personne : on copie le texte, on le publie soi-même,
+// puis on clique « Marquer publié ». Le texte d'un fil est une donnée : toujours échappé.
+const isRedditItem = i => /^reddit:/.test(String(i.source || ""));
+const isRedditDraft = p => p.kind === "reddit_reply";
+const redditAccounts = () => (S.accounts || []).filter(a => a.platform !== "linkedin");
+const hasReddit = () => redditAccounts().some(a => (a.sources?.reddit?.subs || []).length) || (S.items || []).some(isRedditItem) || (S.posts || []).some(isRedditDraft);
+let RDT = null; // GET /api/reddit : compteur des mentions par compte
+
+function redditItemCard(i) {
+  const sub = String(i.source).slice(7), lines = String(i.text || "").split("\n"), title = lines[0], rest = lines.slice(1).join("\n").trim();
+  const st = { kept: '<span class="pill accent">Gardé</span>', drafted: '<span class="pill ok">Brouillon rédigé</span>', ignored: '<span class="pill bad">Ignoré</span>' }[i.status] || "";
+  return `<article class="card icard">
+    <div class="ic-head"><div class="av sm">r/</div><div class="ic-who"><b>r/${esc(sub)}</b><span class="small muted">${i.postedAt ? rel(i.postedAt) : rel(i.fetchedAt)}${i.author ? ` · u/${esc(i.author)}` : ""}</span></div></div>
+    ${st ? `<div class="ic-pills">${st}</div>` : ""}
+    <div class="ic-text"><b>${esc(title)}</b>${rest ? `<div class="small" style="margin-top:6px;white-space:pre-wrap">${esc(rest.length > 400 ? rest.slice(0, 400) + "…" : rest)}</div>` : ""}</div>
+    <div class="small muted"><a href="${esc(i.url)}" target="_blank" rel="noopener noreferrer">Ouvrir le fil dans votre navigateur</a></div>
+    <div class="ic-actions">
+      <button class="btn primary sm" data-act="reddit-draft" data-id="${i.id}" data-acc="${esc(i.account)}">${I.spark} Rédiger une réponse</button>
+      <div class="ic-row"><span class="spacer"></span>
+        ${i.status !== "ignored" ? `<button class="btn sm ghost" data-act="item-st" data-st="ignored" data-id="${i.id}">Ignorer</button>` : `<button class="btn sm ghost" data-act="item-st" data-st="pending" data-id="${i.id}">Remettre à trier</button>`}
+      </div></div></article>`;
+}
+
+function redditDraftCard(p) {
+  const g = p.reddit || {}, done = p.status === "handled", text = edits[p.id] ?? p.text, daddit = String(g.sub || "").toLowerCase() === "daddit";
+  const alertIc = I.alert.replace("<svg", '<svg style="width:14px;height:14px;vertical-align:-2px"');
+  return `<article class="card" data-id="${p.id}">
+    <div class="row"><b>r/${esc(g.sub || "")}</b>${g.warmup ? `<span class="pill accent" title="Aucune mention de KinFlux ni aucun lien">Réchauffement</span>` : ""}
+      ${daddit ? `<span class="pill bad" title="Relecture protection des mineurs par Allan avant toute publication">r/daddit : relecture protection des mineurs</span>` : ""}
+      <span class="spacer"></span><span class="small muted">${done ? `publiée ${rel(p.handledAt)}` : `créé ${rel(p.createdAt)}`}</span>${statusPill(p.status)}</div>
+    ${p.targetText ? `<div class="tw-target"><div class="who">Fil</div>${esc(p.targetText)}</div>` : ""}
+    ${done ? `<div class="tw-text" style="white-space:pre-wrap">${esc(p.text)}</div>` : `<textarea class="tw-edit" data-edit="${p.id}" rows="8">${esc(text)}</textarea>`}
+    ${(p.warnings || []).map(w => `<div class="tw-why">${alertIc}<span>${esc(w)}</span></div>`).join("")}
+    ${p.rationale && !done ? `<div class="tw-why">${I.bulb}<span>${esc(p.rationale)}</span></div>` : ""}
+    <div class="small muted" style="margin-top:6px">${p.targetUrl ? `<a href="${esc(p.targetUrl)}" target="_blank" rel="noopener noreferrer">Ouvrir le fil dans votre navigateur</a>` : ""}${p.postUrn && /^https?:\/\//.test(p.postUrn) ? ` · <a href="${esc(p.postUrn)}" target="_blank" rel="noopener noreferrer">Votre réponse</a>` : ""}</div>
+    ${done ? "" : `<div class="tw-actions">
+      <button class="btn primary sm" data-act="hand-copy" data-id="${p.id}">Copier</button>
+      <input data-rurl="${p.id}" placeholder="Lien de votre réponse (facultatif)" style="flex:1;min-width:160px;width:auto">
+      <button class="btn sm" data-act="reddit-published" data-id="${p.id}">${I.check} Marquer publié</button>
+      <button class="btn sm ghost" data-act="save" data-id="${p.id}">Enregistrer</button>
+      <button class="btn sm ghost danger" data-act="reddit-reject" data-id="${p.id}">Rejeter</button></div>`}
+  </article>`;
+}
+
+function vReddit(v) {
+  // UN SEUL compte source pour tout l'écran (listes, réglages, bouton Enregistrer, compteur, ajout par lien) :
+  // le choix du sélecteur Reddit ; le compte du contexte global ne sert que tant qu'aucun choix valide n'existe.
+  const accs = redditAccounts(), saved = store.get("rdAcc", null);
+  const cur = accs.some(a => a.name === saved) ? saved : (accs.some(a => a.name === ctxName()) ? ctxName() : accs[0]?.name), f = store.get("rdf", "items");
+  const items = (S.items || []).filter(i => i.account === cur && isRedditItem(i) && (i.status === "pending" || i.status === "kept")).slice().reverse();
+  const drafts = (S.posts || []).filter(p => p.account === cur && isRedditDraft(p) && p.status === "draft").slice().reverse();
+  const done = (S.posts || []).filter(p => p.account === cur && isRedditDraft(p) && p.status === "handled").slice().reverse();
+  const lists = { items: [items, redditItemCard], drafts: [drafts, redditDraftCard], done: [done, redditDraftCard] };
+  const tabs = [["items", "Fils à traiter", items.length], ["drafts", "Brouillons", drafts.length], ["done", "Publiées", done.length]];
+  const a = acct(cur), stats = (RDT?.accounts || []).find(x => x.account === cur)?.stats;
+  v.innerHTML = `<div class="head"><div><h1>Reddit</h1><p>Les fils de vos subs arrivent dans la veille, lus via l'archive publique Arctic Shift : le studio n'appelle jamais Reddit et ne publie rien. L'IA rédige un brouillon ; vous le copiez, le publiez vous-même sur Reddit, puis vous cliquez « Marquer publié ».</p></div></div>
+    <div class="card"><div class="row"><select id="rd-acc" style="width:auto">${accs.map(x => `<option value="${esc(x.name)}" ${x.name === cur ? "selected" : ""}>${esc(x.displayName || x.name)}</option>`).join("")}</select>
+      <input id="rd-url" placeholder="Ajouter un fil par son lien (secours si le relevé l'a raté)" style="flex:1;width:auto;min-width:200px"><button class="btn primary sm" data-act="reddit-add-url">${I.spark} Ajouter et rédiger</button></div>
+      <p class="hint" style="margin-bottom:0">Le lien n'est jamais ouvert par le studio : le fil est lu dans Arctic Shift par son identifiant.
+        ${stats ? ` Réponses publiées : ${stats.published} · mentions de KinFlux : ${stats.mentions} · ${a?.sources?.reddit?.warmup === false ? (stats.mentionOk ? "une mention est permise" : `prochaine mention possible dans ${stats.nextMentionIn} réponse(s)`) : "réchauffement actif : aucune mention"}.` : ""}
+        <span data-src-status="${esc(cur || "")}"></span></p></div>
+    <div class="seg" id="rdf" style="margin:18px 0 12px">${tabs.map(([k, l, n]) => `<button data-act="reddit-tab" data-f="${k}" class="${k === f ? "on" : ""}">${l} (${n})</button>`).join("")}</div>
+    ${lists[f][0].length ? `<div class="${f === "items" ? "items-grid" : ""}">${lists[f][0].slice(0, 120).map(lists[f][1]).join("")}</div>` : empty(I.radar, "Rien ici", f === "items" ? "Réglez vos subs ci-dessous puis lancez « Relever maintenant », ou ajoutez un fil par son lien." : f === "drafts" ? "Rédigez une réponse depuis un fil." : "Les réponses que vous avez marquées publiées apparaissent ici.")}
+    ${a ? `<h2>Réglages Reddit</h2>${sourcesBox(a)}` : ""}`;
+  const sel = $("#rd-acc", v);
+  if (sel) sel.onchange = e => { store.set("rdAcc", e.target.value); render(); }; // tout l'écran suit : listes, réglages, compteur
+  vQueueBind();
+  setTimeout(loadSources, 0);
+  if (!RDT) api("/api/reddit").then(r => { RDT = r; if (route() === "reddit" && !dirty) render() }).catch(() => {});
+}
+
+Object.assign(actions, {
+  "reddit-tab"(b) { store.set("rdf", b.dataset.f); render() },
+  async "reddit-draft"(b) {
+    await run(b, () => api("/api/reddit/draft", { account: b.dataset.acc, item: b.dataset.id }), "Brouillon ajouté : relisez-le, copiez-le, publiez-le vous-même", { wait: "Écriture…" });
+    store.set("rdf", "drafts"); render();
+  },
+  async "reddit-add-url"(b) {
+    const url = $("#rd-url").value.trim();
+    if (!url) return toast("Collez d'abord le lien du fil", true);
+    const r = await run(b, () => api("/api/reddit/add-url", { account: $("#rd-acc").value, url, draft: true }), null, { wait: "Lecture et écriture…" });
+    if (r.draftError) { toast("Fil ajouté, mais pas de brouillon : " + r.draftError, true); store.set("rdf", "items") }
+    else { toast(r.existing ? "Fil déjà présent : son brouillon est affiché" : "Fil ajouté et brouillon prêt"); store.set("rdf", "drafts") }
+    render();
+  },
+  async "reddit-published"(b) {
+    const id = b.dataset.id, url = ($(`[data-rurl="${id}"]`)?.value || "").trim();
+    await pushEdit(id);
+    await run(b, () => api(`/api/posts/${id}/reddit-published`, { url }), "Marqué publié", { wait: "…" });
+    RDT = null; render();
+  },
+  async "reddit-reject"(b) { await run(b, () => api(`/api/posts/${b.dataset.id}/reject`, { reason: "" }), "Brouillon rejeté") },
+});
+// ---- reddit:end
+
 // ------------------------------------------------------------------ commentaires (campagnes de réponses)
 // ------------------------------------------------------------------ LinkedIn : réponses et commentaires (brouillons seulement)
 function vReplies(v) {
   const lis = (S.accounts || []).filter(a => a.platform === "linkedin");
   if (!lis.length) return v.innerHTML = `<div class="head"><div><h1>Réponses</h1></div></div>${empty(I.reply, "Aucun compte LinkedIn", "Ajoutez un compte LinkedIn dans les réglages.")}`;
   const cur = lis.some(a => a.name === ctxName()) ? ctxName() : store.get("liReplyAcc", lis[0].name), f = store.get("rf", "todo"), mode = store.get("rmode", "reply");
-  const all = S.posts.filter(p => inCtx(p.account) && isHand(p)).slice().reverse();
+  const all = S.posts.filter(p => inCtx(p.account) && isHand(p) && p.kind !== "reddit_reply").slice().reverse();
   const lists = { todo: all.filter(p => p.status === "draft"), done: all.filter(p => p.status === "handled"), out: all.filter(p => p.status === "rejected") };
   v.innerHTML = `<div class="head"><div><h1>Réponses LinkedIn</h1><p>Collez un commentaire reçu ou le post d'un autre : l'IA rédige un brouillon dans votre voix. Rien n'est lu ni envoyé sur LinkedIn : vous copiez le texte et le postez vous-même.</p></div></div>
     <div class="card">

@@ -17,7 +17,30 @@ dernière version.
   protection réelle et ses limites (Gemini non exécuté pour valider la politique). Les identifiants copiés ne sont
   recopiés que si la source n'a pas changé pendant l'appel ; les variables Vertex AI de Gemini (hors chemin de clés) sont transmises.
 
+### Corrigé
+- **Reddit (lot 2), relecture** : (1) le ratio 1 mention / 9 réponses n'est plus contournable : la mention n'est permise que
+  si 9 réponses sans mention ont été publiées depuis la dernière ET si aucun autre brouillon ouvert n'en porte déjà une
+  (réservation), recalculée sur l'état courant, sous le verrou du store, à la création, à la retouche, à la réécriture
+  IA, à l'affichage des avertissements, au changement des réglages (réchauffement), à la publication et au rejet d'un
+  autre brouillon ; « Marquer publié » ne refuse jamais. (2) Écran Reddit : un seul compte source (le sélecteur) pour les
+  listes, les réglages, le bouton Enregistrer, le compteur et l'ajout par lien ; le changement re-rend l'écran. (3) Un lien
+  Markdown vers le domaine réglé est accepté (hors réchauffement) ; l'hôte inconnu « ? » seulement s'il est indéterminable.
+  (4) Les prénoms d'enfants ne sont plus copiés dans le brouillon : lus dans les réglages au contrôle ; l'ancien champ est
+  ignoré à la lecture et purgé à l'écriture. (5) `POST /api/posts/{id}/handled` et `handled <id>` refusent une réponse Reddit
+  (message vers « Marquer publié »).
+
 ### Ajouté
+- **Reddit (lot 2) : brouillons de réponse, à publier à la main** : « Rédiger une réponse » sur un fil `reddit:<sub>` crée un
+  brouillon `reddit_reply` (la réponse d'abord, du concret, voix du compte, français pour un sub francophone, sinon la
+  langue du fil). Aucune validation ni publication : on copie, on publie soi-même, puis « Marquer publié »
+  (`POST /api/posts/{id}/reddit-published`). Garde-fous contrôlés par le code, avec une seule régénération puis refus
+  (jamais de texte violant enregistré) : réchauffement actif = aucune mention de KinFlux ni lien ; hors réchauffement =
+  ligne « Je suis le fondateur de KinFlux » / « I'm the founder of KinFlux », au plus une mention pour 9 réponses publiées
+  (compteur recalculé sur les réponses publiées, donc persistant), lien seulement vers le domaine configuré ; r/daddit =
+  aucun prénom d'enfant (ceux du fil et ceux des réglages) ni détail identifiant, avec la mention « relecture protection
+  des mineurs ». Ajout manuel d'un fil par son lien (`POST /api/reddit/add-url`, `reddit-add`) : lu dans Arctic Shift
+  par son identifiant (`/api/posts/ids`), jamais sur Reddit. Onglet « Reddit » dans le studio ; commandes `reddit-draft`,
+  `reddit-add`, `reddit-published`, `reddit-stats`. Aucune route ni bouton pour publier, voter, suivre ou écrire sur Reddit.
 - **Source Reddit (lot 1)** : réglages par compte (subs, mots-clés, réchauffement), relevé en lecture seule de l'archive
   Arctic Shift (un relevé / 2 h, une requête / 2 s), contenus `reddit:<sub>` dédoublonnés par URL, texte traité comme
   donnée non fiable, statut et dernière erreur dans les sources. Aucun appel vers Reddit, aucune clé.
