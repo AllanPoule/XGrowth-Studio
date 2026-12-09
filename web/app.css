@@ -75,7 +75,7 @@ h3{font-size:15px;margin:0 0 4px}
 input,textarea,select{width:100%;background:var(--bg2);border:1px solid var(--line);border-radius:var(--r2);padding:10px 12px;outline:none;transition:border-color .15s,box-shadow .15s}
 input:focus,textarea:focus,select:focus{border-color:var(--a1);box-shadow:0 0 0 3px rgba(139,92,246,.18)}
 textarea{min-height:96px;resize:vertical;line-height:1.5}
-label.l{display:block;font-size:12.5px;font-weight:600;color:var(--ink2);margin:14px 0 6px}
+label.l,div.l{display:block;font-size:12.5px;font-weight:600;color:var(--ink2);margin:14px 0 6px}
 .hint{font-size:12.5px;color:var(--muted);margin-top:5px}
 .pill{display:inline-flex;align-items:center;gap:6px;padding:2px 10px;border-radius:999px;font-size:12px;font-weight:600;background:var(--panel2);color:var(--muted);border:1px solid var(--line)}
 .pill.ok{color:var(--ok);background:var(--okbg);border-color:transparent}
@@ -91,7 +91,9 @@ label.chip input[type=checkbox]{width:auto;margin:0;padding:0;accent-color:var(-
 .empty{padding:48px 20px;text-align:center;color:var(--muted)}
 .empty svg{width:42px;height:42px;opacity:.5;margin-bottom:10px}
 .toggle{display:flex;align-items:center;gap:10px;cursor:pointer;user-select:none}
-.toggle input{display:none}
+.toggle{position:relative}
+.toggle input{position:absolute;opacity:0;width:38px;height:22px;margin:0;left:0;top:50%;transform:translateY(-50%);cursor:pointer}
+.toggle input:focus-visible+.sw{outline:2px solid var(--a1);outline-offset:2px}
 .toggle .sw{width:38px;height:22px;border-radius:20px;background:var(--line2);position:relative;transition:background .2s;flex:none}
 .toggle .sw:after{content:"";position:absolute;top:3px;left:3px;width:16px;height:16px;border-radius:50%;background:#fff;transition:transform .2s}
 .toggle input:checked+.sw{background:var(--a1)}

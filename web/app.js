@@ -11,6 +11,21 @@ const store = {
 };
 const len = s => [...(s || "")].length;
 
+// Relie chaque <label class="l"> à l'élément de champ qui le suit immédiatement (id + for) : un clic
+// sur le libellé place le curseur dans le champ. Les cas particuliers portent leur for/id en dur.
+let labelSeq = 0;
+function linkLabels(root) {
+  for (const lb of root.querySelectorAll("label.l:not([for])")) {
+    if (lb.querySelector("input,select,textarea")) continue; // champ imbriqué
+    const c = lb.nextElementSibling;
+    if (!c || !c.matches("input:not([type=hidden]),select,textarea")) continue;
+    if (!c.id) c.id = "fld-" + (++labelSeq);
+    lb.htmlFor = c.id;
+  }
+}
+// Les écrans se rendent tous dans #root : on n'observe que ce conteneur, pas le document.
+{ const root = document.getElementById("root"); if (root) new MutationObserver(() => linkLabels(root)).observe(root, { childList: true, subtree: true }); }
+
 const I = {
   logo: '<img src="/favicon.svg" alt="" draggable="false">',
   home: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>',
@@ -1114,8 +1129,8 @@ function accountForm(a) {
         <div><label class="l">Écart maximum (min)</label><input name="timing.gapMax" type="number" min="1" value="${a.timing?.gapMax || 60}"></div>
         <div><label class="l">Aléa du premier post (± min)</label><input name="timing.jitter" type="number" min="0" max="120" value="${a.timing?.jitter ?? 15}"></div></div>
         <div class="hint">Un post validé sans date se cale après le dernier post du jour, avec un écart tiré au hasard ; s'il n'y en a pas encore, il part tout de suite si l'on est dans la plage.</div></div>
-      <div class="row between" style="margin-top:14px"><label class="l" style="margin:0">Voix</label><button class="btn ghost sm" data-act="voice-template">Insérer le modèle structuré</button></div>
-      <textarea name="voice" rows="8" placeholder="Ton, phrases types, ce qu'on ne dit jamais, exemples… (texte long accepté)">${esc(a.voice)}</textarea>
+      <div class="row between" style="margin-top:14px"><label class="l" for="voice-field" style="margin:0">Voix</label><button class="btn ghost sm" data-act="voice-template">Insérer le modèle structuré</button></div>
+      <textarea id="voice-field" name="voice" rows="8" placeholder="Ton, phrases types, ce qu'on ne dit jamais, exemples… (texte long accepté)">${esc(a.voice)}</textarea>
       <label class="l">Consignes</label><textarea name="instructions">${esc(a.instructions)}</textarea>
       <label class="l">Sujets</label><input name="topics" value="${esc((a.topics || []).join(", "))}">
       <label class="l">Critères de tri de la veille</label><textarea name="triageRules">${esc(a.triageRules)}</textarea>
@@ -1417,8 +1432,8 @@ function sourcesBox(a) {
     <label class="l">Dépôts GitHub étoilés</label><input aria-label="Dépôts GitHub étoilés" data-src="githubUser" value="${esc(src.githubUser || "")}" placeholder="Votre identifiant GitHub">
     <div class="hint">Chaque nouveau dépôt étoilé devient un contenu de veille.</div>
     <label class="toggle" style="margin-top:14px"><input type="checkbox" data-src="news" ${src.news ? "checked" : ""}><span class="sw"></span>Rédiger les actualités des sources primaires</label>
-    <label class="l">Sources primaires (comptes suivis)</label>
-    ${users.length ? `<div class="chips">${users.map(w => `<label class="chip ${w.primary ? "on" : ""}"><input type="checkbox" data-primary="${w.id}" ${w.primary ? "checked" : ""}>@${esc(w.value)}</label>`).join("")}</div>
+    <div class="l" id="src-primary-lbl">Sources primaires (comptes suivis)</div>
+    ${users.length ? `<div class="chips" role="group" aria-labelledby="src-primary-lbl">${users.map(w => `<label class="chip ${w.primary ? "on" : ""}"><input type="checkbox" data-primary="${w.id}" ${w.primary ? "checked" : ""}>@${esc(w.value)}</label>`).join("")}</div>
       <div class="hint">Un nouveau post d'une source primaire est rédigé en actualité une fois son fil calmé.</div>` : `<div class="hint">Suivez d'abord des comptes dans la Veille.</div>`}
     <label class="l">Consigne des brouillons de news</label><textarea aria-label="Consigne des brouillons de news" data-src="newsPrompt" rows="3" placeholder="${esc(S.settings.newsPrompt || SRC?.defaults?.newsPrompt || "Vide : la consigne commune")}">${esc(src.newsPrompt || "")}</textarea>
     <label class="l">Reddit : subs à relever (un par ligne)</label><textarea aria-label="Reddit : subs à relever" data-src="redditSubs" rows="4" placeholder="${esc((SRC?.defaults?.redditSubs || []).join("\n") || "vibecoding\nClaudeCode")}">${esc((rd.subs || []).join("\n"))}</textarea>
