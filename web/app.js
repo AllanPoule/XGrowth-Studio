@@ -11,6 +11,30 @@ const store = {
 };
 const len = s => [...(s || "")].length;
 
+// Relie chaque <label class="l"> à son champ (id + for) : un clic sur le libellé place le curseur
+// dans le champ. Les écrans sont rendus en innerHTML, donc on passe après chaque rendu.
+let labelSeq = 0;
+function linkLabels(root = document) {
+  const CTRL = "input:not([type=hidden]),select,textarea";
+  for (const lb of root.querySelectorAll("label.l:not([for])")) {
+    if (lb.querySelector(CTRL)) continue; // champ imbriqué : déjà relié
+    let c = lb.nextElementSibling;
+    if (!c || !c.matches(CTRL)) {
+      c = null;
+      // champ suivant dans le parent, sinon dans le conteneur plus haut (libellé posé dans une rangée à bouton)
+      for (let p = lb.parentElement; p && !c; p = p.parentElement) {
+        for (const x of p.querySelectorAll(CTRL)) {
+          if (lb.compareDocumentPosition(x) & Node.DOCUMENT_POSITION_FOLLOWING) { c = x; break }
+        }
+      }
+    }
+    if (!c) continue;
+    if (!c.id) c.id = "fld-" + (++labelSeq);
+    lb.htmlFor = c.id;
+  }
+}
+new MutationObserver(() => linkLabels()).observe(document.documentElement, { childList: true, subtree: true });
+
 const I = {
   logo: '<img src="/favicon.svg" alt="" draggable="false">',
   home: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>',

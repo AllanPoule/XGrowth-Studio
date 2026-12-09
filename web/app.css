@@ -91,7 +91,9 @@ label.chip input[type=checkbox]{width:auto;margin:0;padding:0;accent-color:var(-
 .empty{padding:48px 20px;text-align:center;color:var(--muted)}
 .empty svg{width:42px;height:42px;opacity:.5;margin-bottom:10px}
 .toggle{display:flex;align-items:center;gap:10px;cursor:pointer;user-select:none}
-.toggle input{display:none}
+.toggle{position:relative}
+.toggle input{position:absolute;opacity:0;width:38px;height:22px;margin:0;left:0;top:50%;transform:translateY(-50%);cursor:pointer}
+.toggle input:focus-visible+.sw{outline:2px solid var(--a1);outline-offset:2px}
 .toggle .sw{width:38px;height:22px;border-radius:20px;background:var(--line2);position:relative;transition:background .2s;flex:none}
 .toggle .sw:after{content:"";position:absolute;top:3px;left:3px;width:16px;height:16px;border-radius:50%;background:#fff;transition:transform .2s}
 .toggle input:checked+.sw{background:var(--a1)}
