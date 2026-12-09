@@ -19,10 +19,10 @@
 :root[data-theme="light"] {
   --bg:#f3f5f1; --bg2:#edf1eb; --panel:#fff; --panel2:#f5f8f3;
   --line:#dde5dc; --line2:#c7d4c9;
-  --ink:#152522; --ink2:#314640; --muted:#536960; --faint:#65776d;
+  --ink:#152522; --ink2:#314640; --muted:#536960; --faint:#5c6e64;
   --a1:#286a48; --a2:#277963; --a3:#615da3;
   --grad:linear-gradient(110deg,#c7f586 0%,#abeba7 48%,#83dfc2 100%);
-  --ok:#197f58; --warn:#9e671c; --bad:#b83e50;
+  --ok:#167650; --warn:#8c5d12; --bad:#ae3649;
   --okbg:rgba(25,127,88,.09); --warnbg:rgba(158,103,28,.09); --badbg:rgba(184,62,80,.09);
   --shadow:0 12px 36px rgba(34,60,46,.065);
   --focus:rgba(57,123,79,.2);
