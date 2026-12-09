@@ -1,8 +1,11 @@
 package main
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -261,6 +264,117 @@ func TestStateOfEmptyStudioHasNoNullLists(t *testing.T) {
 	for _, k := range []string{"accounts", "posts", "items", "learnings", "rules", "log", "calendar"} {
 		if _, ok := data[k].([]any); !ok {
 			t.Errorf("%s doit être une liste (même vide), reçu %#v", k, data[k])
+		}
+	}
+}
+
+// ---------------------------------------------------------------- gzip statique
+
+func gzipGet(t *testing.T, method, url string, hdr map[string]string) *http.Response {
+	t.Helper()
+	req, _ := http.NewRequest(method, url, nil)
+	for k, v := range hdr {
+		req.Header.Set(k, v)
+	}
+	// Transport sans décompression automatique : on lit les octets réels.
+	resp, err := (&http.Client{Transport: &http.Transport{DisableCompression: true}}).Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return resp
+}
+
+func TestStaticGzip(t *testing.T) {
+	t.Setenv("XGROWTH_HOME", t.TempDir())
+	store, err := OpenStore(homeDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(buildHandler(NewStudio(store), ServeOptions{NoAuth: true}))
+	defer srv.Close()
+
+	for _, name := range []string{"app.js", "app.css", "index.html"} {
+		want, err := webFS.ReadFile("web/" + name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		url := srv.URL + "/" + name
+
+		resp := gzipGet(t, "GET", url, map[string]string{"Accept-Encoding": "gzip"})
+		raw, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if resp.Header.Get("Content-Encoding") != "gzip" {
+			t.Fatalf("%s : Content-Encoding = %q", name, resp.Header.Get("Content-Encoding"))
+		}
+		if !strings.Contains(resp.Header.Get("Vary"), "Accept-Encoding") {
+			t.Fatalf("%s : Vary = %q", name, resp.Header.Get("Vary"))
+		}
+		if resp.Header.Get("Cache-Control") != "no-cache" {
+			t.Fatalf("%s : Cache-Control = %q", name, resp.Header.Get("Cache-Control"))
+		}
+		zr, err := gzip.NewReader(bytes.NewReader(raw))
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := io.ReadAll(zr)
+		if err != nil || !bytes.Equal(got, want) {
+			t.Fatalf("%s : corps décompressé différent du fichier embarqué (%v)", name, err)
+		}
+		if name == "app.js" && len(raw) >= len(want) {
+			t.Fatalf("app.js n'est pas plus petit : %d >= %d", len(raw), len(want))
+		}
+
+		// sans l'en-tête : corps brut
+		resp = gzipGet(t, "GET", url, nil)
+		raw, _ = io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if resp.Header.Get("Content-Encoding") != "" || !bytes.Equal(raw, want) {
+			t.Fatalf("%s : sans Accept-Encoding le corps doit être brut", name)
+		}
+		if !strings.Contains(resp.Header.Get("Vary"), "Accept-Encoding") {
+			t.Fatalf("%s : Vary absent sur la réponse brute", name)
+		}
+
+		// gzip refusé explicitement
+		resp = gzipGet(t, "GET", url, map[string]string{"Accept-Encoding": "gzip;q=0, identity"})
+		resp.Body.Close()
+		if resp.Header.Get("Content-Encoding") != "" {
+			t.Fatalf("%s : gzip;q=0 ne doit pas être compressé", name)
+		}
+	}
+
+	// HEAD : pas de compression, pas de corps
+	resp := gzipGet(t, "HEAD", srv.URL+"/app.js", map[string]string{"Accept-Encoding": "gzip"})
+	resp.Body.Close()
+	if resp.StatusCode != 200 || resp.Header.Get("Content-Encoding") != "" {
+		t.Fatalf("HEAD : %d, Content-Encoding %q", resp.StatusCode, resp.Header.Get("Content-Encoding"))
+	}
+
+	// Range : inchangé (206, octets bruts)
+	want, _ := webFS.ReadFile("web/app.js")
+	resp = gzipGet(t, "GET", srv.URL+"/app.js", map[string]string{"Accept-Encoding": "gzip", "Range": "bytes=0-99"})
+	part, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusPartialContent || resp.Header.Get("Content-Encoding") != "" || !bytes.Equal(part, want[:100]) {
+		t.Fatalf("Range : %d, Content-Encoding %q, %d octets", resp.StatusCode, resp.Header.Get("Content-Encoding"), len(part))
+	}
+
+	// l'API n'est jamais compressée
+	resp = gzipGet(t, "GET", srv.URL+"/api/state", map[string]string{"Accept-Encoding": "gzip", "X-XGrowth": "1"})
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.Header.Get("Content-Encoding") != "" || !json.Valid(body) {
+		t.Fatalf("/api/state : Content-Encoding %q, JSON valide %v", resp.Header.Get("Content-Encoding"), json.Valid(body))
+	}
+}
+
+func TestAcceptsGzip(t *testing.T) {
+	for h, want := range map[string]bool{
+		"": false, "gzip": true, "GZIP": true, "br, gzip;q=0.5": true, "deflate": false,
+		"gzip;q=0": false, "gzip; q=0.0": false, "identity": false, "x-gzip": false,
+	} {
+		if got := acceptsGzip(h); got != want {
+			t.Errorf("acceptsGzip(%q) = %v, attendu %v", h, got, want)
 		}
 	}
 }
