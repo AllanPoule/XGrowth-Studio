@@ -39,7 +39,7 @@ dernière version.
   (compteur recalculé sur les réponses publiées, donc persistant), lien seulement vers le domaine configuré ; r/daddit =
   aucun prénom d'enfant (ceux du fil et ceux des réglages) ni détail identifiant, avec la mention « relecture protection
   des mineurs ». Ajout manuel d'un fil par son lien (`POST /api/reddit/add-url`, `reddit-add`) : lu dans Arctic Shift
-  par son identifiant (`/api/posts/ids`), jamais sur Reddit. Onglet « Reddit » dans le studio ; commandes `reddit-draft`,
+  par son identifiant (`GET /api/posts/ids` d'Arctic Shift, pas une route du studio), jamais sur Reddit. Onglet « Reddit » dans le studio ; commandes `reddit-draft`,
   `reddit-add`, `reddit-published`, `reddit-stats`. Aucune route ni bouton pour publier, voter, suivre ou écrire sur Reddit.
 - **Source Reddit (lot 1)** : réglages par compte (subs, mots-clés, réchauffement), relevé en lecture seule de l'archive
   Arctic Shift (un relevé / 2 h, une requête / 2 s), contenus `reddit:<sub>` dédoublonnés par URL, texte traité comme
@@ -67,12 +67,12 @@ dernière version.
   - **Statuts** « À traiter », « Répondu » (aussi posé quand le brouillon lié est publié) et « Ignoré ».
   - **Brouillon sur demande seulement** (« Suggérer une réponse ») : un brouillon ordinaire, à valider comme les
     autres. Aucun envoi automatique. Routes : `POST /api/inbox/sync`, `/api/inbox/{id}/status`,
-    `/api/inbox/{id}/draft`, `/api/accounts/{nom}/inbox`.
+    `/api/inbox/{id}/draft`, `/api/accounts/{name}/inbox`.
 - **Centre de contrôle des publications** (onglet « Contrôle », pastille du nombre de points à traiter) : une page
   qui répond à « est-ce que tout tourne, et qu'est-ce qui demande mon intervention ? ».
   - **Pause par compte** : le planificateur ne publie rien pour un compte en pause (les posts restent en file, la
     publication reprend à la reprise). L'état est dans `data.json` : il survit au redémarrage, et enregistrer le
-    formulaire du compte ne lève pas la pause. Routes : `POST /api/accounts/{nom}/pause`.
+    formulaire du compte ne lève pas la pause. Routes : `POST /api/accounts/{name}/pause`.
   - **Dernier passage de chaque boucle** (publication, puis veille/tri/statistiques), noté dans `scheduler.json`
     (dossier de données) avec l'intervalle du planificateur ; alerte si un passage a plus de 3 intervalles
     (5 minutes au moins) ou n'a jamais eu lieu.

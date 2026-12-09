@@ -82,6 +82,8 @@ when the human asks; an active pain needs a verified solution.
 draft <account> --topic "brief" [-n 3] [--type key]   Claude drafts n posts (of one post type if given)
 draft <account> --item <item id> [-n 2]    drafts from a watched post
 reply <account> <url|id> [--quote]         Claude drafts a reply (or quote)
+reply-draft --account a --target-file f [--url link] [--comment]   LinkedIn: draft a reply (or comment) from text pasted in a file; nothing is sent
+handled <id>                               mark a draft handled (refused for a Reddit reply: use reddit-published)
 write <account> "text" [--reply-to id] [--quote-of id] [--media file]   your own draft
 edit <id> "new text"                       any edit sends the post back to draft
 rewrite <id> --feedback "shorter, one idea" Claude rewrites; the feedback becomes a lesson
