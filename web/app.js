@@ -127,13 +127,26 @@ async function api(path, body) {
   return e.data;
 }
 
+// Durées d'affichage (ms) ; une pause au survol ou au focus suspend le minuteur
+const TOAST_MS = { ok: 6000, err: 12000 };
 function toast(msg, err) {
   const t = document.createElement("div");
   t.className = "toast" + (err ? " err" : "");
+  if (err) t.setAttribute("role", "alert");
+  t.tabIndex = -1;
   t.innerHTML = (err ? I.alert : I.check) + `<div>${esc(msg)}</div>`;
   $("#toasts").append(t);
-  setTimeout(() => t.remove(), err ? 7000 : 3200);
+  Toast.holdTimer(t, err ? TOAST_MS.err : TOAST_MS.ok, () => t.remove());
 }
+
+// aria-pressed des boutons .seg, reflet de la classe « on » (tenu à jour à chaque rendu ou clic)
+function syncSeg(root = document) {
+  root.querySelectorAll(".seg button").forEach(b => {
+    const v = String(b.classList.contains("on"));
+    if (b.getAttribute("aria-pressed") !== v) b.setAttribute("aria-pressed", v);
+  });
+}
+new MutationObserver(() => syncSeg()).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["class"] });
 
 // exécute une action avec un bouton en attente puis recharge l'état
 async function run(btn, fn, okMsg, opts = {}) {
@@ -329,7 +342,7 @@ function render() {
   const r = route(), c = counts();
   if (r !== "watch") watchBaseline = undefined;
   const prov = S.ai?.provider, pinfo = (P || []).find(p => p.id === prov);
-  const navItem = ([k, l, ic], cls = "") => `<a href="#/${k}" class="${k === r ? "on" : ""} ${cls}">${ic}<span>${l}</span>${c[k] ? `<span class="count">${c[k]}</span>` : ""}</a>`;
+  const navItem = ([k, l, ic], cls = "") => `<a href="#/${k}" class="${k === r ? "on" : ""} ${cls}"${k === r ? ' aria-current="page"' : ""}>${ic}<span>${l}</span>${c[k] ? `<span class="count">${c[k]}</span>` : ""}</a>`;
   $("#root").innerHTML = `<div class="app">
     <aside class="side">
       <div class="brand"><span class="mark">${I.logo}</span><span class="brandword">XGrowth<span class="brand-sub">STUDIO</span></span></div>
@@ -346,7 +359,7 @@ function render() {
       <div class="mtop"><span class="mark">${I.logo}</span><span class="brandword">XGrowth<span class="brand-sub">STUDIO</span></span><span class="spacer"></span>${S.accounts.length > 1 ? ctxSelect(true, "ctx-acc-m") : ""}<button class="btn ghost sm" data-go="settings">${esc(providerName(prov))}</button></div>
       <main class="main"><div class="wrap" id="view"></div></main>
     </div>
-    <nav class="mnav">${routesShown().filter(x => x[0] !== "published" && (x[0] !== "comments" || (S.campaigns || []).length)).map(([k, l, ic]) => `<a href="#/${k}" class="${k === r ? "on" : ""}">${ic}<span>${l}</span>${c[k] ? `<span class="count">${c[k]}</span>` : ""}</a>`).join("")}</nav>
+    <nav class="mnav">${routesShown().filter(x => x[0] !== "published" && (x[0] !== "comments" || (S.campaigns || []).length)).map(([k, l, ic]) => `<a href="#/${k}" class="${k === r ? "on" : ""}"${k === r ? ' aria-current="page"' : ""}>${ic}<span>${l}</span>${c[k] ? `<span class="count">${c[k]}</span>` : ""}</a>`).join("")}</nav>
   </div>`;
   const views = { home: vHome, queue: vQueue, compose: vCompose, calendar: vCalendar, watch: vWatch, published: vPublished, settings: vSettings, comments: vComments, inbox: vInbox, replies: vReplies, reddit: vReddit, control: vControl };
   (views[r] || vHome)($("#view"));

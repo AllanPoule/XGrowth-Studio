@@ -215,6 +215,7 @@ tr:last-child td{border-bottom:0}
 /* ---------- toast */
 #toasts{position:fixed;right:20px;bottom:20px;z-index:60;display:flex;flex-direction:column;gap:8px;max-width:min(420px,calc(100vw - 40px))}
 .toast{background:var(--panel2);border:1px solid var(--line2);box-shadow:var(--shadow);border-radius:12px;padding:12px 14px;display:flex;gap:10px;align-items:flex-start;animation:pop .25s ease}
+.toast:focus-visible{outline:2px solid var(--accent,currentColor);outline-offset:2px}
 .toast svg{width:18px;height:18px;flex:none;margin-top:1px;color:var(--ok)}
 .toast.err svg{color:var(--bad)}
 @keyframes pop{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
