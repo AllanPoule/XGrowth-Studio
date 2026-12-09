@@ -240,6 +240,7 @@ td {padding:13px}
 :root[data-theme="light"] .gradtext {background:linear-gradient(100deg,#2a8055,#347d86);background-clip:text;-webkit-background-clip:text;color:transparent}
 .feat {gap:16px;margin-top:30px}
 .feat .card {padding:21px}
+.feat h2 {font-size:15px;margin:0 0 4px;font-weight:740;letter-spacing:-.022em}
 .feat svg {color:var(--a2)}
 .how li:before {background:var(--okbg);color:var(--a2);border-color:rgba(150,220,170,.22)}
 /* Empty states & notifications */

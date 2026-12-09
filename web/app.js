@@ -1593,9 +1593,9 @@ const wizard = {
     v.innerHTML = `<h1>Votre studio de croissance sur X, <span class="gradtext">piloté par l'IA</span>.</h1>
       <p class="lead">L'IA de votre choix écrit dans votre voix, surveille votre domaine et prépare vos posts. Vous gardez la main : rien ne part sans votre validation.</p>
       <div class="feat">
-        <div class="card">${I.spark}<h3>Écrit comme vous</h3><p class="small muted">Votre ton, vos sujets, vos leçons. L'IA apprend de chaque retouche.</p></div>
-        <div class="card">${I.radar}<h3>Veille et tri</h3><p class="small muted">Comptes, recherches et signets triés pour n'en garder que l'utile.</p></div>
-        <div class="card">${I.shield}<h3>Vous validez</h3><p class="small muted">Garde-fous, créneaux, limites. Chaque post est signé avant l'envoi.</p></div>
+        <div class="card">${I.spark}<h2>Écrit comme vous</h2><p class="small muted">Votre ton, vos sujets, vos leçons. L'IA apprend de chaque retouche.</p></div>
+        <div class="card">${I.radar}<h2>Veille et tri</h2><p class="small muted">Comptes, recherches et signets triés pour n'en garder que l'utile.</p></div>
+        <div class="card">${I.shield}<h2>Vous validez</h2><p class="small muted">Garde-fous, créneaux, limites. Chaque post est signé avant l'envoi.</p></div>
       </div>
       <p class="muted">5 minutes pour tout configurer.</p>${this.nav("Commencer")}`;
   },
