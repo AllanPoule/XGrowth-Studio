@@ -10,7 +10,7 @@ Vous validez. XGrowth publie.
 
 [Fonctionnalités](#fonctionnalités) · [Démarrage](#démarrage-en-2-minutes) · [IA](#lia-de-votre-choix) · [Connexion à X](#connexion-à-x) · [Déploiement privé](#déploiement-privé-netbird-tailscale) · [CLI et agents](#cli-et-agents) · [Identité visuelle](docs/BRAND.md) · [Changelog](CHANGELOG.md) · [English](#english)
 
-![Go](https://img.shields.io/badge/Go-1.25-00ADD8?logo=go&logoColor=white)
+![Go](https://img.shields.io/badge/Go-1.26-00ADD8?logo=go&logoColor=white)
 ![Licence](https://img.shields.io/badge/licence-AGPL--3.0-8b5cf6)
 ![Un binaire](https://img.shields.io/badge/d%C3%A9ploiement-un%20binaire-22d3ee)
 

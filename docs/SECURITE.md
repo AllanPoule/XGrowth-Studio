@@ -1,35 +1,21 @@
 # Vérifications de sécurité : govulncheck et en-têtes HTTP
 
-Mesures du 10/12/2026, sur `main` (5dcab6e, #63 à #66 en ligne), plateforme linux/arm64.
+Mesures du 10/12/2026, plateforme linux/arm64 (en-têtes revérifiés sous Go 1.26.11).
 Ce document consigne des relevés réels ; aucun code applicatif n'a été modifié.
 
 ## 1. govulncheck
 
-- Toolchain : Go 1.25.14 (archive officielle go.dev, somme SHA-256 vérifiée), `go.mod` : `go 1.25.0`.
-- Outil : govulncheck v1.10.0, base de vulnérabilités `vuln.go.dev` mise à jour le 04/12/2026 21:12 UTC.
-- Commande : `govulncheck ./...`
+Relevé initial (avant la montée de toolchain) : Go 1.25.14, govulncheck v1.10.0, base `vuln.go.dev` du 04/12/2026 21:12 UTC : 12 vulnérabilités atteignables, toutes dans la bibliothèque standard (GO-2026-6859 net/http, 6809 crypto/x509, 6617/6613/6612/6611/6610/6609/6603 net/http, 6608 net/textproto, 6607 crypto/tls, 6605 net/http/httputil), corrigées dans Go >= 1.26.11.
 
-Résultat : **12 vulnérabilités atteignables, toutes dans la bibliothèque standard de Go**, aucune dans une dépendance du dépôt.
+Relevé après montée de toolchain (10/12/2026, linux/arm64) :
 
-| Identifiant | Paquet (Go 1.25.14) | Corrigé dans |
-|---|---|---|
-| GO-2026-6859 | net/http | go1.26.11 |
-| GO-2026-6809 | crypto/x509 | go1.26.10 |
-| GO-2026-6617, 6613, 6612, 6611, 6610, 6609, 6603 | net/http | go1.26.9 |
-| GO-2026-6608 | net/textproto | go1.26.9 |
-| GO-2026-6607 | crypto/tls | go1.26.9 |
-| GO-2026-6605 | net/http/httputil | go1.26.9 |
+- Toolchain : Go 1.26.11 (archive officielle go.dev), `go.mod` : `go 1.26.11` ; CI : `setup-go` avec `go-version-file: go.mod`, donc 1.26.11.
+- Dépendances indirectes : `go.opentelemetry.io/otel`, `otel/metric`, `otel/trace` en v1.47.0 (corrige GO-2026-6975) ; `otel/log` v1.47.0 et `auto/sdk` v1.2.1 ajoutés par `go mod tidy`.
+- Outil : govulncheck v1.10.0, base du 04/12/2026 21:12 UTC. Commande : `govulncheck ./...`
 
-Détail de chaque entrée : `https://pkg.go.dev/vuln/<identifiant>`.
+Résultat : **No vulnerabilities found.** (0 vulnérabilité atteignable, 0 dans les paquets importés ou modules requis.)
 
-Présentes mais non appelées par le code (informatif) :
-
-- Paquets importés : GO-2026-6604 (os, corrigé dans go1.26.9) et un second signalement de la bibliothèque standard.
-- Modules requis : GO-2026-6975, `go.opentelemetry.io/otel` v1.33.0 (indirect, tiré par le SDK Anthropic), corrigé dans v1.47.0 ; GO-2026-6600 et GO-2026-6599 (bibliothèque standard, go1.26.9).
-
-Lecture : le correctif passe par la toolchain (Go ≥ 1.26.11), pas par `go.mod`/`go.sum` : aucune version de la branche 1.25 ne les corrige à la date de la mesure (1.25.14 est la dernière publiée). Passer la directive `go` à 1.26 dépasse le périmètre de cette vérification : ticket à ouvrir (« monter la toolchain à Go 1.26.11 ou plus, mettre à jour la CI, relancer govulncheck »). Les binaires publiés doivent être compilés avec une toolchain corrigée.
-
-`go vet ./...` et `go test ./...` passent avec Go 1.25.14.
+`go vet ./...` et `go test ./...` passent avec Go 1.26.11. Les binaires de `make release` (linux/darwin, amd64/arm64) compilent.
 
 ## 2. En-têtes de sécurité sur un serveur lancé
 
