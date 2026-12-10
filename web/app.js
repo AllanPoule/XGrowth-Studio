@@ -244,7 +244,8 @@ async function boot() {
     render();
     liReturn();
   } catch (e) {
-    $("#root").innerHTML = `<div class="authbox"><div class="card"><h3>Studio injoignable</h3><p class="muted">${esc(e.message)}</p><button class="btn" onclick="location.reload()">Réessayer</button></div></div>`;
+    $("#root").innerHTML = `<div class="authbox"><div class="card"><h3>Studio injoignable</h3><p class="muted">${esc(e.message)}</p><button class="btn" id="retry">Réessayer</button></div></div>`;
+    $("#retry").addEventListener("click", () => location.reload());
   }
 }
 
