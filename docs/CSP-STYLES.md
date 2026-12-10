@@ -39,7 +39,7 @@ Familles (occurrences, valeurs distinctes) :
 | Zone de dépôt de fichier | 1 | `display:block;margin-top:8px;padding:12px;border:2px dashed var(--line,#888);border-radius:8px;text-align:center;cursor:pointer` |
 | Dynamique | 1 | voir §2 |
 
-Total : 185 statiques + 1 dynamique = 186 occurrences.
+Total : 185 statiques + 1 dynamique = 186 occurrences. Les effectifs des familles sont comptés à la main et peuvent différer de 1 ou 2 du total ; le total de référence est celui du §1.
 
 Conséquence : environ 10 classes utilitaires (`.mt-4/6/8/10/12/14/16/18/20/22`, `.mt-0`, `.w-auto`, `.grow`, `.ico-12/14`, `.nowrap`, `.prewrap`, `.bad`) remplacent à elles seules environ 70 % des occurrences. Le reste est de l'ordre de 25 classes à nom sémantique, spécifiques à un écran. Les classes utilitaires s'ajoutent à `app.css` par un bloc séparé et préfixé, sans toucher aux règles existantes.
 
@@ -75,7 +75,7 @@ Une vue par lot, chacune dans une PR légère (relecture + tests, Lighthouse acc
 | 11 | Entrée et coque : `liBanner`, `authShell`, `renderSetup`, `renderLogin`, `campaignForm`, divers (`200-373`, `1973-2039`) | ~8 (~9) | ~5 lignes |
 | 12 (final) | Retirer `'unsafe-inline'` de `server.go`, test d'en-tête | 1 + test | 0 |
 
-Les lots 1 à 11 couvrent les 162 lignes (186 occurrences) ; vérification de chaque lot : `grep -c 'style="'` sur la plage descend à 0, et le total de `app.js` décroît d'autant.
+Les plages des lots 1 à 11 couvrent l'essentiel des 162 lignes (la somme des estimations ci-dessus en donne ~156, l'écart venant de lignes isolées hors plage, à rattacher au lot voisin au moment du lot) ; vérification de chaque lot : `grep -c 'style="'` sur la plage descend à 0, et le total de `app.js` décroît d'autant.
 
 Chaque lot est LÉGER au sens où il touche une vue et reste sous environ 40 lignes d'`app.js` (le lot 7, le plus gros, en compte 30). Les lots 3 et 7 sont les plus larges : si la relecture les juge trop gros, les scinder en deux.
 
