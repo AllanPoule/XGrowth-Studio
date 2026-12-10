@@ -36,6 +36,22 @@ Aucun audit d'accessibilité ni de bonnes pratiques n'échoue après correction.
 - Réduire le CSS inutilisé : plus signalé après gzip (30 KiB avant).
 - Réduire le JavaScript inutilisé : 48 KiB après gzip (165 KiB avant ; `app.js` monolithique, découpage par vue possible).
 
+## Vues avec données : file, calendrier, réglages
+
+Mesure du 10/12/2026 sur `main` à `4b85ace` (avant) puis sur la branche de correction (après). Lighthouse 13.7.0, mobile émulé (profil par défaut, throttling simulé), Chrome for Testing 159 headless, un seul passage par mesure (la performance varie de plusieurs points d'un passage à l'autre : elle n'est pas l'objet de cette mesure). Thème sombre obtenu avec `--force-dark-mode` ; le thème clair est le défaut de Chrome.
+
+Données : un `data.json` fictif et local (2 comptes en backend `dryrun`, 7 brouillons dont 1 en échec, 5 posts programmés, 1 publié, 3 contenus de veille), `XGROWTH_HOME` temporaire, `--no-auth --no-scheduler`, aucun appel réseau externe, aucun secret. Pages : `/#/queue` (À valider), `/#/calendar`, `/#/settings`.
+
+| Vue | Thème | Accessibilité avant | Accessibilité après | Bonnes pratiques | Défauts relevés |
+|---|---|---|---|---|---|
+| File (À valider) | Clair / sombre | 100 / 100 | 100 / 100 | 100 / 100 | Aucun |
+| Calendrier | Clair / sombre | 100 / 100 | 100 / 100 | 100 / 100 | Aucun |
+| Réglages | Clair / sombre | 91 / 91 | 96 / 96 | 100 / 100 | `select-name` : le sélecteur de compte des retours (`#la`) n'avait pas de nom accessible (corrigé). `color-contrast` : 6 éléments en texte secondaire (`.small.muted`, `.pill`), contraste 2,66 à 2,79 en clair et 3,73 en sombre (non corrigé : KIN-603). |
+
+Correction : `aria-label="Compte concerné par la leçon"` sur `#la` (`web/app.js`). Un balayage du DOM des trois vues (champs, listes déroulantes, zones de texte, boutons et liens sans nom accessible) ne relève plus rien après correction. Ordre des titres : `heading-order` passe sur les trois vues.
+
+Performance des vues avec données (indicatif, non traitée ici) : 84 à 100 selon le passage.
+
 ## Limites
 
-Seul l'écran affiché sans compte configuré (assistant de bienvenue) est audité. Les autres vues (file, calendrier, réglages…) demandent des données et ne sont pas couvertes.
+Sont audités : l'assistant de bienvenue et, sur données fictives, la file, le calendrier et les réglages. Les autres vues (accueil, créer, commentaires, réponses reçues, veille, performances, contrôle) ne sont pas couvertes. Lighthouse ne détecte qu'une partie des défauts d'accessibilité : un audit manuel (clavier, lecteur d'écran) reste nécessaire.
