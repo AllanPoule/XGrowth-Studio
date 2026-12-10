@@ -295,3 +295,13 @@ mark.ph{background:var(--warnbg);color:var(--warn);border-radius:4px;padding:0 3
 .evmv{display:flex;gap:4px;justify-content:flex-end;margin-top:4px}
 .evmv .btn{padding:2px 8px;min-height:28px}
 .qmv{display:flex;gap:6px;justify-content:flex-end;margin:-4px 0 10px}
+
+/* ---------- utilitaires partagés (lot 0 du chantier CSP, docs/CSP-STYLES.md) : remplacent les attributs style="…" en ligne ; les classes s'ajoutent ici lot par lot */
+.mt-6{margin-top:6px}
+.mt-8{margin-top:8px}
+/* spécificité 2 classes : brand.css (chargé après) pose .tw-text{margin-top:10px} */
+.tw-text.my-8{margin:8px 0}
+.mb-12{margin:0 0 12px}
+.w-60{width:60px}
+.w-70{width:70px}
+.w-80{width:80px}

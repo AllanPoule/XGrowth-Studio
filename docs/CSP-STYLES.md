@@ -61,8 +61,8 @@ Une vue par lot, chacune dans une PR légère (relecture + tests, Lighthouse acc
 
 | Lot | Contenu | Lignes touchées (occ.) | CSS ajouté |
 |---|---|---|---|
-| 0 (inclus dans le lot 1) | Création du bloc de classes utilitaires et de `.p-<fournisseur>` | 0 dans `app.js` | ~40 lignes |
-| 1 | `vInbox` (`app.js:1908-1934`) | 9 (9) | utilitaires du lot 0 |
+| 0 (inclus dans le lot 1) — **bloc créé** (fin de `app.css`, 7 règles utiles à `vInbox` ; le reste vient avec chaque lot) | Création du bloc de classes utilitaires et de `.p-<fournisseur>` | 0 dans `app.js` | ~40 lignes |
+| 1 | `vInbox` (`app.js:1908-1934`) — **fait** (10/12/2026) | 9 (9) | utilitaires du lot 0 (7 règles) |
 | 2 | `vComments` + `vReplies` (`1886-1972`, hors `vInbox`) | 13 (13) | quelques classes |
 | 3 | Cartes partagées : `tweetCard`, `historyHTML`, `mediaBox`, `liTools` (`374-506`) | 25 (27) | ~15 lignes |
 | 4 | `vControl` + `vHome` (`519-578`) | 8 (9) | ~10 lignes |
@@ -90,4 +90,16 @@ Décision attendue de Louis sur le lot 1 :
 - **A (recommandé)** : lot 1 = `vInbox` avec création du bloc utilitaire (lot 0). Une vue, 9 lignes touchées, et les classes servent ensuite à tous les autres lots.
 - **B** : lot 1 = une vue sans classes partagées (`vCalendar`, 1 ligne), pour valider d'abord le principe ; les utilitaires viennent au lot 2.
 
-Décision de Louis : _en attente_ (à consigner ici, avec la date, au retour de Louis).
+Décision de Louis : **A**, le 10/12/2026 (lot 1 = `vInbox`, avec création du bloc utilitaire).
+
+## 8. Avancement
+
+| Lot | État | `grep -c 'style="' web/app.js` | Reste |
+|---|---|---|---|
+| 1 `vInbox` | fait (10/12/2026) | 162 → 153 (0 sur la plage de `vInbox`) | 153 lignes, lots 2 à 12 |
+
+Remarques du lot 1 :
+
+- `brand.css` est chargé après `app.css` : à égalité de spécificité, il l'emporte. `brand.css` pose `.tw-text{margin-top:10px}`, donc l'utilitaire du texte de la réponse est écrit `.tw-text.my-8` (deux classes) ; sinon la carte gagnait 2 px par réponse. À vérifier aux lots suivants pour toute classe utilitaire posée sur un élément qui a déjà une règle dans `brand.css`.
+- `flex-wrap:wrap` en ligne sur la ligne des réglages est supprimé sans classe : `.row` le fournit déjà (`app.css:55`).
+- La CSP de `server.go` est inchangée dans ce lot.
