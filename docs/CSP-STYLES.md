@@ -65,8 +65,8 @@ Une vue par lot, chacune dans une PR légère (relecture + tests, Lighthouse acc
 | 1 | `vInbox` (`app.js:1908-1934`) — **fait** (10/12/2026) | 9 (9) | utilitaires du lot 0 (7 règles) |
 | 2 | `vComments` + `vReplies` (`1886-1972`, hors `vInbox`) — **fait** (10/12/2026) | 13 (13) | 9 classes (`.mt-0/10/12/18`, `.m-0`, `.my-seg`, `.w-auto`, `.w-150`, `.txt-bad`) |
 | 3 | Cartes partagées : `tweetCard`, `historyHTML`, `mediaBox`, `liTools` (`374-506`) — **fait** (10/12/2026) | 25 (27) | 13 règles (`svg.ico-*`, `.media-*`, `.fx-1*`, `.tw-why.blk`…) |
-| 4 | `vControl` + `vHome` (`519-578`) — **fait** (10/12/2026) | 8 (8 ; le doc en annonçait 9, le décompte réel sur `main` est 8) | 5 règles (`.my-8`, `.mt-4`, `.mt-8-b0`, `.card.bd-bad`, `a.a-block`) |
-| 5 | `vQueue`, `vCompose`, `ideaBank` (`715-764`) | 8 (9) | ~5 lignes |
+| 4 | `vControl` + `vHome` (`519-578`) — **fait** (10/12/2026) | 8 (9) | 5 règles (`.my-8`, `.mt-4`, `.mt-8-b0`, `.card.bd-bad`, `a.a-block`) |
+| 5 | `vQueue`, `vCompose`, `ideaBank` (`715-764`) — **fait** (10/12/2026) | 8 (9) | 0 (classes des lots 2 et 3 réutilisées) |
 | 6 | `vWatch` + `vPublished` (`796-908`) | 11 (15) | ~10 lignes |
 | 7 | `vSettings` + `providerCards` + `rulesBlock`, `feedbackList` (`909-1114`) ; inclut le seul style dynamique | 30 (37) | ~25 lignes |
 | 8 | `accountForm`, `linkedinAccountForm`, `readAccountForm`, `sourcesBox`, `sourcesCommon` (`1116-1522`) | 25 (29) | ~20 lignes |
@@ -99,7 +99,17 @@ Décision de Louis : **A**, le 10/12/2026 (lot 1 = `vInbox`, avec création du b
 | 1 `vInbox` | fait (10/12/2026) | 162 → 153 (0 sur la plage de `vInbox`) | 153 lignes, lots 2 à 12 |
 | 2 `vComments` + `vReplies` | fait (10/12/2026) | 153 → 140 (0 sur les lignes 1886-1972) | 140 lignes, lots 3 à 12 |
 | 3 cartes partagées | fait (10/12/2026) | 140 → 115 (0 sur les lignes 374-510 ; 27 attributs retirés) | 115 lignes, lots 4 à 12 |
-| 4 `vControl` + `vHome` | fait (10/12/2026) | 115 → 107 (0 sur les lignes 519-582 ; 8 attributs retirés) | 107 lignes, lots 5 à 12 |
+| 4 `vControl` + `vHome` | fait (10/12/2026) | 115 → 107 lignes, 137 → 128 attributs (0 sur les lignes 519-582 ; 8 lignes, 9 attributs retirés) | 107 lignes (128 attributs), lots 5 à 12 |
+| 5 `vQueue` + `vCompose` + `ideaBank` | fait (10/12/2026) | 107 → 99 lignes, 128 → 119 attributs (0 sur les lignes 715-764 ; 8 lignes, 9 attributs retirés) | 99 lignes (119 attributs), lots 6 à 12 |
+
+Deux décomptes, à ne pas confondre (valeurs sur `main` après le lot 5) :
+
+| Commande | Ce qu'elle compte | Valeur |
+|---|---|---|
+| `grep -c 'style="' web/app.js` | lignes contenant au moins un `style="` | 99 |
+| `grep -o 'style="' web/app.js \| wc -l` | attributs `style="` | 119 |
+
+Les colonnes « lignes (attributs) » du §5 suivent cette règle ; le total de départ était 162 lignes (186 attributs).
 
 Décision de Louis (10/12/2026) : lots un par un, chacun en PR légère ; le lot 4 est `vControl` + `vHome`, sans modifier `scripts/csp-rejeu.js`.
 
@@ -125,7 +135,14 @@ Remarques du lot 3 :
 
 Remarques du lot 4 :
 
-- Décompte : 8 attributs `style="` sur `app.js:519-582` (530, 531, 534, 536 ×2, 537, 542, 569, 573 ; le doc en annonçait 9). Total `app.js` 115 → 107, 0 sur la plage. Tous les `esc()` des deux vues sont conservés (seuls des attributs `style` et des `class` changent).
+- Décompte : 9 attributs `style="` sur 8 lignes de `app.js:519-582` (530, 531, 534, 536 ×2, 537, 542, 569, 573). Total `app.js` 115 → 107 lignes, 137 → 128 attributs, 0 sur la plage. Tous les `esc()` des deux vues sont conservés (seuls des attributs `style` et des `class` changent).
 - Règle `brand.css`, par élément : `div.card` (`border-color`) : `brand.css:128` pose `border-color:var(--line)` sur `.card,.tweet,.kpi…` (0,1,0, chargé après) donc `.card.bd-bad{border-color:var(--bad)}` (0,2,0). `p` (marges `.my-8`, `.mt-4`, `.mt-8-b0`, `.mt-8` existant) : aucune règle `p` ni `.small`/`.muted` de marge dans `brand.css` (seul `.composer .bar > .small` en mobile, étranger) ; `app.css` ne pose que `.head p` (étranger). `.grid2` (`.mt-4`) : `brand.css` ne pose que `gap` et, en mobile, `grid-template-columns` : aucune marge. `a[data-drag]` (`a.a-block`) : `a{color}` (`brand.css:39`, 0,0,1), `a:hover{color}` (`brand.css:40`, 0,1,1) et `a:hover{text-decoration:underline}` (`app.css:18`, 0,1,1) battraient une classe seule : la règle est écrite `a.a-block,a.a-block:hover` (0,2,0 / 0,2,1) pour garder `color:inherit` et l'absence de soulignement au survol, comme le style en ligne.
 - `.mt-8-b0` (`margin:8px 0 0`) : un `margin-top` seul laisserait la marge basse par défaut du `<p>` ; le style d'origine la mettait à 0.
 - Rejeu : `scripts/csp-rejeu.js` couvre déjà l'accueil mais pas le Contrôle (ni de données de contrôle dans ses données fictives) ; le script n'est pas modifié dans ce lot, le Contrôle est rejoué avec une copie hors dépôt (publications incertaines et en retard, compte en pause, LinkedIn non connecté). Ajout de ces états au script : à décider avec Hugo, hors périmètre du lot.
+
+Remarques du lot 5 :
+
+- Décompte : 9 attributs `style="` sur 8 lignes de `app.js:715-764` (719, 740, 744 ×2, 751, 755, 757, 759, 762). Total `app.js` 107 → 99 lignes, 128 → 119 attributs, 0 sur la plage. Tous les `esc()` sont conservés.
+- Aucune règle CSS ajoutée : `.w-150`, `.fx-1`, `.w-auto`, `.mt-8`, `.mt-10`, `.mt-12` et `.m-0` existent déjà (lots 2 et 3).
+- Règle `brand.css`, par élément : `input`/`select` (`.w-150`, `.w-auto`, `.fx-1 w-auto`) : `brand.css:159` ne redéfinit que `background`, `border-color`, `border-radius`, `padding`, `font-size`, `min-height`, jamais `width` ni `flex` ; `app.css:75` pose `input,textarea,select{width:100%}` (0,0,1), battu par une classe (0,1,0). `label.small.muted` (`.fx-1`) et `b` (`.fx-1`) : aucune règle dans `brand.css`. `.row` (`.mt-8`, `.mt-10`) : seule `.head:not(.home-head) .row` en mobile, étrangère. `p.small.muted` (`.m-0`) : aucune marge dans `brand.css`. `details.tune` (`.mt-12`) : `app.css:255` ne pose ni marge haute ni largeur ; `.idea .small{margin-top:4px}` (0,2,0) vise d'autres éléments.
+- `scripts/csp-rejeu.js` : seul le tableau `STATES` change (ajout des états Contrôle, Créer et banque d'idées).

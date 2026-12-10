@@ -716,7 +716,7 @@ function vQueue(v) {
   const lf = store.get("lineFilter", "");
   const ps = S.posts.filter(p => inCtx(p.account) && (p.status === "draft" || p.status === "failed") && !p.campaignId && !isHand(p) && (!lf || p.line === lf)).slice().reverse();
   v.innerHTML = `<div class="head"><div><h1>À valider</h1><p>Relisez, retouchez, validez. Rien ne part sur X ni sur LinkedIn sans votre feu vert.</p></div>
-    <div class="row">${lineFilter()}<span class="small muted">Validé par</span><input aria-label="Votre nom" id="who" value="${esc(who())}" placeholder="Votre nom" style="width:150px"></div></div>
+    <div class="row">${lineFilter()}<span class="small muted">Validé par</span><input aria-label="Votre nom" id="who" value="${esc(who())}" placeholder="Votre nom" class="w-150"></div></div>
     ${ps.length ? ps.map(p => tweetCard(p, "edit")).join("") : empty(I.check, "Tout est validé", "Aucun brouillon en attente.", `<a class="btn primary" href="#/compose">${I.spark} Créer des posts</a>`)}`;
   $("#who", v).oninput = e => store.set("who", e.target.value.trim());
   $$("[data-edit]", v).forEach(ta => {
@@ -737,29 +737,29 @@ function vCompose(v) {
     ${composerBox("compose")}
     ${ideaBank()}
     <h2>Répondre ou citer un post X</h2>
-    <div class="card"><div class="row"><input aria-label="Collez le lien d'un post : https://x.com/…/status/…" id="ref" placeholder="Collez le lien d'un post : https://x.com/…/status/…" style="flex:1;width:auto">
+    <div class="card"><div class="row"><input aria-label="Collez le lien d'un post : https://x.com/…/status/…" id="ref" placeholder="Collez le lien d'un post : https://x.com/…/status/…" class="fx-1 w-auto">
       <button class="btn" data-act="mk-reply">${I.reply} Réponse</button><button class="btn" data-act="mk-quote">${I.quote} Citation</button></div></div>
     <h2>Écrire soi-même</h2>
     <div class="card"><textarea aria-label="Votre post…" id="manual" placeholder="Votre post…"></textarea>
-      <div class="row" style="margin-top:10px"><label class="small muted" style="flex:1">${I.image} Visuel (facultatif) <input id="media" type="file" accept="${MEDIA_ACCEPT}"></label><button class="btn" data-act="manual">Ajouter aux brouillons</button></div></div>`;
+      <div class="row mt-10"><label class="small muted fx-1">${I.image} Visuel (facultatif) <input id="media" type="file" accept="${MEDIA_ACCEPT}"></label><button class="btn" data-act="manual">Ajouter aux brouillons</button></div></div>`;
   bindComposer(v, "compose");
 }
 
 const IDEA_STATUS = { proposed: ["Proposée", "warn"], kept: ["Retenue", "ok"], drafted: ["Rédigée", ""], dismissed: ["Écartée", ""] };
 function ideaBank() {
   const accs = S.accounts.filter(a => a.ideas?.enabled || (S.ideas || []).some(i => i.account === a.name));
-  if (!accs.length) return `<h2>Banque d'idées</h2><div class="card"><p class="small muted" style="margin:0">L'IA peut vous proposer des idées de posts originaux (angle et intérêt pour votre audience), que vous retenez ou écartez avant de les faire rédiger. Activez « Proposer des idées de posts originaux » dans Réglages › votre compte › Affiner l'IA.</p></div>`;
+  if (!accs.length) return `<h2>Banque d'idées</h2><div class="card"><p class="small muted m-0">L'IA peut vous proposer des idées de posts originaux (angle et intérêt pour votre audience), que vous retenez ou écartez avant de les faire rédiger. Activez « Proposer des idées de posts originaux » dans Réglages › votre compte › Affiner l'IA.</p></div>`;
   const cur = accs.find(a => a.name === ctxName()) || accs.find(a => a.name === curAcc()) || accs[0];
   const ideas = (S.ideas || []).filter(i => accs.some(a => a.name === i.account) && i.status !== "dismissed").slice().reverse();
   const open = ideas.filter(i => i.status !== "drafted"), done = ideas.filter(i => i.status === "drafted").slice(0, 6);
-  const card = i => `<div class="idea"><div class="row"><b style="flex:1">${esc(i.title)}</b><span class="pill ${IDEA_STATUS[i.status][1]}">${IDEA_STATUS[i.status][0]}</span></div>
+  const card = i => `<div class="idea"><div class="row"><b class="fx-1">${esc(i.title)}</b><span class="pill ${IDEA_STATUS[i.status][1]}">${IDEA_STATUS[i.status][0]}</span></div>
     <div class="small"><span class="muted">Angle :</span> ${esc(i.angle)}</div><div class="small"><span class="muted">Pourquoi :</span> ${esc(i.why)}</div>
-    <div class="row" style="margin-top:8px"><span class="small faint">@${esc(handleOf(i.account))} · ${rel(i.createdAt)}</span><span class="spacer"></span>
+    <div class="row mt-8"><span class="small faint">@${esc(handleOf(i.account))} · ${rel(i.createdAt)}</span><span class="spacer"></span>
       ${i.status === "drafted" ? `<a class="btn ghost sm" href="#/queue">Voir le brouillon</a>` : `${i.status === "proposed" ? `<button class="btn sm" data-act="idea-keep" data-id="${i.id}">Retenir</button>` : ""}<button class="btn ghost sm" data-act="idea-dismiss" data-id="${i.id}">Écarter</button><button class="btn primary sm" data-act="idea-draft" data-id="${i.id}">${I.spark} Rédiger</button>`}</div></div>`;
-  return `<h2>Banque d'idées</h2><div class="card"><div class="row"><select id="idea-acc" style="width:auto" aria-label="Compte">${accs.map(a => `<option value="${esc(a.name)}" ${a === cur ? "selected" : ""}>@${esc(a.handle || a.name)}</option>`).join("")}</select>
+  return `<h2>Banque d'idées</h2><div class="card"><div class="row"><select id="idea-acc" class="w-auto" aria-label="Compte">${accs.map(a => `<option value="${esc(a.name)}" ${a === cur ? "selected" : ""}>@${esc(a.handle || a.name)}</option>`).join("")}</select>
     <span class="small muted">${cur.ideas?.perRequest || 5} idée(s) par demande${cur.ideas?.autoDraft ? ", rédigées directement" : ""}</span><span class="spacer"></span>${cur.ideas?.enabled ? `<button class="btn" data-act="idea-suggest">${I.bulb} Proposer des idées</button>` : ""}</div>
     ${open.length ? `<div class="ideas">${open.map(card).join("")}</div>` : `<p class="hint">Aucune idée en attente.</p>`}
-    ${done.length ? `<details class="tune" style="margin-top:12px"><summary>Idées déjà rédigées (${done.length})</summary><div class="ideas">${done.map(card).join("")}</div></details>` : ""}</div>`;
+    ${done.length ? `<details class="tune mt-12"><summary>Idées déjà rédigées (${done.length})</summary><div class="ideas">${done.map(card).join("")}</div></details>` : ""}</div>`;
 }
 
 function vCalendar(v) {
