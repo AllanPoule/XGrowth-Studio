@@ -38,7 +38,7 @@ Aucun audit d'accessibilité ni de bonnes pratiques n'échoue après correction.
 
 ## Vues avec données : file, calendrier, réglages
 
-Mesure du 10/12/2026 sur `main` à `4b85ace` (avant) puis sur la branche de correction (après). Lighthouse 13.7.0, mobile émulé (profil par défaut, throttling simulé), Chrome for Testing 159 headless, un seul passage par mesure (la performance varie de plusieurs points d'un passage à l'autre : elle n'est pas l'objet de cette mesure). Thème sombre obtenu avec `--force-dark-mode` ; le thème clair est le défaut de Chrome.
+Mesure du 10/12/2026 sur `main` à `4b85ace` (avant) puis sur la branche de correction (après). Lighthouse 13.7.0, mobile émulé (profil par défaut, throttling simulé), Chrome for Testing 159 headless, un seul passage par mesure (la performance varie de plusieurs points d'un passage à l'autre : elle n'est pas l'objet de cette mesure). Thème sombre : la première mesure utilisait `--force-dark-mode`, qui ne bascule pas le thème du studio (voir « Vues Réponses (LinkedIn) et Reddit ») ; elle a été refaite avec `xg.theme` = `dark` (file 100, calendrier 100, réglages 96, valeurs ci-dessous inchangées) ; le thème clair est le défaut de Chrome.
 
 Données : un `data.json` fictif et local (2 comptes en backend `dryrun`, 7 brouillons dont 1 en échec, 5 posts programmés, 1 publié, 3 contenus de veille), `XGROWTH_HOME` temporaire, `--no-auth --no-scheduler`, aucun appel réseau externe, aucun secret. Pages : `/#/queue` (À valider), `/#/calendar`, `/#/settings`.
 
@@ -54,7 +54,7 @@ Performance des vues avec données (indicatif, non traitée ici) : 84 à 100 sel
 
 ## Vues avec données : accueil, créer, commentaires, réponses reçues, veille, performances, contrôle
 
-Mesure du 10/12/2026 sur `main` à `ee384be` (avant) puis sur la branche de correction (après). Même méthode que la section précédente : Lighthouse 13.7.0, mobile émulé (profil par défaut), Chrome headless shell 1255 (Chromium), `XGROWTH_HOME` temporaire, `--no-auth --no-scheduler`, un seul passage par mesure. Thème sombre demandé par `--force-dark-mode` (non vérifié séparément : le balayage DOM ci-dessous, lui, émule `prefers-color-scheme` clair et sombre).
+Mesure du 10/12/2026 sur `main` à `ee384be` (avant) puis sur la branche de correction (après). Même méthode que la section précédente : Lighthouse 13.7.0, mobile émulé (profil par défaut), Chrome headless shell 1255 (Chromium), `XGROWTH_HOME` temporaire, `--no-auth --no-scheduler`, un seul passage par mesure. Thème sombre : voir « Re-mesure du thème sombre » ci-dessous (la première mesure, faite avec `--force-dark-mode`, n'avait pas basculé le thème ; le balayage DOM ci-dessous, lui, émule `prefers-color-scheme` clair et sombre).
 
 Données : un `data.json` fictif et local (2 comptes en backend `dryrun` dont 1 en pause, 12 posts dont brouillons, programmés, publiés avec métriques, 1 échec et 1 envoi incertain, 4 contenus de veille, 1 campagne avec 1 candidat, 3 réponses reçues), aucun appel réseau externe, aucun secret, aucune donnée réelle. Pages : `/#/home`, `/#/compose`, `/#/comments`, `/#/inbox`, `/#/watch`, `/#/published`, `/#/control`.
 
@@ -77,6 +77,46 @@ Contraste : Lighthouse ne remonte aucun `color-contrast` sur ces 7 vues avec ces
 
 Balayage du DOM (Chrome headless, `prefers-color-scheme` clair et sombre, 412 px) sur les 7 vues, après correction : champs, listes déroulantes, zones de texte, boutons, liens et rôles interactifs sans nom accessible (étiquette, `aria-label`, `aria-labelledby`, texte ou `title`) : 0 sur 7 vues × 2 thèmes (30 à 56 contrôles par vue). Ordre des titres sans saut et un seul `h1` par vue.
 
+## Re-mesure du thème sombre des sept vues
+
+Mesure du 10/12/2026, même jeu fictif et même méthode que la section « accueil, créer… » (Lighthouse 13.7.0, mobile émulé, Chrome headless shell 1255, `XGROWTH_HOME` temporaire, `--no-auth --no-scheduler`, aucun appel réseau externe, un seul passage par mesure), sur deux binaires : `ee384be` (avant correction) et la tête de cette branche (après, qui contient #62).
+
+Méthode : `--force-dark-mode` ne change pas `prefers-color-scheme` dans ce Chrome headless (voir plus bas), donc les colonnes « sombre » de la section précédente avaient en réalité été mesurées en thème clair. Ici, le thème est fixé par le réglage du studio : `localStorage` `xg.theme` = `dark` semé dans un profil Chrome dédié, passé à Lighthouse avec `--disable-storage-reset`. Avant chaque mesure, `data-theme="dark"` et un fond `rgb(11, 16, 21)` sont vérifiés (le clair : `data-theme="light"`, `rgb(243, 245, 241)`), vue par vue.
+
+| Vue | Accessibilité sombre avant → après | Bonnes pratiques sombre | `color-contrast` sombre (après) | Défauts sombres avant correction |
+|---|---|---|---|---|
+| Accueil | 100 → 100 | 100 | réussi | Aucun |
+| Créer | 100 → 100 | 100 | réussi | Aucun |
+| Commentaires | 98 → 100 | 100 | réussi | `heading-order` |
+| Réponses reçues | 100 → 100 | 100 | réussi | Aucun |
+| Veille | 94 → 100 | 100 | réussi | `heading-order`, `link-in-text-block` |
+| Performances | 100 → 100 | 100 | réussi | Aucun |
+| Contrôle | 100 → 100 | 100 | réussi | Aucun |
+
+Résultat : les scores sombres réellement mesurés sont identiques à ceux annoncés pour #62 (et aux scores clairs, mesurés de la même façon), et les défauts sont les mêmes qu'en clair, tous corrigés. Aucun défaut propre au thème sombre n'apparaît sur ces sept vues avec ces données : aucune correction supplémentaire. Les défauts de contraste connus (`--muted` et `--bad` dans les réglages, KIN-603) ne figurent pas dans ces sept vues.
+
+## Vues Réponses (LinkedIn) et Reddit
+
+Mesure du 10/12/2026 sur `main` à `ee384be` (#61), sans aucune modification du code : aucun défaut à corriger, donc « avant » et « après » sont identiques. Lighthouse 13.7.0, mobile émulé (profil par défaut, throttling simulé), Chrome headless shell 1255, un seul passage par mesure.
+
+Données : le jeu fictif des mesures précédentes (compte `dryrun`, brouillons, veille), auquel on ajoute un compte LinkedIn `dryrun` (4 brouillons de commentaire ou de réponse : à traiter, traités, rejetés) et deux subs Reddit réglés sur le compte X fictif (3 fils de veille, 3 brouillons dont 1 r/daddit, 1 réponse publiée). `XGROWTH_HOME` temporaire, `--no-auth --no-scheduler`, aucun appel réseau externe, aucun secret, aucune donnée réelle. Pages : `/#/replies` et `/#/reddit`.
+
+Thème : `--force-dark-mode` ne change pas `prefers-color-scheme` dans ce Chrome headless (vérifié : `matchMedia('(prefers-color-scheme: dark)')` reste faux, y compris avec `--blink-settings=preferredColorScheme=1`). Le thème sombre est donc obtenu par le réglage du studio (`localStorage` `xg.theme`, semé dans un profil Chrome passé à Lighthouse avec `--disable-storage-reset`) ; `data-theme="dark"` et un fond `rgb(11, 16, 21)` vérifiés séparément avant la mesure.
+
+| Vue | Thème | Accessibilité avant | Accessibilité après | Bonnes pratiques | Défauts relevés |
+|---|---|---|---|---|---|
+| Réponses (LinkedIn) | Clair / sombre | 100 / 100 | 100 / 100 | 100 / 100 | Aucun |
+| Reddit | Clair / sombre | 100 / 100 | 100 / 100 | 100 / 100 | Aucun |
+
+Lighthouse n'audite que l'onglet affiché par défaut. Un balayage du DOM (Puppeteer, 412 px, clair et sombre, `prefers-color-scheme` émulé) a couvert les 3 onglets de chaque vue (Réponses : À traiter, Traités, Rejetés ; Reddit : Fils à traiter, Brouillons, Publiées) : 39 à 63 contrôles par état, aucun champ, liste déroulante, zone de texte, bouton ni lien sans nom accessible, ordre des titres correct, un seul `h1`. Un calcul de contraste sur ces états ne relève aucun texte secondaire (`.muted`, `.pill`) sous le seuil (les textes posés sur un dégradé, boutons principaux, ne sont mesurés que par Lighthouse). Aucun défaut de contraste de `--muted` ou `--bad` sur ces deux vues : ceux listés plus haut concernent les cartes de fournisseur des réglages. Aucune correction n'est donc apportée par cette mesure.
+
+Re-mesure du thème sombre des trois vues précédentes avec la même méthode : file 100, calendrier 100, réglages 96 (`color-contrast`, 3,73 sur `.small.muted` et 3,45 sur `.pill`, identique à la mesure précédente ; toujours non corrigé).
+
 ## Limites
 
-Sont audités : l'assistant de bienvenue et, sur données fictives, la file, le calendrier, les réglages, l'accueil, créer, commentaires, réponses reçues, veille, performances et contrôle. Les vues Réponses (LinkedIn) et Reddit, qui n'apparaissent qu'avec un compte LinkedIn ou un sub réglé, ne sont pas couvertes. Lighthouse ne détecte qu'une partie des défauts d'accessibilité : un audit manuel (clavier, lecteur d'écran) reste nécessaire.
+Sont audités avec Lighthouse, sur données fictives, en thème clair et en thème sombre réel (`xg.theme`) : l'assistant de bienvenue, la file, le calendrier, les réglages, l'accueil, créer, commentaires, réponses reçues, veille, performances, contrôle, et les vues Réponses (LinkedIn) et Reddit (qui n'apparaissent qu'avec un compte LinkedIn ou un sub réglé, d'où le jeu de données dédié). Ne sont pas couverts :
+
+- l'audit manuel (clavier, lecteur d'écran) : Lighthouse ne détecte qu'une partie des défauts d'accessibilité ;
+- les données réelles : le jeu fictif est petit, une liste longue ou un texte réel très long n'ont pas été éprouvés ;
+- les états que Lighthouse n'atteint pas seul (onglets secondaires, fenêtres, états d'erreur) : seuls les onglets de Réponses et Reddit ont été balayés dans le DOM ;
+- la performance des vues avec données : indicative seulement (un passage, variable).
