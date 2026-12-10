@@ -67,7 +67,7 @@ Une vue par lot, chacune dans une PR légère (relecture + tests, Lighthouse acc
 | 3 | Cartes partagées : `tweetCard`, `historyHTML`, `mediaBox`, `liTools` (`374-506`) — **fait** (10/12/2026) | 25 (27) | 13 règles (`svg.ico-*`, `.media-*`, `.fx-1*`, `.tw-why.blk`…) |
 | 4 | `vControl` + `vHome` (`519-578`) — **fait** (10/12/2026) | 8 (9) | 5 règles (`.my-8`, `.mt-4`, `.mt-8-b0`, `.card.bd-bad`, `a.a-block`) |
 | 5 | `vQueue`, `vCompose`, `ideaBank` (`715-764`) — **fait** (10/12/2026) | 8 (9) | 0 (classes des lots 2 et 3 réutilisées) |
-| 6 | `vWatch` + `vPublished` (`796-908`) | 11 (15) | ~10 lignes |
+| 6 | `vWatch` + `vPublished` (`796-908`) — **fait** (10/12/2026) | 11 (15) | 7 règles (`.minw-180`, `a.rm-x`, `.m-hint`, `.card.tbl-wrap`, `.chart-bars`, `.nowrap`) |
 | 7 | `vSettings` + `providerCards` + `rulesBlock`, `feedbackList` (`909-1114`) ; inclut le seul style dynamique | 30 (37) | ~25 lignes |
 | 8 | `accountForm`, `linkedinAccountForm`, `readAccountForm`, `sourcesBox`, `sourcesCommon` (`1116-1522`) | 25 (29) | ~20 lignes |
 | 9 | Assistant (`wizard`, `1601-1790`) | 10 (12) | ~10 lignes |
@@ -101,6 +101,7 @@ Décision de Louis : **A**, le 10/12/2026 (lot 1 = `vInbox`, avec création du b
 | 3 cartes partagées | fait (10/12/2026) | 140 → 115 (0 sur les lignes 374-510 ; 27 attributs retirés) | 115 lignes, lots 4 à 12 |
 | 4 `vControl` + `vHome` | fait (10/12/2026) | 115 → 107 lignes, 137 → 128 attributs (0 sur les lignes 519-582 ; 8 lignes, 9 attributs retirés) | 107 lignes (128 attributs), lots 5 à 12 |
 | 5 `vQueue` + `vCompose` + `ideaBank` | fait (10/12/2026) | 107 → 99 lignes, 128 → 119 attributs (0 sur les lignes 715-764 ; 8 lignes, 9 attributs retirés) | 99 lignes (119 attributs), lots 6 à 12 |
+| 6 `vWatch` + `vPublished` | fait (10/12/2026) | 99 → 88 lignes, 119 → 104 attributs (0 sur les lignes 796-908 ; 11 lignes, 15 attributs retirés) | 88 lignes (104 attributs), lots 7 à 12 |
 
 Deux décomptes, à ne pas confondre (valeurs sur `main` après le lot 5) :
 
@@ -145,4 +146,11 @@ Remarques du lot 5 :
 - Décompte : 9 attributs `style="` sur 8 lignes de `app.js:715-764` (719, 740, 744 ×2, 751, 755, 757, 759, 762). Total `app.js` 107 → 99 lignes, 128 → 119 attributs, 0 sur la plage. Tous les `esc()` sont conservés.
 - Aucune règle CSS ajoutée : `.w-150`, `.fx-1`, `.w-auto`, `.mt-8`, `.mt-10`, `.mt-12` et `.m-0` existent déjà (lots 2 et 3).
 - Règle `brand.css`, par élément : `input`/`select` (`.w-150`, `.w-auto`, `.fx-1 w-auto`) : `brand.css:159` ne redéfinit que `background`, `border-color`, `border-radius`, `padding`, `font-size`, `min-height`, jamais `width` ni `flex` ; `app.css:75` pose `input,textarea,select{width:100%}` (0,0,1), battu par une classe (0,1,0). `label.small.muted` (`.fx-1`) et `b` (`.fx-1`) : aucune règle dans `brand.css`. `.row` (`.mt-8`, `.mt-10`) : seule `.head:not(.home-head) .row` en mobile, étrangère. `p.small.muted` (`.m-0`) : aucune marge dans `brand.css`. `details.tune` (`.mt-12`) : `app.css:255` ne pose ni marge haute ni largeur ; `.idea .small{margin-top:4px}` (0,2,0) vise d'autres éléments.
-- `scripts/csp-rejeu.js` : seul le tableau `STATES` change (ajout des états Contrôle, Créer et banque d'idées).
+- `scripts/csp-rejeu.js` : ce que le script versionné couvre et ne couvre pas pour ce lot. Il rend l'accueil, la file, le calendrier, les performances, les commentaires et les réponses avec ses données fictives, mais il n'a aucune donnée de contrôle et ne rend que la branche VIDE de la banque d'idées ; les vues Contrôle, Créer et banque d'idées peuplée n'y sont donc pas prouvées. Ces branches sont rejouées par le relecteur avec un script indépendant (fixture peuplée), pas par le script versionné.
+
+Remarques du lot 6 :
+
+- Décompte : 15 attributs `style="` sur 11 lignes de `app.js:796-908` (811, 813 ×2, 814, 815, 816, 835, 869, 885, 898, 903, 904 ×2). Total `app.js` 99 → 88 lignes, 119 → 104 attributs, 0 sur la plage. Tous les `esc()` sont conservés (seuls les attributs `style` changent).
+- Classes réutilisées : `.fx-1`, `.w-auto`, `.mt-12`, `.my-seg`, `.mb-12`, `svg.ico-12`. Nouvelles (bloc « lot 6 » en fin d'`app.css`) : `.minw-180`, `a.rm-x`, `.m-hint`, `.card.tbl-wrap`, `.chart-bars`, `.nowrap`.
+- Règle `brand.css`, par élément : `input`/`select` : `brand.css:159` ne redéfinit ni `width`, ni `flex`, ni `min-width` ; `.w-auto` (0,1,0) bat `input,select{width:100%}` (0,0,1). `a.rm-x` : `brand.css:40` pose `a:hover{color:var(--ink)}` (0,1,1) et `app.css:18` `a{text-decoration:none}` : `a.rm-x,a.rm-x:hover` (0,2,1 au survol) garde la couleur atténuée et le soulignement de l'attribut d'origine. `.card.tbl-wrap` : `brand.css:131` `.card{padding:22px}` et `brand.css:308` (mobile) `.card{padding:17px}` sont à (0,1,0) : (0,2,0) l'emporte, y compris sous `@media`. `td` : `brand.css:213` ne touche pas `white-space`. `.chart-bars` : aucune règle `svg` générique dans `.card`. `.m-hint` : le `<p>` n'est pas dans `.head`, donc `.head p` (`brand.css:100`) ne s'applique pas. `.row`, `.chips`, `.seg` : aucune règle de marge dans `brand.css`.
+- `scripts/csp-rejeu.js` : seul le tableau `STATES` change, ajout de l'état `watch` (Veille). `published` y était déjà. Limite : les données fictives n'ont ni cible de veille ni élément (`items: []`, `watch: []`) : seule la branche VIDE de la Veille est rendue (pas de puces ✕, pas de cartes d'éléments, pas de suggestion IA) ; la table Historique de Performances est rendue (une publication), pas le graphique « Vues des derniers posts » (il faut au moins 2 publications) ni les autres périodes. Ces branches sont rejouées par le relecteur avec un script indépendant.

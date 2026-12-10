@@ -56,7 +56,7 @@ if (args["write-fixture"]) { writeFixture(args["write-fixture"]); console.log("d
 const OPEN = [["summary", true]], AT = [['[data-act="validate-at"]', true]];
 const STATES = [
   ["home", "home", {}], ["queue", "queue", {}], ["queue-details", "queue", {}, OPEN], ["queue-validate-at", "queue", {}, AT],
-  ["queue-demoli", "queue", { acc: "demoli" }, OPEN], ["calendar", "calendar", {}], ["published", "published", {}],
+  ["queue-demoli", "queue", { acc: "demoli" }, OPEN], ["calendar", "calendar", {}], ["published", "published", {}], ["watch", "watch", {}],
   ["comments-todo", "comments", { cf: "todo" }], ["comments-sent", "comments", { cf: "sent" }], ["comments-out", "comments", { cf: "out" }],
   ["replies-reply-todo", "replies", { rmode: "reply", rf: "todo" }], ["replies-comment-todo", "replies", { rmode: "comment", rf: "todo" }],
   ["replies-done", "replies", { rmode: "reply", rf: "done" }], ["replies-out", "replies", { rmode: "reply", rf: "out" }],

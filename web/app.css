@@ -335,3 +335,11 @@ svg.ico-14-va2{width:14px;height:14px;vertical-align:-2px}
 .mt-8-b0{margin:8px 0 0}
 .card.bd-bad{border-color:var(--bad)}
 a.a-block,a.a-block:hover{display:block;color:inherit;text-decoration:none}
+/* lot 6 : vWatch + vPublished. brand.css (chargé après) pose .card{padding:22px} (0,1,0) : .card.tbl-wrap (0,2,0) l'emporte, y compris sous @media. a.rm-x:hover (0,2,1) garde color/text-decoration comme le style en ligne (brand.css a:hover vaut 0,1,1). */
+.minw-180{min-width:180px}
+a.rm-x,a.rm-x:hover{color:var(--muted);text-decoration:underline}
+a.rm-x{margin-left:4px}
+.m-hint{margin:-4px 0 12px}
+.card.tbl-wrap{padding:6px 8px;overflow-x:auto}
+.chart-bars{width:100%;height:140px}
+.nowrap{white-space:nowrap}
