@@ -153,6 +153,15 @@ Résultat :
 - Gain possible sur la vue la plus basse : au plus 2 points (98 vers 100). L'objectif de 5 points de médiane est donc **inatteignable** (la médiane est déjà à 98), et la tâche `app.js` restante (≈130 à 200 ms de rendu initial, HTML construit côté client) ne se réduit que par un découpage ou une refonte du rendu, hors périmètre ici. Aucune modification n'est faite ; aucun gain n'est annoncé.
 - Limite : un seul serveur et une seule session Chrome pour les 30 passages, et un autre Lighthouse a brièvement tourné en parallèle pendant le premier passage de la file (99, TBT 36 ms). L'écart de 84 à 100 de la mesure précédente venait probablement de ce même bruit (machine partagée), que cette mesure ne peut pas prouver : « indisponible ».
 
+## Contraste de la tuile figée de l'Accueil (thème clair)
+
+Mesure du 10/12/2026, Lighthouse 13.7.0 mobile, Chrome headless shell 1255, jeu fictif de la section « accueil, créer… » plus un post validé (envoi dans la minute, donc tuile `.qtile.fixed`), `xg.theme` posé par profil. Cause : `.qtile.fixed{opacity:.85}` fondait `--muted` (#5d6878, 5,65:1 sur blanc) à 4,07 à 4,14:1. Correction : `opacity:.92` pour cette seule tuile en thème clair (4,73:1 calculé ; le thème sombre et les autres usages de `.small`/`.muted` ne changent pas, `.qtile` n'existe que sur l'Accueil).
+
+| Vue | Clair avant | Clair après | Sombre avant | Sombre après |
+|---|---|---|---|---|
+| `/#/home` | 96 (`span.small.muted`, 4,14:1) | 100 | 100 | 100 |
+| `/#/queue`, `/#/comments`, `/#/replies`, `/#/control` | 100 | 100 | 100 | 100 |
+
 ## Limites
 
 Sont audités avec Lighthouse, sur données fictives, en thème clair et en thème sombre réel (`xg.theme`) : l'assistant de bienvenue, la file, le calendrier, les réglages, l'accueil, créer, commentaires, réponses reçues, veille, performances, contrôle, et les vues Réponses (LinkedIn) et Reddit (qui n'apparaissent qu'avec un compte LinkedIn ou un sub réglé, d'où le jeu de données dédié). Ne sont pas couverts :
