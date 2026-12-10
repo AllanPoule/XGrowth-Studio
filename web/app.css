@@ -329,7 +329,9 @@ svg.ico-14-va2{width:14px;height:14px;vertical-align:-2px}
 .media-thumb{max-width:160px;max-height:160px;border-radius:8px;object-fit:cover}
 .fx-1{flex:1}
 .fx-1-min0{flex:1;min-width:0}
-.media-drop{display:block;margin-top:8px;padding:12px;border:2px dashed var(--line,#888);border-radius:8px;text-align:center;cursor:pointer}
+.media-drop{position:relative;display:block;margin-top:8px;padding:12px;border:2px dashed var(--line,#888);border-radius:8px;text-align:center;cursor:pointer}
+.sr-only{position:absolute;width:1px;height:1px;margin:-1px;padding:0;border:0;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;opacity:0}
+.media-drop:focus-within{outline:2px solid var(--a1);outline-offset:2px}
 /* lot 4 : vControl + vHome. brand.css (chargé après) pose border-color:var(--line) sur .card (0,1,0) : .card.bd-bad (0,2,0) l'emporte. a.a-block:hover (0,2,1) garde color/text-decoration comme le style en ligne (a:hover vaut 0,1,1). */
 .my-8{margin:8px 0}
 .mt-4{margin-top:4px}

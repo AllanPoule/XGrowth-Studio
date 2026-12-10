@@ -19,7 +19,7 @@ Balayage à la touche Tab (puis Maj+Tab) des 12 vues de l'application et de l'as
 | Élément focalisé sans indicateur visible | aucun sur les 410 arrêts mesurés par thème (bureau) |
 | Contraste de l'indicateur de focus | 5,66 : 1 minimum en clair, 10,73 : 1 en sombre (seuil 3 : 1) |
 | Constats | 3 transversaux (KB-1 à KB-3), 8 propres à une vue, 1 hors périmètre clavier mais bloquant pour l'interface (HP-1) |
-| Bloquant | 1 (Q-1 : ajout d'image impossible au clavier) |
+| Bloquant | 1 (Q-1 : ajout d'image impossible au clavier) — **corrigé le 10/12/2026**, voir « Q-1 corrigé » |
 
 ## Méthode
 
@@ -101,7 +101,7 @@ Autre : liens « Derniers brouillons » (`a.a-block[draggable]`) atteints et act
 
 | N° | Constat | Preuve / étapes | Gravité | Correctif minimal |
 |---|---|---|---|---|
-| Q-1 | **Ajouter ou remplacer l'image d'un brouillon est impossible au clavier** : `<input type="file" class="hidden">` (`web/app.js`, `tweetCard`) porte `display: none` (`.hidden{display:none!important}`, `web/app.css:21`), donc n'est pas focalisable, et le `<label class="media-drop">` n'a ni `tabindex` ni rôle | File : `document.querySelector("input[type=file]")` → `display=none`, `focus()` sans effet (`activeElement` ≠ l'input) ; 100 Tab depuis le début de page n'atteignent jamais `[data-media-drop]` ; aucun autre bouton « image » que « Retirer l'image » (3 inputs cachés sur la vue fictive). Même constat dans Commentaires (même `tweetCard`). | **bloquant** pour cette fonction (WCAG 2.1.1) | Remplacer `class="hidden"` par une classe « visuellement masquée » (`position:absolute; opacity:0; width:1px; height:1px`) pour garder l'input focalisable, et styler `.media-drop:focus-within` avec l'anneau habituel ; ou donner un `<button>` « Choisir une image » qui appelle `input.click()`. |
+| Q-1 | **[Corrigé le 10/12/2026, voir plus bas]** **Ajouter ou remplacer l'image d'un brouillon est impossible au clavier** : `<input type="file" class="hidden">` (`web/app.js`, `tweetCard`) porte `display: none` (`.hidden{display:none!important}`, `web/app.css:21`), donc n'est pas focalisable, et le `<label class="media-drop">` n'a ni `tabindex` ni rôle | File : `document.querySelector("input[type=file]")` → `display=none`, `focus()` sans effet (`activeElement` ≠ l'input) ; 100 Tab depuis le début de page n'atteignent jamais `[data-media-drop]` ; aucun autre bouton « image » que « Retirer l'image » (3 inputs cachés sur la vue fictive). Même constat dans Commentaires (même `tweetCard`). | **bloquant** pour cette fonction (WCAG 2.1.1) | Remplacer `class="hidden"` par une classe « visuellement masquée » (`position:absolute; opacity:0; width:1px; height:1px`) pour garder l'input focalisable, et styler `.media-drop:focus-within` avec l'anneau habituel ; ou donner un `<button>` « Choisir une image » qui appelle `input.click()`. |
 
 Sinon : 76 arrêts, aucun piège, ordre cohérent, indicateur présent partout.
 
@@ -125,7 +125,7 @@ Sinon : 28 arrêts, aucun piège ; le défaut Lighthouse (98) suivi par un autre
 
 | N° | Constat | Preuve / étapes | Gravité | Correctif minimal |
 |---|---|---|---|---|
-| (Q-1) | Même défaut que la File : zone d'ajout d'image inatteignable | Détecteur : `label.media-drop.small « Ajouter une image … » cursor=pointer`. | bloquant | Voir Q-1. |
+| (Q-1) | **Corrigé le 10/12/2026.** Même défaut que la File : zone d'ajout d'image inatteignable | Détecteur : `label.media-drop.small « Ajouter une image … » cursor=pointer`. | bloquant | Voir Q-1. |
 
 Sinon : 34 arrêts ; segments « À valider / Envoyés / Écartés » : Entrée et Espace fonctionnent, mais le focus est perdu (KB-2). `<summary>` de campagne : Entrée ouvre, Espace referme.
 
@@ -172,6 +172,25 @@ Parcouru au clavier jusqu'à « Ouvrir mon studio », avec le mode Simulation et
 | W-1 | Le bouton de relance de la détection de l'IA (étape 2, `data-act="ob-redetect"`) est une icône sans nom accessible | Étape 2 : `<button class="btn ghost sm" data-act="ob-redetect"><svg …></svg></button>` ; arbre d'accessibilité de Chrome : `{ role: "button", name: "" }`. Lighthouse ne l'a pas signalé (la section « Limites » indique que les états secondaires ne sont pas couverts). | gênant (WCAG 4.1.2, 2.4.6) | Ajouter `aria-label="Relancer la détection"` et `title`. |
 
 Et KB-2 : le focus retombe sur `<body>` à chaque changement d'étape.
+
+## Q-1 corrigé (10/12/2026)
+
+Correctif (suit la première proposition de Q-1) : dans `tweetCard` (`web/app.js`), l'`<input type="file">` passe de `class="hidden"` à `class="sr-only"` ; `web/app.css` ajoute `.sr-only` (masquage visuel accessible : `position:absolute; 1 px; clip; opacity:0`, l'input reste focalisable), `position:relative` sur `.media-drop` (l'input masqué reste dans la zone) et `.media-drop:focus-within{outline:2px solid var(--a1);outline-offset:2px}`. Aucun style en ligne ajouté (`style="` : 99 lignes / 119 attributs dans `web/app.js`, avant comme après). `--a1` est défini dans `brand.css` (sombre `#c7f586`, clair `#286a48`), comme l'indicateur `:focus-visible` global.
+
+Preuve, parcours Tab dans Chrome headless (script indépendant hors dépôt, données fictives, aucun fichier envoyé), binaire `main` (avant) contre binaire de la branche (après) :
+
+| Vue / thème | Avant : arrêts, input fichier atteint | Après : arrêts, input fichier atteint | Après : outline, contraste | Espace / Entrée |
+|---|---|---|---|---|
+| File, sombre | 78, 0 | 83, 5 (1er au Tab n° 21) | 2 px `#c7f586`, 10,73 : 1 | clic natif déclenché / déclenché |
+| File, clair | 78, 0 | 83, 5 (1er au Tab n° 21) | 2 px `#286a48`, 5,72 : 1 | idem |
+| Commentaires, sombre | 36, 0 | 37, 1 (Tab n° 24) | 2 px `#c7f586`, 10,73 : 1 | idem |
+| Commentaires, clair | 36, 0 | 37, 1 (Tab n° 24) | 2 px `#286a48`, 5,72 : 1 | idem |
+
+- Contraste : couleur de l'outline contre le fond réel du parent, composité (seuil 3 : 1).
+- Ordre de tabulation : la liste des arrêts après correction, une fois retirés les arrêts de l'input fichier, est identique à la liste avant (4 couples vue / thème).
+- Le sélecteur de fichier lui-même ne s'ouvre pas en mode headless ; la preuve est l'événement `click` natif (`isTrusted`) reçu par l'input sur Espace et sur Entrée, ce que Chrome relie à l'ouverture du sélecteur dans un navigateur normal.
+- Rejeu `scripts/csp-rejeu.js` main contre branche : captures pleine page identiques (34 paires, 0 différente, consoles vides) ; `style=""` du DOM et violations de la CSP stricte inchangées (le compteur fluctue de ±1 d'un rejeu à l'autre sur les deux binaires, y compris `main` ; 3 rejeux de `queue` : 1 → 1) ; console 0 / 0.
+- Lighthouse accessibilité : 100 sur `#/queue` et `#/comments`, comme avant.
 
 ## Constat hors périmètre clavier
 
