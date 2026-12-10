@@ -1912,21 +1912,21 @@ function vInbox(v) {
   const accs = (S.inboxState || []).filter(a => inCtx(a.account));
   const card = e => { const dr = e.draftPostId && post(e.draftPostId);
     return `<div class="card"><div class="row"><b>@${esc(e.author)}</b>${e.followers ? `<span class="small muted">${nf(e.followers)} abonnés</span>` : ""}<span class="small muted">${e.createdAt ? esc(fmtDate(e.createdAt)) : rel(e.fetchedAt)}</span><span class="spacer"></span><span class="small muted">@${esc(handleOf(e.account))}</span></div>
-      <div class="tw-text" style="margin:8px 0">${esc(e.text)}</div>
-      <details class="small muted"><summary>Votre post d'origine</summary><p style="margin-top:6px">${esc(e.postText)}</p></details>
-      ${dr ? `<p class="small" style="margin-top:8px">${dr.status === "draft" ? "Brouillon prêt, à valider dans « À valider »" : `Réponse : ${esc(dr.status)}`}.</p>` : ""}
-      <div class="row" style="margin-top:8px">
+      <div class="tw-text my-8">${esc(e.text)}</div>
+      <details class="small muted"><summary>Votre post d'origine</summary><p class="mt-6">${esc(e.postText)}</p></details>
+      ${dr ? `<p class="small mt-8">${dr.status === "draft" ? "Brouillon prêt, à valider dans « À valider »" : `Réponse : ${esc(dr.status)}`}.</p>` : ""}
+      <div class="row mt-8">
         ${e.status === "todo" ? `<button class="btn sm primary" data-act="inbox-draft" data-id="${e.id}">${I.spark} ${dr ? "Voir le brouillon" : "Suggérer une réponse"}</button><button class="btn sm" data-act="inbox-status" data-id="${e.id}" data-status="answered">Répondu</button><button class="btn sm" data-act="inbox-status" data-id="${e.id}" data-status="ignored">Ignorer</button>`
           : `<button class="btn sm" data-act="inbox-status" data-id="${e.id}" data-status="todo">Remettre à traiter</button>`}
         <a class="small" href="https://x.com/${esc(e.author)}/status/${esc(e.replyId)}" target="_blank" rel="noopener">Voir sur X</a></div></div>`; };
   v.innerHTML = `<div class="head"><div><h1>Réponses reçues</h1><p>Les personnes qui réagissent déjà à vos posts. Rien n'est envoyé sans votre validation : « Suggérer une réponse » crée un brouillon à valider.</p></div></div>
-    <div class="seg" id="ibf" style="margin:0 0 12px">${[["todo", "À traiter"], ["answered", "Répondu"], ["ignored", "Ignoré"]].map(([k, l]) => `<button data-f="${k}" class="${k === f ? "on" : ""}">${l} (${lists[k].length})</button>`).join("")}</div>
+    <div class="seg mb-12" id="ibf">${[["todo", "À traiter"], ["answered", "Répondu"], ["ignored", "Ignoré"]].map(([k, l]) => `<button data-f="${k}" class="${k === f ? "on" : ""}">${l} (${lists[k].length})</button>`).join("")}</div>
     ${lists[f].length ? lists[f].map(card).join("") : empty(I.inbox, f === "todo" ? "Aucune réponse à traiter" : "Rien ici pour l'instant", f === "todo" ? "Activez la boîte pour un compte ci-dessous : les réponses à vos posts publiés arrivent à chaque passage." : "")}
     <h2>Récupération</h2>${accs.map(a => `<div class="card"><div class="row"><b>@${esc(handleOf(a.account))}</b><span class="pill ${a.enabled ? "ok" : ""}">${a.enabled ? "Activée" : "Désactivée"}</span><span class="muted small">${a.readToday}/${a.dailyCap} lectures aujourd'hui${a.lastAt ? ` · dernier passage ${rel(a.lastAt)}` : ""}</span><span class="spacer"></span>${a.enabled ? `<button class="btn sm" data-act="inbox-sync" data-name="${esc(a.account)}">Actualiser</button>` : ""}</div>
-      <div class="row" style="margin-top:8px;flex-wrap:wrap"><label><input type="checkbox" id="ib-on-${esc(a.account)}" ${a.enabled ? "checked" : ""}> Activer</label>
-        <label class="small">Toutes les <input id="ib-every-${esc(a.account)}" type="number" min="15" value="${a.everyMinutes}" style="width:70px"> min</label>
-        <label class="small">Plafond <input id="ib-cap-${esc(a.account)}" type="number" min="10" max="1000" value="${a.dailyCap}" style="width:80px"> lectures/jour</label>
-        <label class="small">Posts des <input id="ib-win-${esc(a.account)}" type="number" min="1" max="30" value="${a.windowDays}" style="width:60px"> derniers jours</label>
+      <div class="row mt-8"><label><input type="checkbox" id="ib-on-${esc(a.account)}" ${a.enabled ? "checked" : ""}> Activer</label>
+        <label class="small">Toutes les <input id="ib-every-${esc(a.account)}" type="number" min="15" value="${a.everyMinutes}" class="w-70"> min</label>
+        <label class="small">Plafond <input id="ib-cap-${esc(a.account)}" type="number" min="10" max="1000" value="${a.dailyCap}" class="w-80"> lectures/jour</label>
+        <label class="small">Posts des <input id="ib-win-${esc(a.account)}" type="number" min="1" max="30" value="${a.windowDays}" class="w-60"> derniers jours</label>
         <button class="btn sm" data-act="inbox-settings" data-name="${esc(a.account)}">Enregistrer</button></div>
       <p class="hint">Avec l'API officielle de X, chaque réponse lue est facturée (0,005 $ au tarif affiché par X) : le plafond borne la dépense (${a.dailyCap} lectures ≈ ${(a.dailyCap * 0.005).toFixed(2)} $ au plus par jour). L'API officielle ne remonte que les réponses des 7 derniers jours (recherche récente). Avec AgentX, aucune facturation par appel.</p></div>`).join("")}`;
   $$("#ibf button", v).forEach(b => b.onclick = () => { store.set("ibf", b.dataset.f); render() });
