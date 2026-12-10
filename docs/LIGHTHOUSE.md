@@ -65,7 +65,7 @@ Cause : ce n'étaient pas les jetons. `--muted` et `--bad` passent tous deux 4,5
 
 Correction : `aria-label="Compte concerné par la leçon"` sur `#la` (`web/app.js`). Un balayage du DOM des trois vues (champs, listes déroulantes, zones de texte, boutons et liens sans nom accessible) ne relève plus rien après correction. Ordre des titres : `heading-order` passe sur les trois vues.
 
-Performance des vues avec données (indicatif, non traitée ici) : 84 à 100 selon le passage.
+Performance des vues avec données : voir « Performance des vues avec données : trois passages par vue » ci-dessous.
 
 ## Vues avec données : accueil, créer, commentaires, réponses reçues, veille, performances, contrôle
 
@@ -127,6 +127,32 @@ Lighthouse n'audite que l'onglet affiché par défaut. Un balayage du DOM (Puppe
 
 Re-mesure du thème sombre des trois vues précédentes avec la même méthode : file 100, calendrier 100, réglages 96 (`color-contrast`, 3,73 sur `.small.muted` et 3,45 sur `.pill`, identique à la mesure précédente ; toujours non corrigé).
 
+## Performance des vues avec données : trois passages par vue
+
+Mesure du 10/12/2026 sur `main` à `15a5f2d`, aucune modification du code (« avant » et « après » sont donc identiques : la cause n'est pas corrigeable, voir plus bas). Lighthouse 13.7.0, mobile émulé (profil par défaut, throttling simulé), Chrome headless shell 1255, `XGROWTH_HOME` temporaire, `--no-auth --no-scheduler`, aucun appel réseau externe, aucun secret. Jeu fictif de la section « accueil, créer… » (2 comptes `dryrun`, 12 posts, 4 contenus de veille, 1 campagne avec 1 candidat, 3 réponses reçues), thème clair, un seul serveur pour les 30 passages (10 vues × 3, dans l'ordre : passage 1 de toutes les vues, puis passage 2, puis 3).
+
+| Vue | Performance, passages 1 / 2 / 3 (valeurs brutes) | Médiane avant | Médiane après | TBT (ms) 1 / 2 / 3 | LCP (ms) 1 / 2 / 3 |
+|---|---|---|---|---|---|
+| `/#/queue` | 99 / 99 / 99 | 99 | 99 (inchangé) | 36 / 0 / 0 | 1613 / 1641 / 1626 |
+| `/#/calendar` | 99 / 97 / 98 | 98 | 98 (inchangé) | 12 / 129 / 123 | 1580 / 1793 / 1640 |
+| `/#/settings` | 100 / 100 / 99 | 100 | 100 (inchangé) | 7 / 0 / 107 | 1505 / 1499 / 1550 |
+| `/#/home` | 100 / 99 / 99 | 99 | 99 (inchangé) | 0 / 0 / 0 | 1516 / 1602 / 1621 |
+| `/#/compose` | 99 / 100 / 100 | 100 | 100 (inchangé) | 0 / 0 / 0 | 1621 / 1478 / 1496 |
+| `/#/comments` | 99 / 100 / 99 | 99 | 99 (inchangé) | 0 / 0 / 0 | 1561 / 1544 / 1552 |
+| `/#/inbox` | 99 / 96 / 98 | 98 | 98 (inchangé) | 9 / 126 / 8 | 1577 / 2070 / 1911 |
+| `/#/watch` | 100 / 100 / 100 | 100 | 100 (inchangé) | 2 / 0 / 17 | 1483 / 1501 / 1543 |
+| `/#/published` | 100 / 99 / 99 | 99 | 99 (inchangé) | 0 / 4 / 0 | 1534 / 1582 / 1554 |
+| `/#/control` | 99 / 100 / 99 | 99 | 99 (inchangé) | 0 / 0 / 0 | 1647 / 1545 / 1555 |
+
+CLS : 0 sur les 30 passages. Accessibilité : 100 sur les 30 passages. Bonnes pratiques : 100 sur les 30 passages (aucune régression, puisque rien n'a changé).
+
+Résultat :
+
+- Le passage à 84 relevé plus haut **n'est pas reproduit** : le plus bas des 30 passages est 96 (réponses reçues, passage 2), la médiane la plus basse est 98 (calendrier et réponses reçues, à égalité).
+- Cause de la perte (les 4 passages sous 99 pour la métrique TBT : 107 à 129 ms) : le `Total Blocking Time`, seule métrique qui coûte des points (FCP = LCP = 1,5 à 2,1 s, CLS 0 partout). Il vient de tâches longues dont la durée varie d'un passage à l'autre sur la **même** page : sur le calendrier, `app.js` pèse 133 à 141 ms (passage 2) puis 134 à 201 ms (passage 3), mais le temps « autre » du thread principal va de 617 ms à 1367 ms entre ces deux passages, hors de `app.js` (« Unattributable »). Sur la file, la même page donne un TBT de 36, 0 puis 0 ms. C'est du bruit de mesure du processus Chrome, pas un défaut d'une vue : aucune vue n'est durablement plus basse que les autres (écart de médiane : 2 points, de 98 à 100).
+- Gain possible sur la vue la plus basse : au plus 2 points (98 vers 100). L'objectif de 5 points de médiane est donc **inatteignable** (la médiane est déjà à 98), et la tâche `app.js` restante (≈130 à 200 ms de rendu initial, HTML construit côté client) ne se réduit que par un découpage ou une refonte du rendu, hors périmètre ici. Aucune modification n'est faite ; aucun gain n'est annoncé.
+- Limite : un seul serveur et une seule session Chrome pour les 30 passages, et un autre Lighthouse a brièvement tourné en parallèle pendant le premier passage de la file (99, TBT 36 ms). L'écart de 84 à 100 de la mesure précédente venait probablement de ce même bruit (machine partagée), que cette mesure ne peut pas prouver : « indisponible ».
+
 ## Limites
 
 Sont audités avec Lighthouse, sur données fictives, en thème clair et en thème sombre réel (`xg.theme`) : l'assistant de bienvenue, la file, le calendrier, les réglages, l'accueil, créer, commentaires, réponses reçues, veille, performances, contrôle, et les vues Réponses (LinkedIn) et Reddit (qui n'apparaissent qu'avec un compte LinkedIn ou un sub réglé, d'où le jeu de données dédié). Ne sont pas couverts :
@@ -134,4 +160,4 @@ Sont audités avec Lighthouse, sur données fictives, en thème clair et en thè
 - l'audit manuel (clavier, lecteur d'écran) : Lighthouse ne détecte qu'une partie des défauts d'accessibilité ;
 - les données réelles : le jeu fictif est petit, une liste longue ou un texte réel très long n'ont pas été éprouvés ;
 - les états que Lighthouse n'atteint pas seul (onglets secondaires, fenêtres, états d'erreur) : seuls les onglets de Réponses et Reddit ont été balayés dans le DOM ;
-- la performance des vues avec données : indicative seulement (un passage, variable).
+- la performance : trois passages par vue sur les vues avec données (voir ci-dessus), un seul passage ailleurs ; la variance d'un passage à l'autre reste de quelques points.
