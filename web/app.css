@@ -315,3 +315,17 @@ mark.ph{background:var(--warnbg);color:var(--warn);border-radius:4px;padding:0 3
 .w-auto{width:auto}
 .w-150{width:150px}
 .txt-bad{color:var(--bad)}
+/* lot 3 : cartes partagées (tweetCard, historyHTML, mediaBox, liTools). Icônes en svg.ico-* (0,1,1) après .tw-why svg ; .tw-why.blk (0,2,0) l'emporte sur .tw-why{display:flex} */
+svg.ico-12{width:12px;height:12px}
+svg.ico-12-va1{width:12px;height:12px;vertical-align:-1px}
+svg.ico-13-va2{width:13px;height:13px;vertical-align:-2px}
+svg.ico-14-va2{width:14px;height:14px;vertical-align:-2px}
+.minw-0{min-width:0}
+.tw-why.blk{display:block}
+.pre-wrap{white-space:pre-wrap}
+.tics{margin:6px 0 0 18px}
+.row.media-row{align-items:flex-start;gap:12px}
+.media-thumb{max-width:160px;max-height:160px;border-radius:8px;object-fit:cover}
+.fx-1{flex:1}
+.fx-1-min0{flex:1;min-width:0}
+.media-drop{display:block;margin-top:8px;padding:12px;border:2px dashed var(--line,#888);border-radius:8px;text-align:center;cursor:pointer}

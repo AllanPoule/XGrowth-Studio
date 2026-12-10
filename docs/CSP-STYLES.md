@@ -64,7 +64,7 @@ Une vue par lot, chacune dans une PR légère (relecture + tests, Lighthouse acc
 | 0 (inclus dans le lot 1) — **bloc créé** (fin de `app.css`, 7 règles utiles à `vInbox` ; le reste vient avec chaque lot) | Création du bloc de classes utilitaires et de `.p-<fournisseur>` | 0 dans `app.js` | ~40 lignes |
 | 1 | `vInbox` (`app.js:1908-1934`) — **fait** (10/12/2026) | 9 (9) | utilitaires du lot 0 (7 règles) |
 | 2 | `vComments` + `vReplies` (`1886-1972`, hors `vInbox`) — **fait** (10/12/2026) | 13 (13) | 9 classes (`.mt-0/10/12/18`, `.m-0`, `.my-seg`, `.w-auto`, `.w-150`, `.txt-bad`) |
-| 3 | Cartes partagées : `tweetCard`, `historyHTML`, `mediaBox`, `liTools` (`374-506`) | 25 (27) | ~15 lignes |
+| 3 | Cartes partagées : `tweetCard`, `historyHTML`, `mediaBox`, `liTools` (`374-506`) — **fait** (10/12/2026) | 25 (27) | 13 règles (`svg.ico-*`, `.media-*`, `.fx-1*`, `.tw-why.blk`…) |
 | 4 | `vControl` + `vHome` (`519-578`) | 8 (9) | ~10 lignes |
 | 5 | `vQueue`, `vCompose`, `ideaBank` (`715-764`) | 8 (9) | ~5 lignes |
 | 6 | `vWatch` + `vPublished` (`796-908`) | 11 (15) | ~10 lignes |
@@ -98,6 +98,7 @@ Décision de Louis : **A**, le 10/12/2026 (lot 1 = `vInbox`, avec création du b
 |---|---|---|---|
 | 1 `vInbox` | fait (10/12/2026) | 162 → 153 (0 sur la plage de `vInbox`) | 153 lignes, lots 2 à 12 |
 | 2 `vComments` + `vReplies` | fait (10/12/2026) | 153 → 140 (0 sur les lignes 1886-1972) | 140 lignes, lots 3 à 12 |
+| 3 cartes partagées | fait (10/12/2026) | 140 → 115 (0 sur les lignes 374-510 ; 27 attributs retirés) | 115 lignes, lots 4 à 12 |
 
 Remarques du lot 1 :
 
@@ -111,3 +112,10 @@ Remarques du lot 2 :
 - `.my-seg` (`margin:18px 0 12px`) se pose sur `.seg` : `.seg` n'a aucune marge dans `app.css` ni `brand.css`.
 - `.txt-bad` plutôt que `.bad` : `.bad` existe déjà en composé (`.pill.bad`, `.card.bad`) et une classe nue risquerait de colorer d'autres éléments.
 - Les 3 lignes restantes à `style="` autour de `app.js:1996-1998` (formulaire de campagne) ne font pas partie de ces deux vues : elles relèvent du lot 11.
+
+Remarques du lot 3 :
+
+- Règle `brand.css` vérifiée par `grep` pour chaque élément touché : `.tw-why` y pose `background`, `border-radius`, `padding` et `.tw-why svg{color}` seulement (jamais `display`, `width` ni `height`) ; aucune règle sur `ul`, `details`, `summary`, `.row` (hors `.head:not(.home-head) .row` en mobile, étranger aux cartes), `.mt-*`, `.w-auto`, `.hidden`. `img` : seule `.mark img`, étrangère. `white-space:pre-wrap` n'apparaît que sur `.ic-text`, hors périmètre.
+- Spécificité : `.tw-why svg{width:15px;height:15px}` (0,1,1, `app.css`) l'emportait sur une classe seule : les icônes passent en `svg.ico-12`, `svg.ico-12-va1`, `svg.ico-13-va2`, `svg.ico-14-va2` (0,1,1, placées après) ; `.tw-why{display:flex}` est battu par `.tw-why.blk` (0,2,0) ; `.row.media-row` (0,2,0) pour l'alignement du bloc visuel. `.fx-1` plutôt que `.grow` : `.side .grow` existe déjà dans les deux feuilles.
+- `style="display:none"` du champ fichier devient la classe existante `.hidden` (`display:none!important`), même effet. `var(--line,#888)` de la zone de dépôt est repris à l'identique (aucune couleur en dur nouvelle).
+- Rejeu versionné : `scripts/csp-rejeu.js` (usage en tête du fichier) remplace le script provisoire des lots 1 et 2. Données fictives intégrées, 14 états en clair et sombre (accueil, À valider avec historiques et visuels ouverts, calendrier, performances, Commentaires, Réponses LinkedIn), CSP stricte `style-src 'self'` forcée par interception sans toucher `server.go`.
