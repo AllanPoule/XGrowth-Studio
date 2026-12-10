@@ -5,7 +5,9 @@ Ce document consigne des relevés réels ; aucun code applicatif n'a été modif
 
 ## 1. govulncheck
 
-Relevé initial (avant la montée de toolchain) : Go 1.25.14, govulncheck v1.10.0, base `vuln.go.dev` du 04/12/2026 21:12 UTC : 12 vulnérabilités atteignables, toutes dans la bibliothèque standard (GO-2026-6859 net/http, 6809 crypto/x509, 6617/6613/6612/6611/6610/6609/6603 net/http, 6608 net/textproto, 6607 crypto/tls, 6605 net/http/httputil), corrigées dans Go >= 1.26.11.
+Rectification (10/12/2026) : les 12 vulnérabilités de la bibliothèque standard du relevé initial concernaient la **toolchain locale** Go 1.25.14 utilisée pour l'audit, **pas la production**. Le binaire de production `/opt/xgrowth/xgrowth` est compilé avec Go 1.27.4 (infos de build embarquées : vcs.revision 5dcab6e, linux/arm64, CGO 0, trimpath). Scan de Louis du 10/12/2026 (`govulncheck -mode=binary /opt/xgrowth/xgrowth`, résultat consigné dans la PR #68) : aucune vulnérabilité de la bibliothèque standard en ligne. Seule faille réelle atteignable en production : GO-2026-6975 (otel v1.33.0, symboles atteignables `baggage.Parse` et `propagation.Baggage.Extract`), corrigée par #68 (otel v1.47.0) ; l'effet en production vient avec la reconstruction du binaire.
+
+Relevé initial sur la toolchain locale (avant la montée de toolchain) : Go 1.25.14, govulncheck v1.10.0, base `vuln.go.dev` du 04/12/2026 21:12 UTC : 12 vulnérabilités atteignables, toutes dans la bibliothèque standard (GO-2026-6859 net/http, 6809 crypto/x509, 6617/6613/6612/6611/6610/6609/6603 net/http, 6608 net/textproto, 6607 crypto/tls, 6605 net/http/httputil), corrigées dans Go >= 1.26.11.
 
 Relevé après montée de toolchain (10/12/2026, linux/arm64) :
 
