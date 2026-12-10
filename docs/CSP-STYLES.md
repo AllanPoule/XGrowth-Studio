@@ -65,7 +65,7 @@ Une vue par lot, chacune dans une PR légère (relecture + tests, Lighthouse acc
 | 1 | `vInbox` (`app.js:1908-1934`) — **fait** (10/12/2026) | 9 (9) | utilitaires du lot 0 (7 règles) |
 | 2 | `vComments` + `vReplies` (`1886-1972`, hors `vInbox`) — **fait** (10/12/2026) | 13 (13) | 9 classes (`.mt-0/10/12/18`, `.m-0`, `.my-seg`, `.w-auto`, `.w-150`, `.txt-bad`) |
 | 3 | Cartes partagées : `tweetCard`, `historyHTML`, `mediaBox`, `liTools` (`374-506`) — **fait** (10/12/2026) | 25 (27) | 13 règles (`svg.ico-*`, `.media-*`, `.fx-1*`, `.tw-why.blk`…) |
-| 4 | `vControl` + `vHome` (`519-578`) | 8 (9) | ~10 lignes |
+| 4 | `vControl` + `vHome` (`519-578`) — **fait** (10/12/2026) | 8 (8 ; le doc en annonçait 9, le décompte réel sur `main` est 8) | 5 règles (`.my-8`, `.mt-4`, `.mt-8-b0`, `.card.bd-bad`, `a.a-block`) |
 | 5 | `vQueue`, `vCompose`, `ideaBank` (`715-764`) | 8 (9) | ~5 lignes |
 | 6 | `vWatch` + `vPublished` (`796-908`) | 11 (15) | ~10 lignes |
 | 7 | `vSettings` + `providerCards` + `rulesBlock`, `feedbackList` (`909-1114`) ; inclut le seul style dynamique | 30 (37) | ~25 lignes |
@@ -99,6 +99,9 @@ Décision de Louis : **A**, le 10/12/2026 (lot 1 = `vInbox`, avec création du b
 | 1 `vInbox` | fait (10/12/2026) | 162 → 153 (0 sur la plage de `vInbox`) | 153 lignes, lots 2 à 12 |
 | 2 `vComments` + `vReplies` | fait (10/12/2026) | 153 → 140 (0 sur les lignes 1886-1972) | 140 lignes, lots 3 à 12 |
 | 3 cartes partagées | fait (10/12/2026) | 140 → 115 (0 sur les lignes 374-510 ; 27 attributs retirés) | 115 lignes, lots 4 à 12 |
+| 4 `vControl` + `vHome` | fait (10/12/2026) | 115 → 107 (0 sur les lignes 519-582 ; 8 attributs retirés) | 107 lignes, lots 5 à 12 |
+
+Décision de Louis (10/12/2026) : lots un par un, chacun en PR légère ; le lot 4 est `vControl` + `vHome`, sans modifier `scripts/csp-rejeu.js`.
 
 Remarques du lot 1 :
 
@@ -119,3 +122,10 @@ Remarques du lot 3 :
 - Spécificité : `.tw-why svg{width:15px;height:15px}` (0,1,1, `app.css`) l'emportait sur une classe seule : les icônes passent en `svg.ico-12`, `svg.ico-12-va1`, `svg.ico-13-va2`, `svg.ico-14-va2` (0,1,1, placées après) ; `.tw-why{display:flex}` est battu par `.tw-why.blk` (0,2,0) ; `.row.media-row` (0,2,0) pour l'alignement du bloc visuel. `.fx-1` plutôt que `.grow` : `.side .grow` existe déjà dans les deux feuilles.
 - `style="display:none"` du champ fichier devient la classe existante `.hidden` (`display:none!important`), même effet. `var(--line,#888)` de la zone de dépôt est repris à l'identique (aucune couleur en dur nouvelle).
 - Rejeu versionné : `scripts/csp-rejeu.js` (usage en tête du fichier) remplace le script provisoire des lots 1 et 2. Données fictives intégrées, 14 états en clair et sombre (accueil, À valider avec historiques et visuels ouverts, calendrier, performances, Commentaires, Réponses LinkedIn), CSP stricte `style-src 'self'` forcée par interception sans toucher `server.go`.
+
+Remarques du lot 4 :
+
+- Décompte : 8 attributs `style="` sur `app.js:519-582` (530, 531, 534, 536 ×2, 537, 542, 569, 573 ; le doc en annonçait 9). Total `app.js` 115 → 107, 0 sur la plage. Tous les `esc()` des deux vues sont conservés (seuls des attributs `style` et des `class` changent).
+- Règle `brand.css`, par élément : `div.card` (`border-color`) : `brand.css:128` pose `border-color:var(--line)` sur `.card,.tweet,.kpi…` (0,1,0, chargé après) donc `.card.bd-bad{border-color:var(--bad)}` (0,2,0). `p` (marges `.my-8`, `.mt-4`, `.mt-8-b0`, `.mt-8` existant) : aucune règle `p` ni `.small`/`.muted` de marge dans `brand.css` (seul `.composer .bar > .small` en mobile, étranger) ; `app.css` ne pose que `.head p` (étranger). `.grid2` (`.mt-4`) : `brand.css` ne pose que `gap` et, en mobile, `grid-template-columns` : aucune marge. `a[data-drag]` (`a.a-block`) : `a{color}` (`brand.css:39`, 0,0,1), `a:hover{color}` (`brand.css:40`, 0,1,1) et `a:hover{text-decoration:underline}` (`app.css:18`, 0,1,1) battraient une classe seule : la règle est écrite `a.a-block,a.a-block:hover` (0,2,0 / 0,2,1) pour garder `color:inherit` et l'absence de soulignement au survol, comme le style en ligne.
+- `.mt-8-b0` (`margin:8px 0 0`) : un `margin-top` seul laisserait la marge basse par défaut du `<p>` ; le style d'origine la mettait à 0.
+- Rejeu : `scripts/csp-rejeu.js` couvre déjà l'accueil mais pas le Contrôle (ni de données de contrôle dans ses données fictives) ; le script n'est pas modifié dans ce lot, le Contrôle est rejoué avec une copie hors dépôt (publications incertaines et en retard, compte en pause, LinkedIn non connecté). Ajout de ces états au script : à décider avec Hugo, hors périmètre du lot.
