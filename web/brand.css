@@ -217,7 +217,7 @@ td {padding:13px}
 .pcard.on {border-color:var(--a2);background:var(--panel);box-shadow:0 0 0 1px rgba(137,222,181,.15)}
 .pcard .check {background:var(--grad);color:#173023}
 .pcard .logo {border-radius:12px}
-.pcard.na {opacity:.65}
+.pcard.na {border-style:dashed;background:var(--panel2)}
 .sample {border-style:solid}
 /* Setup and onboarding */
 .overlay {

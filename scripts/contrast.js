@@ -24,8 +24,13 @@ for (const [t, b] of Object.entries(themes)) {
   for (const base of ["bg", "panel", "panel2"]) {
     cases.push(["--ok", "--okbg sur --" + base, solid("ok"), over(v("okbg"), solid(base))]);
     cases.push(["--warn", "--warnbg sur --" + base, solid("warn"), over(v("warnbg"), solid(base))]);
+    cases.push(["--bad", "--badbg sur --" + base, solid("bad"), over(v("badbg"), solid(base))]);
   }
-  for (const base of ["bg", "bg2", "panel", "panel2"]) cases.push(["--faint", "--" + base, solid("faint"), solid(base)]);
+  for (const base of ["bg", "bg2", "panel", "panel2"]) {
+    cases.push(["--faint", "--" + base, solid("faint"), solid(base)]);
+    cases.push(["--muted", "--" + base, solid("muted"), solid(base)]);
+    cases.push(["--bad", "--" + base, solid("bad"), solid(base)]);
+  }
   for (const [n, bgName, fg, bg] of cases) {
     const r = ratio(fg, bg); if (r < 4.5) fail = 1;
     console.log(`${t} | ${n} | ${bgName} | ${r.toFixed(2)}:1${r < 4.5 ? "  ÉCHEC" : ""}`);
