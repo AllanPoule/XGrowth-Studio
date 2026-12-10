@@ -30,3 +30,21 @@ test("focus : le toast reste tant qu'il a le focus", () => {
 test("survol puis focus : reste tant que l'un des deux tient", () => {
   const t = setup(); t.ls.mouseenter(); t.ls.focusin(); t.ls.mouseleave(); t.advance(5000); assert.equal(t.expired(), false);
 });
+
+// Régression « Illegal invocation » : le navigateur lève si setTimeout/clearTimeout sont appelés avec this = autre chose que window.
+// On remplace les globaux par de faux timers qui lèvent dans ce cas (undefined = appel nu, accepté comme dans un navigateur).
+test("minuteurs par défaut : appelés sans this lié à l'objet timers (pas d'Illegal invocation)", () => {
+  const realSet = globalThis.setTimeout, realClear = globalThis.clearTimeout;
+  const check = function (self) { if (self !== undefined && self !== globalThis) throw new TypeError("Illegal invocation") };
+  const calls = []; let expire = null;
+  globalThis.setTimeout = function (f, ms) { check(this); calls.push(["set", ms]); expire = f; return 7 };
+  globalThis.clearTimeout = function (t) { check(this); calls.push(["clear", t]) };
+  try {
+    const ls = {}, el = { addEventListener: (t, f) => { ls[t] = f } };
+    let expired = false;
+    holdTimer(el, 1000, () => { expired = true });
+    ls.mouseenter(); ls.mouseleave(); ls.focusin(); ls.focusout();
+    assert.ok(calls.some(c => c[0] === "set" && c[1] === 1000));
+    expire(); assert.equal(expired, true);
+  } finally { globalThis.setTimeout = realSet; globalThis.clearTimeout = realClear }
+});

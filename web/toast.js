@@ -3,7 +3,7 @@
    Le toast disparaît après `ms`, sauf tant qu'il est survolé ou qu'il a le focus :
    le minuteur est alors suspendu, puis relancé à la sortie. */
 (function (root) {
-  function holdTimer(el, ms, onExpire, timers = { set: setTimeout, clear: clearTimeout }) {
+  function holdTimer(el, ms, onExpire, timers = { set: (f, ms) => setTimeout(f, ms), clear: (t) => clearTimeout(t) }) {
     let timer, hover = false, focus = false;
     const arm = () => { timers.clear(timer); timer = timers.set(onExpire, ms) };
     const upd = () => { if (hover || focus) timers.clear(timer); else arm() };
