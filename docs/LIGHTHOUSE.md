@@ -46,7 +46,22 @@ Données : un `data.json` fictif et local (2 comptes en backend `dryrun`, 7 brou
 |---|---|---|---|---|---|
 | File (À valider) | Clair / sombre | 100 / 100 | 100 / 100 | 100 / 100 | Aucun |
 | Calendrier | Clair / sombre | 100 / 100 | 100 / 100 | 100 / 100 | Aucun |
-| Réglages | Clair / sombre | 91 / 91 | 96 / 96 | 100 / 100 | `select-name` : le sélecteur de compte des retours (`#la`) n'avait pas de nom accessible (corrigé). `color-contrast` : 6 éléments en texte secondaire (`.small.muted`, `.pill`), contraste 2,66 à 2,79 en clair et 3,73 en sombre (non corrigé : KIN-603). |
+| Réglages | Clair / sombre | 91 / 91 | 100 / 100 | 100 / 100 | `select-name` : le sélecteur de compte des retours (`#la`) n'avait pas de nom accessible (corrigé). `color-contrast` : 6 éléments en texte secondaire (`.small.muted`, `.pill`), contraste 2,66 à 2,79 en clair et 3,45 à 3,73 en sombre (corrigé, voir ci-dessous). |
+
+### Contraste de `--muted` et `--bad` (Réglages)
+
+Mesure du 10/12/2026 sur `main` à `ee384be` (avant) puis sur la branche de correction (après), même méthode que ci-dessus, `/#/settings`, thème sombre obtenu avec `--force-dark-mode --blink-settings=preferredColorScheme=2`. Accessibilité : 96 / 96 avant, 100 / 100 après (clair / sombre).
+
+Cause : ce n'étaient pas les jetons. `--muted` et `--bad` passent tous deux 4,5:1 sur leurs fonds réels (voir ci-dessous). Les 6 éléments étaient dans les cartes de fournisseur IA indisponibles (`.pcard.na`, « Non installé », « Clé absente »), grisées par `opacity:.6` (`app.css`) puis `.65` (`brand.css`) sur toute la carte, ce qui ramenait `--muted` à #8f9e98 (clair) et #6b787d (sombre). Correction : plus d'`opacity` ; l'état indisponible se lit par une bordure en tirets (et un fond `--panel2` dans `brand.css`). Aucune valeur de palette modifiée.
+
+| Thème | Élément | Fond | Avant | Après |
+|---|---|---|---|---|
+| Clair | `.small.muted` | #ffffff | 2,79:1 | 5,90:1 (`--muted` sur `--panel`) |
+| Clair | `.pill` | #f9faf7 | 2,66:1 | 5,51:1 (`--muted` sur `--panel2`) |
+| Sombre | `.small.muted` | #151d25 | 3,73:1 | 7,00:1 |
+| Sombre | `.pill` | #1a242d | 3,45:1 | 6,17:1 |
+
+`scripts/contrast.js` couvre désormais `--muted` et `--bad` (texte sur `--bg`, `--bg2`, `--panel`, `--panel2`, et `--bad` sur `--badbg` superposé à chacun) dans les deux thèmes : pire ratio 4,93:1 (`--bad` sur `--badbg`/`--bg`, clair), code de sortie 0. Le script mesure les jetons, pas l'opacité d'un conteneur : un audit Lighthouse reste nécessaire pour la détecter.
 
 Correction : `aria-label="Compte concerné par la leçon"` sur `#la` (`web/app.js`). Un balayage du DOM des trois vues (champs, listes déroulantes, zones de texte, boutons et liens sans nom accessible) ne relève plus rien après correction. Ordre des titres : `heading-order` passe sur les trois vues.
 
