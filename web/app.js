@@ -504,7 +504,7 @@ function queueActions(p) {
 }
 
 function empty(icon, title, sub, cta) {
-  return `<div class="card empty">${icon}<h3>${title}</h3><p>${sub}</p>${cta || ""}</div>`;
+  return `<div class="card empty">${icon}<h2>${title}</h2><p>${sub}</p>${cta || ""}</div>`;
 }
 
 function accountSelect(id = "acc") {
@@ -809,7 +809,7 @@ function vWatch(v) {
       <div class="seg" id="wk"><button data-k="user" class="on">Compte</button><button data-k="search">Recherche</button></div>
       <input aria-label="Handle ou requête à suivre" id="wv" placeholder="@handle à suivre" style="flex:1;width:auto;min-width:180px"><select aria-label="Fréquence de relevé" id="we" style="width:auto"><option value="30">toutes les 30 min</option><option value="60" selected>toutes les heures</option><option value="240">toutes les 4 h</option><option value="1440">une fois par jour</option></select>
       <button class="btn primary sm" data-act="watch-add">Suivre</button></div>
-      ${targets.length ? `<div class="chips" style="margin-top:12px">${targets.map(t => `<span class="chip">${t.kind === "user" ? "@" : "🔎 "}${esc(t.value)} <a href="#" data-act="watch-rm" data-id="${t.id}" title="Retirer" style="color:var(--muted);margin-left:4px">✕</a></span>`).join("")}</div>` : `<p class="hint">Suivez des comptes inspirants, des concurrents ou une recherche X (ex. <code>agents IA lang:fr -is:retweet</code>).</p>`}
+      ${targets.length ? `<div class="chips" style="margin-top:12px">${targets.map(t => `<span class="chip">${t.kind === "user" ? "@" : "🔎 "}${esc(t.value)} <a href="#" data-act="watch-rm" data-id="${t.id}" title="Retirer" aria-label="Retirer ${esc(t.value)}" style="color:var(--muted);margin-left:4px;text-decoration:underline">✕</a></span>`).join("")}</div>` : `<p class="hint">Suivez des comptes inspirants, des concurrents ou une recherche X (ex. <code>agents IA lang:fr -is:retweet</code>).</p>`}
       <div class="row" style="margin-top:12px"><input aria-label="Ou ajoutez un post précis : lien x.com" id="iref" placeholder="Ou ajoutez un post précis : lien x.com" style="flex:1;width:auto"><button class="btn sm" data-act="item-add">Ajouter</button></div></div>
     <div class="row" style="margin:18px 0 12px"><div class="seg">${Object.entries(lab).map(([k, l]) => `<button data-act="wf" data-f="${k}" class="${k === f ? "on" : ""}">${l}</button>`).join("")}</div></div>
     ${f === "pending" && items.some(i => i.suggestion) ? `<p class="small muted" style="margin:-4px 0 12px">L'IA classe les contenus et signale ceux qui méritent un post. Rien n'est ignoré sans votre clic.</p>` : ""}

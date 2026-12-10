@@ -246,7 +246,7 @@ td {padding:13px}
 /* Empty states & notifications */
 .empty {padding:54px 25px;border:1px dashed var(--line2);background:linear-gradient(125deg,var(--panel),var(--bg2))}
 .empty svg {width:38px;height:38px;color:var(--a2);opacity:.7}
-.empty h3 {font-size:15px}
+.empty h2 {font-size:15px;margin:0 0 4px;font-weight:740;letter-spacing:-.022em}
 .empty p {max-width:330px;margin:7px auto 0}
 .toast {border-radius:14px;padding:15px 18px;box-shadow:var(--shadow)}
 /* Motion & accessibility */

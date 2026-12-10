@@ -52,6 +52,31 @@ Correction : `aria-label="Compte concerné par la leçon"` sur `#la` (`web/app.j
 
 Performance des vues avec données (indicatif, non traitée ici) : 84 à 100 selon le passage.
 
+## Vues avec données : accueil, créer, commentaires, réponses reçues, veille, performances, contrôle
+
+Mesure du 10/12/2026 sur `main` à `ee384be` (avant) puis sur la branche de correction (après). Même méthode que la section précédente : Lighthouse 13.7.0, mobile émulé (profil par défaut), Chrome headless shell 1255 (Chromium), `XGROWTH_HOME` temporaire, `--no-auth --no-scheduler`, un seul passage par mesure. Thème sombre demandé par `--force-dark-mode` (non vérifié séparément : le balayage DOM ci-dessous, lui, émule `prefers-color-scheme` clair et sombre).
+
+Données : un `data.json` fictif et local (2 comptes en backend `dryrun` dont 1 en pause, 12 posts dont brouillons, programmés, publiés avec métriques, 1 échec et 1 envoi incertain, 4 contenus de veille, 1 campagne avec 1 candidat, 3 réponses reçues), aucun appel réseau externe, aucun secret, aucune donnée réelle. Pages : `/#/home`, `/#/compose`, `/#/comments`, `/#/inbox`, `/#/watch`, `/#/published`, `/#/control`.
+
+| Vue | Accessibilité avant (clair / sombre) | Après (clair / sombre) | Bonnes pratiques | Défauts relevés avant correction |
+|---|---|---|---|---|
+| Accueil | 100 / 100 | 100 / 100 | 100 / 100 | Aucun |
+| Créer | 100 / 100 | 100 / 100 | 100 / 100 | Aucun |
+| Commentaires | 98 / 98 | 100 / 100 | 100 / 100 | `heading-order` : l'état vide (« Aucun candidat… ») passait de `h1` à `h3` (corrigé) |
+| Réponses reçues | 100 / 100 | 100 / 100 | 100 / 100 | Aucun |
+| Veille | 94 / 94 | 100 / 100 | 100 / 100 | `heading-order` : même état vide en `h3` (corrigé). `link-in-text-block` : le lien « ✕ » de retrait d'une cible ne se distinguait du texte que par la couleur (corrigé : souligné) |
+| Performances | 100 / 100 | 100 / 100 | 100 / 100 | Aucun |
+| Contrôle | 100 / 100 | 100 / 100 | 100 / 100 | Aucun |
+
+Corrections (`web/app.js`, `web/app.css`, `web/brand.css`), chacune liée à un audit Lighthouse :
+
+- `heading-order` : le titre des états vides (`empty()`) est un `h2` au lieu d'un `h3`, avec le même rendu (`.empty h2` dans les deux feuilles de style).
+- `link-in-text-block` : le lien de retrait d'une cible de veille est souligné. Il reçoit aussi un nom accessible explicite (`aria-label="Retirer <cible>"`) au lieu du seul « ✕ ».
+
+Contraste : Lighthouse ne remonte aucun `color-contrast` sur ces 7 vues avec ces données (audit réussi, 0 élément). Les défauts de contraste de `--muted` et `--bad` déjà connus (réglages, KIN-603) ne sont pas corrigés ici ; d'autres textes secondaires que les données fictives n'affichent pas peuvent en relever.
+
+Balayage du DOM (Chrome headless, `prefers-color-scheme` clair et sombre, 412 px) sur les 7 vues, après correction : champs, listes déroulantes, zones de texte, boutons, liens et rôles interactifs sans nom accessible (étiquette, `aria-label`, `aria-labelledby`, texte ou `title`) : 0 sur 7 vues × 2 thèmes (30 à 56 contrôles par vue). Ordre des titres sans saut et un seul `h1` par vue.
+
 ## Limites
 
-Sont audités : l'assistant de bienvenue et, sur données fictives, la file, le calendrier et les réglages. Les autres vues (accueil, créer, commentaires, réponses reçues, veille, performances, contrôle) ne sont pas couvertes. Lighthouse ne détecte qu'une partie des défauts d'accessibilité : un audit manuel (clavier, lecteur d'écran) reste nécessaire.
+Sont audités : l'assistant de bienvenue et, sur données fictives, la file, le calendrier, les réglages, l'accueil, créer, commentaires, réponses reçues, veille, performances et contrôle. Les vues Réponses (LinkedIn) et Reddit, qui n'apparaissent qu'avec un compte LinkedIn ou un sub réglé, ne sont pas couvertes. Lighthouse ne détecte qu'une partie des défauts d'accessibilité : un audit manuel (clavier, lecteur d'écran) reste nécessaire.
