@@ -1096,7 +1096,7 @@ function vSettings(v) {
       <div class="row" style="margin-top:14px"><span class="spacer"></span><button class="btn primary" data-act="guards-save">Enregistrer</button></div></div>
     <h2>Vos retours et règles apprises</h2>
     <div class="card"><p class="small muted" style="margin-top:0">Relus par l'IA avant chaque rédaction. Vos corrections à la main, demandes de réécriture et motifs de rejet arrivent ici d'eux-mêmes ; vous pouvez aussi noter une leçon.</p>
-      <div class="row"><select id="la" style="width:auto"><option value="">Tous les comptes</option>${S.accounts.map(a => `<option value="${esc(a.name)}">@${esc(a.handle || a.name)}</option>`).join("")}</select><input id="lt" placeholder="Ex. : jamais de question rhétorique en accroche" style="flex:1;width:auto"><button class="btn" data-act="learn">Ajouter</button></div>
+      <div class="row"><select id="la" aria-label="Compte concerné par la leçon" style="width:auto"><option value="">Tous les comptes</option>${S.accounts.map(a => `<option value="${esc(a.name)}">@${esc(a.handle || a.name)}</option>`).join("")}</select><input id="lt" placeholder="Ex. : jamais de question rhétorique en accroche" style="flex:1;width:auto"><button class="btn" data-act="learn">Ajouter</button></div>
       ${feedbackList()}
       ${rulesBlock()}</div>
     <h2>Journal</h2>
