@@ -1,0 +1,93 @@
+# Retirer `'unsafe-inline'` de `style-src` : inventaire des styles en ligne
+
+Inventaire du 10/12/2026, sur `main` à `6bf2ade`. Document d'inventaire seul : aucun changement de `web/app.js`, `web/app.css` ni `server.go`, la CSP reste inchangée.
+
+Contexte : `server.go` pose `style-src 'self' 'unsafe-inline'`. C'est le dernier écart CSP relevé par l'audit. Tant que des attributs `style="…"` existent dans le HTML produit par `web/app.js`, on ne peut pas retirer `'unsafe-inline'`.
+
+## 1. Total relevé
+
+| Commande | Résultat |
+|---|---|
+| `grep -c 'style="' web/app.js` | **162** (lignes contenant au moins un `style="`) |
+| `grep -o 'style="' web/app.js \| wc -l` | 186 (occurrences : 24 lignes en portent plusieurs) |
+
+Le chiffre de référence est 162 lignes (la commande `grep -c` compte des lignes) ; 186 est le nombre réel d'attributs à migrer. Autres sources : `web/index.html` 0 attribut et 0 balise `<style>` ; `web/toast.js` et `web/tz.js` 0 ; aucun `style='…'` ni `style=` sans guillemets dans `app.js`.
+
+## 2. Statiques et dynamiques
+
+| Type | Occurrences | Remarque |
+|---|---|---|
+| Statique (valeur littérale) | 185 | 65 valeurs distinctes après normalisation des espaces |
+| Dynamique (`${…}` dans la valeur) | **1** | `app.js:914`, `style="background:${st.bg}"` (logo d'un fournisseur d'IA dans `providerCards`) |
+
+Le seul style dynamique n'est pas vraiment calculé : `st.bg` vient de la table constante `PROVIDER_STYLE` (`app.js:107-111`, un dégradé par fournisseur, 4 entrées). Il passe donc en classes : `.logo.p-claude-code`, `.logo.p-codex`, etc. (le dégradé va dans `app.css`). Il n'y a ni largeur de barre ni couleur calculée par état en attribut : ces rendus passent déjà par des classes (`pill ok`, `pill warn`, etc.) ou par du SVG.
+
+## 3. Motifs statiques (par valeur, regroupés par famille)
+
+Familles (occurrences, valeurs distinctes) :
+
+| Famille | Occ. | Valeurs et occurrences |
+|---|---|---|
+| Marge haute seule (`margin-top:N`) | 85 | 8px ×16, 12px ×11, 0 ×9, 14px ×9, 18px ×8, 10px ×8, 6px ×6, 20px ×6, 16px ×5, 4px ×3, 22px ×3, -6px ×1 |
+| Largeur auto / flex dans un champ | 31 | `width:auto` ×11, `flex:1;width:auto` ×6, `flex:1` ×3, `flex:1;min-width:0` ×1, variantes `flex:1;width:auto;min-width:160/180/200px` ×3, `min-width:0` ×1, `width:100%` ×2, `width:1%;white-space:nowrap` ×1 |
+| Marges composées (`margin:…`) | 26 | `margin:0` ×5, `margin:18px 0 12px` ×4, `margin:6px 0 0 18px` ×3, `margin:8px 0` ×3, `margin:6px 0 0` ×2, `margin:8px 0 0` ×1, `margin:10px 0 0` ×1, `margin:-4px 0 12px` ×1, `margin:0 0 12px` ×1, `margin-top:0`/`margin-bottom` ×4 (`12px`, `6px`, `0`), `margin-top:6px;white-space:pre-wrap` ×1, `margin-top:14px;gap:18px` ×1, `margin-top:8px;flex-wrap:wrap` ×1 |
+| Taille d'icône / vignette | 16 | `width:14px;height:14px;vertical-align:-2px` ×3, `width:12px;height:12px` ×3, `width:13px;height:13px;vertical-align:-2px` ×1, `width:12px;height:12px;vertical-align:-1px` ×1, `width:14px;height:14px;color:var(--ok)` ×1, `width:100%;height:140px` ×1, `max-width:160px;max-height:160px;border-radius:8px;object-fit:cover` ×1, largeurs fixes 150px ×2, 70px ×3, 90px ×1, 80px ×1, 60px ×1 |
+| Texte / mise en forme | 11 | `white-space:pre-wrap` ×3, `white-space:nowrap` ×3, `color:var(--bad)` ×3, `color:var(--muted);margin-left:4px` ×1 (+ variante soulignée ×1) |
+| Affichage | 6 | `display:block` ×3, `display:none` ×1 (équivalent de la classe `.hidden` existante, `app.css:21`), `display:flex;align-items:center;gap:6px` ×1, `align-items:flex-start;gap:12px` ×1 |
+| Cartes de dépôt / défilement | 6 | `padding:6px 8px;overflow-x:auto` ×2, `padding:6px 8px;max-height:320px;overflow:auto` ×1, `justify-content:center;padding-bottom:22px` ×1, `text-align:center;margin-top:16px` ×1, `text-decoration:none;color:inherit;display:block` ×1 |
+| Bordures d'état | 2 | `border-color:var(--warn)` ×1, `border-color:var(--bad)` ×1 (classes `.card.warn`/`.card.bad`) |
+| Zone de dépôt de fichier | 1 | `display:block;margin-top:8px;padding:12px;border:2px dashed var(--line,#888);border-radius:8px;text-align:center;cursor:pointer` |
+| Dynamique | 1 | voir §2 |
+
+Total : 185 statiques + 1 dynamique = 186 occurrences. Les effectifs des familles sont comptés à la main et peuvent différer de 1 ou 2 du total ; le total de référence est celui du §1.
+
+Conséquence : environ 10 classes utilitaires (`.mt-4/6/8/10/12/14/16/18/20/22`, `.mt-0`, `.w-auto`, `.grow`, `.ico-12/14`, `.nowrap`, `.prewrap`, `.bad`) remplacent à elles seules environ 70 % des occurrences. Le reste est de l'ordre de 25 classes à nom sémantique, spécifiques à un écran. Les classes utilitaires s'ajoutent à `app.css` par un bloc séparé et préfixé, sans toucher aux règles existantes.
+
+## 4. Ce qui ne peut pas passer en classe sans traitement
+
+| Cas | Traitement |
+|---|---|
+| `el.style.x = …` posé par JavaScript | **Autorisé** par la CSP (CSSOM), contrairement à l'attribut. Seul usage actuel : `autosize(ta)` (`app.js:1523`, hauteur du champ d'édition, valeur calculée à l'exécution). Il n'y a rien à migrer. |
+| Valeur calculée à l'exécution | Une seule (§2) et elle se ramène à une table finie : classes par fournisseur. Si un futur besoin est vraiment continu (largeur de barre en %), poser `el.style.width` en JS après insertion, ou une variable CSS posée en JS (`el.style.setProperty("--w", …)`) lue par une classe. |
+| `setAttribute("style", …)` ou `style=` dans un `innerHTML` | **Bloqué** une fois `'unsafe-inline'` retiré (c'est la cible). Aucun `setAttribute("style"` aujourd'hui. |
+| Styles dans le SVG des icônes (`I.*`) | Aucun attribut `style` ; l'apparence passe par les attributs de présentation SVG (`stroke`, `fill`), qui ne sont pas concernés par `style-src`. |
+| Test à ajouter à la fin | `security_headers_test.go` ne contient aucune assertion sur `style-src` aujourd'hui : l'étape finale en ajoute une (absence de `'unsafe-inline'`). |
+
+Risque de régression non visible par les tests : un attribut oublié ne casse rien en test (Go) ; en navigateur, le style disparaît silencieusement et la console signale un refus CSP. Chaque lot se vérifie donc dans un navigateur réel (console sans erreur CSP, comparaison visuelle clair et sombre) et pas seulement par `go test`.
+
+## 5. Découpage proposé en lots
+
+Une vue par lot, chacune dans une PR légère (relecture + tests, Lighthouse accessibilité inchangé à 100). Les lignes sont celles de `app.js` ; les estimations « touchées » sont les lignes de `app.js` modifiées, plus environ 10 à 30 lignes de CSS ajoutées à `app.css`. Le rattachement à une vue se fait par plage de lignes ; les plages sont approximatives (le script de comptage rattache par fonction, et `dropMedia`/`wizard` s'y chevauchent).
+
+| Lot | Contenu | Lignes touchées (occ.) | CSS ajouté |
+|---|---|---|---|
+| 0 (inclus dans le lot 1) | Création du bloc de classes utilitaires et de `.p-<fournisseur>` | 0 dans `app.js` | ~40 lignes |
+| 1 | `vInbox` (`app.js:1908-1934`) | 9 (9) | utilitaires du lot 0 |
+| 2 | `vComments` + `vReplies` (`1886-1972`, hors `vInbox`) | 13 (13) | quelques classes |
+| 3 | Cartes partagées : `tweetCard`, `historyHTML`, `mediaBox`, `liTools` (`374-506`) | 25 (27) | ~15 lignes |
+| 4 | `vControl` + `vHome` (`519-578`) | 8 (9) | ~10 lignes |
+| 5 | `vQueue`, `vCompose`, `ideaBank` (`715-764`) | 8 (9) | ~5 lignes |
+| 6 | `vWatch` + `vPublished` (`796-908`) | 11 (15) | ~10 lignes |
+| 7 | `vSettings` + `providerCards` + `rulesBlock`, `feedbackList` (`909-1114`) ; inclut le seul style dynamique | 30 (37) | ~25 lignes |
+| 8 | `accountForm`, `linkedinAccountForm`, `readAccountForm`, `sourcesBox`, `sourcesCommon` (`1116-1522`) | 25 (29) | ~20 lignes |
+| 9 | Assistant (`wizard`, `1601-1790`) | 10 (12) | ~10 lignes |
+| 10 | Reddit (`1797-1885`) | 9 (9) | ~10 lignes |
+| 11 | Entrée et coque : `liBanner`, `authShell`, `renderSetup`, `renderLogin`, `campaignForm`, divers (`200-373`, `1973-2039`) | ~8 (~9) | ~5 lignes |
+| 12 (final) | Retirer `'unsafe-inline'` de `server.go`, test d'en-tête | 1 + test | 0 |
+
+Les plages des lots 1 à 11 couvrent l'essentiel des 162 lignes (la somme des estimations ci-dessus en donne ~156, l'écart venant de lignes isolées hors plage, à rattacher au lot voisin au moment du lot) ; vérification de chaque lot : `grep -c 'style="'` sur la plage descend à 0, et le total de `app.js` décroît d'autant.
+
+Chaque lot est LÉGER au sens où il touche une vue et reste sous environ 40 lignes d'`app.js` (le lot 7, le plus gros, en compte 30). Les lots 3 et 7 sont les plus larges : si la relecture les juge trop gros, les scinder en deux.
+
+## 6. Taille du chantier
+
+**M** : 12 PR de 1 à 2 h chacune, environ 162 lignes de `app.js` modifiées au total et 150 à 200 lignes de CSS ajoutées. Pas L : aucune logique n'est modifiée, aucun style n'est vraiment dynamique, et le risque tient à l'oubli d'un attribut, que la vérification en navigateur couvre. Le lot 12 ne doit être fait qu'une fois `grep -c 'style="' web/app.js` à 0 **et** un contrôle en navigateur de chaque vue.
+
+## 7. Décision attendue
+
+Décision attendue de Louis sur le lot 1 :
+
+- **A (recommandé)** : lot 1 = `vInbox` avec création du bloc utilitaire (lot 0). Une vue, 9 lignes touchées, et les classes servent ensuite à tous les autres lots.
+- **B** : lot 1 = une vue sans classes partagées (`vCalendar`, 1 ligne), pour valider d'abord le principe ; les utilitaires viennent au lot 2.
+
+Décision de Louis : _en attente_ (à consigner ici, avec la date, au retour de Louis).
