@@ -1,0 +1,193 @@
+# Audit clavier des vues de XGrowth Studio
+
+Balayage à la touche Tab (puis Maj+Tab) des 12 vues de l'application et de l'assistant de bienvenue : ordre de tabulation, indicateur de focus, éléments inatteignables, pièges, Entrée / Espace, Échap. Ce document complète `docs/LIGHTHOUSE.md`, dont la section « Limites » rappelle que Lighthouse ne couvre pas l'audit manuel au clavier.
+
+**Aucun code n'a été modifié** : ce document ne fait que constater et proposer. Les correctifs seront des tickets séparés, priorisés par le product owner.
+
+- Date des mesures : 10/12/2026, sur `main` au commit `9643f23` (PR #76).
+- Binaire compilé avec Go 1.26.11 (`go build -o xgrowth .`), serveur lancé en `serve --addr 127.0.0.1:<port> --no-auth --no-scheduler`, données fictives (`node scripts/csp-rejeu.js --write-fixture <dossier>`), puis arrêté. Aucun compte réel, aucun cookie.
+- Navigateur : Chrome for Testing 159.0.8154.6 (headless), piloté par `puppeteer-core` installé **hors dépôt** (comme pour `scripts/csp-rejeu.js` ; ni `package.json` ni `node_modules` ajoutés). Fenêtres de 1280 × 900 (bureau) et 390 × 900 (mobile).
+- Les deux thèmes (`xg.theme` = `light` / `dark`) ont été balayés pour chaque vue.
+- Les scripts de mesure sont restés hors dépôt (dans `/tmp`, non versionnés) ; les étapes pour rejouer à la main figurent plus bas.
+
+## Résultats en bref
+
+| | |
+|---|---|
+| Vues balayées | 12 vues + assistant de bienvenue (8 étapes, en thème clair et en thème sombre) |
+| Pièges au clavier | aucun (Tab et Maj+Tab font le tour de chaque vue puis sortent vers le navigateur) |
+| Élément focalisé sans indicateur visible | aucun sur les 410 arrêts mesurés par thème (bureau) |
+| Contraste de l'indicateur de focus | 5,66 : 1 minimum en clair, 10,73 : 1 en sombre (seuil 3 : 1) |
+| Constats | 3 transversaux (KB-1 à KB-3), 8 propres à une vue, 1 hors périmètre clavier mais bloquant pour l'interface (HP-1) |
+| Bloquant | 1 (Q-1 : ajout d'image impossible au clavier) |
+
+## Méthode
+
+Pour chaque vue et chaque thème : chargement de `#/<vue>`, focus sur le document (aucun élément actif), puis Tab jusqu'au retour au navigateur, en relevant à chaque arrêt l'élément, sa position, le style calculé (`outline`, `box-shadow`, couleur de bordure) **pendant** le focus et **après** (à l'arrêt suivant, l'élément n'est plus focalisé : comparer les deux est la preuve qu'un indicateur existe). Puis Maj+Tab depuis le début : on doit atterrir sur le dernier élément et refaire le même nombre d'arrêts. Les éléments « cliquables sans focus » sont cherchés parmi ceux dont le curseur est `pointer` ou qui portent `data-act` / `data-go` / `draggable`, hors de tout élément focalisable. Le défilement lissé (`scroll-behavior: smooth`) a été désactivé pendant la mesure pour que les positions relevées soient stables (cela ne change pas l'ordre de tabulation).
+
+Limites de la méthode : un seul navigateur (Chromium) ; aucun lecteur d'écran (le « nom accessible » n'a été vérifié que via l'arbre d'accessibilité de Chrome pour l'élément signalé en W-1 et par un contrôle d'étiquette pour les autres) ; jeu de données fictif et petit ; seuls les états affichés par défaut ont été balayés (les autres filtres des segments ont été activés pour tester Entrée / Espace mais pas re-balayés à la touche Tab). Safari (qui ne met pas les liens et boutons dans l'ordre de tabulation par défaut) et Firefox : **non mesuré**.
+
+## Résultats par vue (bureau 1280 px, mobile 390 px)
+
+« Atteints » = nombre d'arrêts Tab, qui égale le nombre d'éléments focalisables visibles dans tous les cas, sauf mention. Sur bureau, **17 arrêts précèdent le contenu** de chaque vue (sélecteur de compte, 12 liens de navigation dans le jeu fictif (Réponses LinkedIn et Reddit compris), bouton IA, thème, code source, déconnexion) ; sur mobile, 2 arrêts d'en-tête, puis le contenu, puis la barre de navigation basse. L'ordre de tabulation suit l'ordre du DOM, qui suit l'ordre visuel (voir C-1 pour la seule exception d'apparence). Aucun `tabindex` positif dans aucune vue. Maj+Tab : même nombre d'arrêts que Tab dans toutes les vues.
+
+| Vue | Atteints bureau | Atteints mobile | Ratio focus clair | Ratio focus sombre | Cliquables inatteignables (bureau) |
+|---|---|---|---|---|---|
+| Accueil (`#/home`) | 27 | 23 | 5,66–5,9 | 14,6–15,31 | `div.qtile` (voir H-1) |
+| À valider / file (`#/queue`) | 76 | 72 | 5,66–6,47 | 10,73–15,31 | zone d'ajout d'image (voir Q-1) |
+| Créer (`#/compose`) | 29 | 25 | 5,66–6,47 | 13,64–15,31 | aucun |
+| Calendrier (`#/calendar`) | 28 | 24 | 5,66–6,47 | 10,73–15,31 | aucun |
+| Commentaires (`#/comments`) | 34 | 30 | 5,66–6,47 | 13,64–15,31 | zone d'ajout d'image (voir Q-1) |
+| Réponses reçues (`#/inbox`) | 25 | 21 | 5,66–6,47 | 13,64–14,6 | aucun |
+| Réponses LinkedIn (`#/replies`) | 40 | 36 | 5,66–6,47 | 13,64–14,6 | aucun |
+| Reddit (`#/reddit`) | 24 | 20 | 5,66–6,47 | 13,64–14,6 | aucun (voir note ci-dessous) |
+| Veille (`#/watch`) | 33 | 29 | 5,66–6,47 | 13,64–15,31 | aucun |
+| Performances (`#/published`) | 23 | 21 (19 éléments + 2 zones défilantes) | 5,66–6,47 | 13,64–15,31 | aucun |
+| Contrôle (`#/control`) | 19 | 15 | 5,66–6,47 | 13,64–14,6 | aucun |
+| Réglages (`#/settings`) | 64 | 60 | 5,66–6,47 | 13,64–15,31 | aucun (voir note ci-dessous) |
+| Assistant de bienvenue | 1, 10, 8, 6, 10, 8, 7, 4 (étapes 1 à 8) | non mesuré | « outline 2 px » à chaque arrêt | idem | aucun |
+
+Note : le détecteur signale aussi des `label.toggle` / `span.sw` (Reddit, Réglages, Commentaires). Ce sont de **faux positifs** : le `<input type="checkbox">` est dans le libellé, positionné en `opacity: 0` sur l'interrupteur, donc focalisable ; il a été vérifié au clavier (T6 ci-dessous : Espace bascule « Appliquer d'office les règles proposées », l'élément garde le focus, l'anneau de focus s'affiche sur `.sw`).
+
+Les valeurs de « ratio » sont les rapports de contraste mesurés entre la couleur calculée de l'`outline` au moment du focus et le fond réellement derrière lui (fond du parent, composé couche par couche). Voir « Contraste du focus ».
+
+## Contraste du focus (thème clair et sombre)
+
+Indicateur général : `:focus-visible { outline: 2px solid var(--a1); outline-offset: 3px }` (`web/brand.css:41`). Les champs (`input`, `select`, `textarea`) ajoutent en plus une bordure `--a2` et un halo `box-shadow: 0 0 0 3px var(--focus)` (`web/brand.css:163`) ; les interrupteurs affichent l'anneau sur `.sw` (`web/app.css:97`) ; `.ev` / `.qrow` ont leur propre anneau (`web/app.css:294`).
+
+Rapport de contraste WCAG 2.x : `(L1 + 0,05) / (L2 + 0,05)` avec `L = 0,2126 R + 0,7152 G + 0,0722 B` (composantes linéarisées). Critère : 3 : 1 minimum pour un composant d'interface (WCAG 1.4.11).
+
+| Thème | Fond | `--a1` (anneau 2 px) | `--a2` (bordure des champs) | Halo `--focus` seul, composé sur le fond |
+|---|---|---|---|---|
+| Sombre | `--bg` #0b1015 | #c7f586 : **15,31 : 1** | #7dd8be : 11,32 : 1 | rgb(60,76,50) : 2,07 : 1 |
+| Sombre | `--bg2` #0f161d | **14,60 : 1** | 10,79 : 1 | 2,10 : 1 |
+| Sombre | `--panel` #151d25 | **13,64 : 1** | 10,08 : 1 | 2,11 : 1 |
+| Sombre | `--panel2` #1d2832 | **12,01 : 1** | 8,87 : 1 | 2,10 : 1 |
+| Clair | `--bg` #f3f5f1 | #286a48 : **5,90 : 1** | #277963 : 4,78 : 1 | rgb(206,221,209) : 1,29 : 1 |
+| Clair | `--bg2` #edf1eb | **5,66 : 1** | 4,59 : 1 | 1,29 : 1 |
+| Clair | `--panel` #ffffff | **6,47 : 1** | 5,25 : 1 | 1,30 : 1 |
+| Clair | `--panel2` #f5f8f3 | **6,04 : 1** | 4,90 : 1 | 1,29 : 1 |
+
+Lecture : l'anneau `outline` dépasse 3 : 1 sur les quatre fonds dans les deux thèmes ; les mesures en navigateur concordent (clair 5,66–6,47 ; sombre 10,73–15,31, sur 410 arrêts par thème). Le halo seul n'atteint pas 3 : 1, mais il n'est jamais seul : il accompagne toujours l'anneau et la bordure `--a2`. **Pas de constat** sur le contraste du focus. Les captures de contrôle (anneau non rogné par un conteneur : liens de navigation, segments, interrupteur, `.ev`, `.qrow`, `<summary>`, sélecteur de compte, bouton de thème, dans les deux thèmes) ont été rangées hors dépôt (`/tmp/xg-kbd/shots/`) ; ce sont des vérifications visuelles, non versionnées.
+
+## Entrée, Espace, Échap
+
+- **Boutons** : ce sont des `<button>` natifs ; Entrée et Espace les activent. Vérifié sur les segments, le bouton de thème, les boutons de l'assistant.
+- **Segments `.seg`** (6 vues : Créer, Veille, Commentaires, Réponses reçues, Réponses LinkedIn, Reddit ; aucun dans File, Calendrier, Accueil, Performances, Contrôle, Réglages) : Entrée **et** Espace changent le segment actif, `aria-pressed` suit la classe `on` dans tous les cas. **Mais** le focus est perdu (retour sur `<body>`) dans Commentaires, Réponses reçues, Réponses LinkedIn et Reddit ; il est conservé dans Créer et Veille (voir KB-2).
+- **`<details>` / `<summary>`** (File, Commentaires, Reddit) : Entrée ouvre, Espace referme, Échap ne fait rien (comportement natif, pas une fenêtre). Aucun `<summary>` visible dans Réglages ni Veille sur les données fictives.
+- **Échap** : aucune fenêtre modale (`dialog`, `role=dialog`, `aria-modal`, `popover`) n'existe dans aucune des 12 vues (comptage = 0 partout). Échap dans un champ ne l'efface pas et ne change pas le focus. Les toasts ne se ferment pas à Échap (ils ne sont pas focalisables, voir KB-3). **Pas de constat** sur Échap.
+- **Sélecteur de compte** : les flèches changent de compte, mais le focus est perdu au re-rendu (KB-2).
+- **Calendrier** : un `.ev` focalisé répond à Flèche droite (le toast « Reprogrammé 12 déc. 2026, 09:00 » est apparu, jour de départ 2026-12-11). L'étiquette annonce « flèches gauche et droite pour changer de jour ». Le réordonnancement par Flèche bas sur `.qrow` n'a pas pu être jugé (une seule ligne dans le jeu fictif) : **non mesuré**. Le maintien du focus après l'action n'est pas concluant, car HP-1 empêche le rafraîchissement normal.
+
+## Constats transversaux
+
+| N° | Constat | Preuve / étapes pour reproduire | Gravité | Correctif minimal proposé |
+|---|---|---|---|---|
+| KB-1 | Pas de lien d'évitement : 17 arrêts Tab (bureau) avant le contenu de chaque vue | Charger `#/queue`, appuyer 18 fois sur Tab : le 18ᵉ arrêt est le premier élément de la vue (mesuré : « 1er arrêt dans la vue : #18 » sur les 12 vues). `document.querySelector("a[href^='#main'],.skip")` → `null`. | gênant (WCAG 2.4.1) | Ajouter en première position un lien « Aller au contenu » vers `#view` (avec `tabindex="-1"` sur la cible), visible au focus. |
+| KB-2 | Le focus est perdu (retombe sur `<body>`) après chaque re-rendu complet : Entrée sur un lien de navigation, changement de compte, segments de Commentaires / Réponses reçues / Réponses LinkedIn / Reddit, chaque étape de l'assistant | Accueil : Tab jusqu'à « À valider », Entrée → `location.hash = "#/queue"`, `document.activeElement` = `body` (le titre d'onglet change bien en « À valider · XGrowth Studio »). Reddit : focaliser « Brouillons (1) », Entrée → l'onglet bascule, `activeElement` = `body`. Assistant : Entrée sur « Commencer » → étape 2, `activeElement` = `body` (même retour à `<body>` constaté à chaque transition suivante, jusqu'à l'étape 8). `render()` remplace tout `#root` (`web/app.js`, fonction `render`). Conservé en revanche dans Créer et Veille (segments qui ne re-rendent pas). | gênant (WCAG 2.4.3) | Après `render()`, restaurer le focus sur l'élément équivalent (même `id` / `data-act` + `data-f`), et, sur changement de route, placer le focus sur le `<h1>` (`tabindex="-1"`). |
+| KB-3 | Les toasts ne sont pas atteignables au clavier : `tabIndex = -1`, donc hors de l'ordre de tabulation ; la pause du minuteur « au focus » (`web/toast.js`) ne peut jamais être déclenchée au clavier ; un message d'erreur de 12 s ne peut être ni relu ni fermé au clavier | Dans la console : `toast("Test", true)`, puis Tab depuis le début : 60 Tab sans jamais atteindre `#toasts` (« atteint par Tab = false »). | mineur (le message est annoncé par `role="alert"` / `role="status"`) | Rendre le toast focalisable (`tabindex="0"`) ou ajouter un bouton de fermeture, et fermer à Échap. À traiter après HP-1. |
+
+## Constats par vue
+
+### Accueil
+
+| N° | Constat | Preuve / étapes | Gravité | Correctif minimal |
+|---|---|---|---|---|
+| H-1 | Les tuiles « Prochains posts » ne se réordonnent qu'à la souris (glisser-déposer, `div.qtile[draggable]`, curseur `grab`, sans `tabindex`) ; l'aide affichée dit seulement « Glissez une tuile pour changer l'ordre ». L'équivalent au clavier existe dans le Calendrier (`.qrow`, flèches haut / bas) | Accueil : Tab sur toute la vue (27 arrêts) : aucune tuile n'est atteinte ; détecteur : `div.qtile « 11 déc. 2026, 01:00 … » cursor=grab`. | mineur (une alternative clavier existe ailleurs) | Ajouter à l'aide « Au clavier : Calendrier, flèches haut et bas sur la ligne », ou donner aux tuiles `tabindex="0"` et le même gestionnaire de flèches que `.qrow`. |
+
+Autre : liens « Derniers brouillons » (`a.a-block[draggable]`) atteints et activables normalement (vers `#/queue`).
+
+### À valider (file)
+
+| N° | Constat | Preuve / étapes | Gravité | Correctif minimal |
+|---|---|---|---|---|
+| Q-1 | **Ajouter ou remplacer l'image d'un brouillon est impossible au clavier** : `<input type="file" class="hidden">` (`web/app.js`, `tweetCard`) porte `display: none` (`.hidden{display:none!important}`, `web/app.css:21`), donc n'est pas focalisable, et le `<label class="media-drop">` n'a ni `tabindex` ni rôle | File : `document.querySelector("input[type=file]")` → `display=none`, `focus()` sans effet (`activeElement` ≠ l'input) ; 100 Tab depuis le début de page n'atteignent jamais `[data-media-drop]` ; aucun autre bouton « image » que « Retirer l'image » (3 inputs cachés sur la vue fictive). Même constat dans Commentaires (même `tweetCard`). | **bloquant** pour cette fonction (WCAG 2.1.1) | Remplacer `class="hidden"` par une classe « visuellement masquée » (`position:absolute; opacity:0; width:1px; height:1px`) pour garder l'input focalisable, et styler `.media-drop:focus-within` avec l'anneau habituel ; ou donner un `<button>` « Choisir une image » qui appelle `input.click()`. |
+
+Sinon : 76 arrêts, aucun piège, ordre cohérent, indicateur présent partout.
+
+### Créer
+
+| N° | Constat | Preuve / étapes | Gravité | Correctif minimal |
+|---|---|---|---|---|
+| C-1 | L'icône SVG du libellé « Visuel (facultatif) » n'est pas dimensionnée et s'affiche en géant (la ligne fait ~724 px de haut). Conséquence pour le clavier : le bouton « Ajouter aux brouillons », centré verticalement dans cette ligne, apparaît environ 335 px **au-dessus** du champ fichier alors qu'il le suit dans l'ordre Tab (champ fichier arrêt 28, bouton arrêt 29) : l'ordre de tabulation paraît « remonter ». L'ordre du DOM, lui, est correct | Créer, bureau : `#media` en haut de page = 1555, `[data-act=manual]` = 1220, même `.row` (`display:flex; align-items:center; flex-wrap:wrap`, hauteur 723,9 px). Capture hors dépôt `/tmp/xg-kbd/shots/compose-bottom.png`. À vérifier sur un autre navigateur : **non mesuré**. | gênant (défaut visuel hors clavier, qui brouille aussi la lecture de l'ordre de focus) | Dimensionner l'icône dans ce libellé (par exemple `width:16px; height:16px`, comme pour les autres icônes en ligne). |
+
+Sinon : 29 arrêts, segment « 1 / 3 / 5 » : Entrée et Espace changent la valeur, le focus reste sur le bouton.
+
+### Calendrier
+
+| N° | Constat | Preuve / étapes | Gravité | Correctif minimal |
+|---|---|---|---|---|
+| K-1 | `.ev` est un `<div tabindex="0">` sans rôle : seul son `aria-label` explique l'usage, et le code ne gère que les flèches (`keydown`, `web/app.js`) : Entrée / Espace n'ont pas été testés sur cet élément | Calendrier : focaliser `.ev` (un seul dans le jeu fictif). Étiquette lue : « Post de 01:00 : flèches gauche et droite pour changer de jour ». | mineur | Ajouter `role="group"` (ou `button`) et décrire l'usage via `aria-describedby`. |
+
+Sinon : 28 arrêts, aucun piège ; le défaut Lighthouse (98) suivi par un autre ticket n'est pas un défaut clavier et n'a pas été retraité ici.
+
+### Commentaires
+
+| N° | Constat | Preuve / étapes | Gravité | Correctif minimal |
+|---|---|---|---|---|
+| (Q-1) | Même défaut que la File : zone d'ajout d'image inatteignable | Détecteur : `label.media-drop.small « Ajouter une image … » cursor=pointer`. | bloquant | Voir Q-1. |
+
+Sinon : 34 arrêts ; segments « À valider / Envoyés / Écartés » : Entrée et Espace fonctionnent, mais le focus est perdu (KB-2). `<summary>` de campagne : Entrée ouvre, Espace referme.
+
+### Réponses reçues
+
+Aucun constat propre à la vue : 25 arrêts, ordre cohérent, aucun piège, segments fonctionnels (focus perdu après activation, KB-2).
+
+### Réponses LinkedIn
+
+Aucun constat propre à la vue : 40 arrêts, ordre cohérent, aucun piège, segments « Répondre / Commenter » et « À traiter / Traités / Rejetés » fonctionnels (focus perdu après activation, KB-2).
+
+### Reddit
+
+Aucun constat propre à la vue : 24 arrêts ; `<summary>` « Sources de ce compte » : Entrée ouvre, Espace referme ; segments « Fils à traiter / Brouillons / Publiées » fonctionnels (focus perdu après activation, KB-2).
+
+### Veille
+
+Aucun constat propre à la vue : 33 arrêts, ordre cohérent, aucun piège. Segments (« Compte / Recherche », « À trier / Gardés / … ») : Entrée et Espace fonctionnent, le focus est conservé.
+
+### Performances
+
+| N° | Constat | Preuve / étapes | Gravité | Correctif minimal |
+|---|---|---|---|---|
+| P-1 | Sur mobile (390 px), deux conteneurs de tableaux (`div.card`) deviennent défilants et Chrome les met dans l'ordre de tabulation (2 arrêts de plus que les éléments interactifs : 21 atteints pour 19 focalisables) ; ils n'ont ni rôle ni nom | `#/published` à 390 px : arrêts 7 et 8 = `div.card « Type de post … »` et `div.card « Origine … »`. L'indicateur de focus est présent. À 1280 px : pas de tel arrêt. | mineur | Donner à ces conteneurs `role="region"` et un `aria-label` (« Performances par type de post », etc.). |
+
+### Contrôle
+
+Aucun constat : 19 arrêts, ordre cohérent, aucun piège. Le titre `<h1>` est dynamique (« 2 points demandent votre attention »).
+
+### Réglages
+
+| N° | Constat | Preuve / étapes | Gravité | Correctif minimal |
+|---|---|---|---|---|
+| S-1 | Le champ `#lt` (règle de voix « Ex. : jamais de question rhétorique en accroche ») n'a pour nom accessible que son `placeholder` (aucun `aria-label` ni `<label>`) | Réglages : contrôle des noms sur les 64 éléments : un seul sans nom hors `placeholder`, `<input id="lt" placeholder="Ex. : jamais de question rhétorique en accroche">`. | mineur | Ajouter `aria-label="Nouvelle règle de voix"`. |
+
+Sinon : 64 arrêts, aucun piège ; les interrupteurs répondent à Espace (vérifié sur « Appliquer d'office les règles proposées » : coché → décoché, focus conservé).
+
+### Assistant de bienvenue
+
+Parcouru au clavier jusqu'à « Ouvrir mon studio », avec le mode Simulation et des valeurs fictives (aucun cookie ni jeton saisi). Éléments focalisables par étape : 1 (Commencer) ; 10 (choix de l'IA) ; 8 (compte X : 3 méthodes, lien x.com, 2 champs, Connecter, Retour) ; 6 (Simulation : handle) ; 10 (voix) ; 8 (rythme) ; 7 (veille) ; 4 (premier post). Chaque arrêt a un anneau de 2 px. Ordre cohérent, aucun piège.
+
+| N° | Constat | Preuve / étapes | Gravité | Correctif minimal |
+|---|---|---|---|---|
+| W-1 | Le bouton de relance de la détection de l'IA (étape 2, `data-act="ob-redetect"`) est une icône sans nom accessible | Étape 2 : `<button class="btn ghost sm" data-act="ob-redetect"><svg …></svg></button>` ; arbre d'accessibilité de Chrome : `{ role: "button", name: "" }`. Lighthouse ne l'a pas signalé (la section « Limites » indique que les états secondaires ne sont pas couverts). | gênant (WCAG 4.1.2, 2.4.6) | Ajouter `aria-label="Relancer la détection"` et `title`. |
+
+Et KB-2 : le focus retombe sur `<body>` à chaque changement d'étape.
+
+## Constat hors périmètre clavier
+
+| N° | Constat | Preuve / étapes | Gravité | Correctif minimal |
+|---|---|---|---|---|
+| HP-1 | **`toast()` lève `TypeError: Illegal invocation`** : `holdTimer` (`web/toast.js`) appelle `timers.set(...)` avec `this` = l'objet `timers`, ce qui est interdit pour `setTimeout`. Effets observés : un second toast rouge « Illegal invocation » apparaît après chaque action réussie ; les toasts ne disparaissent jamais (1 toast encore présent 7 s après un toast de 6 s) ; dans `run()` (`web/app.js`), `toast()` lève avant `refresh()`, donc l'état et l'écran ne sont pas rafraîchis après une action réussie. Les tests unitaires de `toast.js` passent parce qu'ils injectent de faux minuteurs. Introduit avec #58 | Ouvrir l'application, console : `toast("t")` → exception « Illegal invocation », 1 toast reste après 7 s. Ou Calendrier : focus sur un post planifié, Flèche droite → toasts « Reprogrammé… » et « Illegal invocation ». Chrome for Testing 159. | **bloquant pour l'interface** (hors accessibilité) ; transmis au product owner à part | Passer des fonctions fléchées à `holdTimer` : `{ set: (f, ms) => setTimeout(f, ms), clear: t => clearTimeout(t) }`, et ajouter un test avec les minuteurs réels. |
+
+## Rejouer un parcours
+
+1. `go build -o /tmp/xg ./` (Go 1.26.11) ; `node scripts/csp-rejeu.js --write-fixture /tmp/xg-home` ; `XGROWTH_HOME=/tmp/xg-home /tmp/xg serve --addr 127.0.0.1:18777 --no-auth --no-scheduler` ; ouvrir `http://127.0.0.1:18777/#/<vue>` dans Chrome ; arrêter le serveur ensuite. (Mobile : fenêtre de 390 px de large.)
+2. Cliquer dans la page hors d'un contrôle (ou recharger), puis appuyer sur Tab et noter chaque arrêt ; compter les arrêts jusqu'à la sortie de la page ; refaire avec Maj+Tab.
+3. Pour un arrêt donné, vérifier l'indicateur depuis la console : `getComputedStyle(document.activeElement)` → `outlineStyle`, `outlineWidth`, `outlineColor` (à comparer avec le même élément une fois le focus passé au suivant).
+4. Q-1 : File → `document.querySelector("input[type=file]")` : `getComputedStyle(...).display` = `none` ; Tab jusqu'à la fin de la première carte : la zone « Ajouter une image » n'est jamais atteinte.
+5. KB-2 : Accueil → Tab jusqu'au lien « À valider », Entrée : `document.activeElement` = `<body>`.
+6. W-1 : réglage `onboarded: false` dans les données fictives (`data.json`), recharger, Entrée sur « Commencer », inspecter le bouton d'icône de l'étape 2 (volet Accessibilité de DevTools : nom vide).
+
+## Ce qui n'a pas été mesuré
+
+Lecteur d'écran (annonces, ordre de lecture, noms des liens de navigation) ; Firefox et Safari ; zoom 200 % et texte agrandi ; mode contraste forcé ; clavier virtuel mobile ; états d'erreur et listes longues ; les autres filtres des segments (Envoyés, Écartés, Traités, Rejetés, etc.) à la touche Tab ; réordonnancement par flèches de `.qrow` sur plusieurs lignes ; nom des deux `<nav>` (aucun `aria-label` ; une seule est affichée à la fois sur bureau, le comportement à 900 px et en dessous n'a pas été examiné) .
