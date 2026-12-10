@@ -89,6 +89,7 @@ label.l,div.l{display:block;font-size:12.5px;font-weight:600;color:var(--ink2);m
 label.chip{display:inline-flex;align-items:center;gap:6px}
 label.chip input[type=checkbox]{width:auto;margin:0;padding:0;accent-color:var(--a1)}
 .empty{padding:48px 20px;text-align:center;color:var(--muted)}
+.empty h2{font-size:15px;margin:0 0 4px}
 .empty svg{width:42px;height:42px;opacity:.5;margin-bottom:10px}
 .toggle{display:flex;align-items:center;gap:10px;cursor:pointer;user-select:none}
 .toggle{position:relative}
