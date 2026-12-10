@@ -63,7 +63,7 @@ Une vue par lot, chacune dans une PR légère (relecture + tests, Lighthouse acc
 |---|---|---|---|
 | 0 (inclus dans le lot 1) — **bloc créé** (fin de `app.css`, 7 règles utiles à `vInbox` ; le reste vient avec chaque lot) | Création du bloc de classes utilitaires et de `.p-<fournisseur>` | 0 dans `app.js` | ~40 lignes |
 | 1 | `vInbox` (`app.js:1908-1934`) — **fait** (10/12/2026) | 9 (9) | utilitaires du lot 0 (7 règles) |
-| 2 | `vComments` + `vReplies` (`1886-1972`, hors `vInbox`) | 13 (13) | quelques classes |
+| 2 | `vComments` + `vReplies` (`1886-1972`, hors `vInbox`) — **fait** (10/12/2026) | 13 (13) | 9 classes (`.mt-0/10/12/18`, `.m-0`, `.my-seg`, `.w-auto`, `.w-150`, `.txt-bad`) |
 | 3 | Cartes partagées : `tweetCard`, `historyHTML`, `mediaBox`, `liTools` (`374-506`) | 25 (27) | ~15 lignes |
 | 4 | `vControl` + `vHome` (`519-578`) | 8 (9) | ~10 lignes |
 | 5 | `vQueue`, `vCompose`, `ideaBank` (`715-764`) | 8 (9) | ~5 lignes |
@@ -97,9 +97,17 @@ Décision de Louis : **A**, le 10/12/2026 (lot 1 = `vInbox`, avec création du b
 | Lot | État | `grep -c 'style="' web/app.js` | Reste |
 |---|---|---|---|
 | 1 `vInbox` | fait (10/12/2026) | 162 → 153 (0 sur la plage de `vInbox`) | 153 lignes, lots 2 à 12 |
+| 2 `vComments` + `vReplies` | fait (10/12/2026) | 153 → 140 (0 sur les lignes 1886-1972) | 140 lignes, lots 3 à 12 |
 
 Remarques du lot 1 :
 
 - `brand.css` est chargé après `app.css` : à égalité de spécificité, il l'emporte. `brand.css` pose `.tw-text{margin-top:10px}`, donc l'utilitaire du texte de la réponse est écrit `.tw-text.my-8` (deux classes) ; sinon la carte gagnait 2 px par réponse. À vérifier aux lots suivants pour toute classe utilitaire posée sur un élément qui a déjà une règle dans `brand.css`.
 - `flex-wrap:wrap` en ligne sur la ligne des réglages est supprimé sans classe : `.row` le fournit déjà (`app.css:55`).
 - La CSP de `server.go` est inchangée dans ce lot.
+
+Remarques du lot 2 :
+
+- Règle de contrôle : pour chaque élément touché, `grep` de `web/brand.css` (chargé après `app.css`) sur l'élément et sa classe avant de choisir la spécificité. Résultat : `brand.css` ne pose aucune marge ni largeur sur `select`, `textarea`, `input`, `h3`, `.row`, `.seg`, `.small`, `.muted` (il ne redéfinit que `padding`, `min-height`, `font-size`, `border` des champs, `padding`/`background` de `.seg`). `app.css` pose `input,textarea,select{width:100%}` (élément, spécificité 0,0,1) et `h3{margin:0 0 4px}` : une classe seule (0,1,0) l'emporte, comme le style en ligne. Aucune classe de ce lot n'a donc besoin de la double classe du lot 1.
+- `.my-seg` (`margin:18px 0 12px`) se pose sur `.seg` : `.seg` n'a aucune marge dans `app.css` ni `brand.css`.
+- `.txt-bad` plutôt que `.bad` : `.bad` existe déjà en composé (`.pill.bad`, `.card.bad`) et une classe nue risquerait de colorer d'autres éléments.
+- Les 3 lignes restantes à `style="` autour de `app.js:1996-1998` (formulaire de campagne) ne font pas partie de ces deux vues : elles relèvent du lot 11.
