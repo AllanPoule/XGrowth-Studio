@@ -157,7 +157,7 @@ Résultat :
 
 Sont audités avec Lighthouse, sur données fictives, en thème clair et en thème sombre réel (`xg.theme`) : l'assistant de bienvenue, la file, le calendrier, les réglages, l'accueil, créer, commentaires, réponses reçues, veille, performances, contrôle, et les vues Réponses (LinkedIn) et Reddit (qui n'apparaissent qu'avec un compte LinkedIn ou un sub réglé, d'où le jeu de données dédié). Ne sont pas couverts :
 
-- l'audit manuel (clavier, lecteur d'écran) : Lighthouse ne détecte qu'une partie des défauts d'accessibilité ;
+- l'audit manuel (clavier, lecteur d'écran) : Lighthouse ne détecte qu'une partie des défauts d'accessibilité. Le balayage clavier (Tab, focus, Échap) est consigné dans [ACCESSIBILITE-CLAVIER.md](ACCESSIBILITE-CLAVIER.md) ; le lecteur d'écran n'est toujours pas couvert ;
 - les données réelles : le jeu fictif est petit, une liste longue ou un texte réel très long n'ont pas été éprouvés ;
 - les états que Lighthouse n'atteint pas seul (onglets secondaires, fenêtres, états d'erreur) : seuls les onglets de Réponses et Reddit ont été balayés dans le DOM ;
 - la performance : trois passages par vue sur les vues avec données (voir ci-dessus), un seul passage ailleurs ; la variance d'un passage à l'autre reste de quelques points.
