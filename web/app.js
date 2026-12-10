@@ -323,6 +323,8 @@ ROUTES.splice(5, 0, ["replies", "Réponses", I.reply]);
 ROUTES.splice(5, 0, ["reddit", "Reddit", I.radar]);
 const routesShown = () => ROUTES.filter(x => (x[0] !== "replies" || (S.accounts || []).some(a => a.platform === "linkedin")) && (x[0] !== "reddit" || hasReddit()));
 const route = () => (location.hash.replace(/^#\/?/, "") || "home").split("/")[0];
+// titre d'onglet français propre à chaque vue : « Vue · XGrowth Studio »
+const pageTitle = (k) => { const x = ROUTES.find(y => y[0] === k); return (x ? x[1] : "Accueil") + " · XGrowth Studio" };
 window.addEventListener("hashchange", () => S && render());
 
 function counts() {
@@ -340,6 +342,7 @@ function render() {
   restoreEdits();
   dirty = false;
   const r = route(), c = counts();
+  document.title = pageTitle(r);
   if (r !== "watch") watchBaseline = undefined;
   const prov = S.ai?.provider, pinfo = (P || []).find(p => p.id === prov);
   const navItem = ([k, l, ic], cls = "") => `<a href="#/${k}" class="${k === r ? "on" : ""} ${cls}"${k === r ? ' aria-current="page"' : ""}>${ic}<span>${l}</span>${c[k] ? `<span class="count">${c[k]}</span>` : ""}</a>`;
