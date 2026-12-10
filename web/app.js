@@ -375,25 +375,25 @@ function tweetCard(p, mode) {
   const a = acct(p.account), h = a?.handle || p.account, li = a?.platform === "linkedin";
   const text = edits[p.id] ?? p.text, n = len(text), max = maxLen(p.account);
   const editable = mode === "edit" || mode === "hand";
-  const when = p.status === "published" ? `· ${rel(p.publishedAt)}` : p.scheduledAt ? `· ${I.clock.replace("<svg", '<svg style="width:13px;height:13px;vertical-align:-2px"')} ${fmtDate(p.scheduledAt)}` : `· créé ${rel(p.createdAt)}`;
+  const when = p.status === "published" ? `· ${rel(p.publishedAt)}` : p.scheduledAt ? `· ${I.clock.replace("<svg", '<svg class="ico-13-va2"')} ${fmtDate(p.scheduledAt)}` : `· créé ${rel(p.createdAt)}`;
   const target = p.targetText ? `<div class="tw-target"><div class="who">${p.kind === "comment" ? "Post commenté" : p.kind === "reply" ? (isHand(p) ? "Commentaire reçu" : "En réponse à") : "Cite"}</div>${esc(p.targetText)}</div>` : "";
   const url = tweetURL(p);
   return `<article class="tweet" data-id="${p.id}">
     <div class="av">${esc(h[0] || "x")}</div>
-    <div style="min-width:0">
+    <div class="minw-0">
       <div class="tw-head"><b>${esc(a?.displayName || h)}</b><span class="h">${li ? esc(h) : "@" + esc(h)}</span><span class="h small">${when}</span><span class="spacer"></span>${linePill(p)}${p.postType ? `<span class="pill">${esc(typeLabel(p.account, p.postType))}</span>` : ""}${KIND[p.kind] ? `<span class="pill">${KIND[p.kind]}</span>` : ""}${statusPill(p.status)}</div>
       ${target}
       ${editable ? `<textarea aria-label="Texte du post" class="tw-edit" data-edit="${p.id}" rows="4">${esc(text)}</textarea>` : `<div class="tw-text">${markPlaceholders(text)}</div>`}
-      ${placeholders(text).length ? `<div class="tw-err">${I.alert.replace("<svg", '<svg style="width:14px;height:14px;vertical-align:-2px"')} ${placeholders(text).length} repère(s) « À COMPLÉTER » à remplacer par du vécu réel avant de valider : ${placeholders(text).map(esc).join(" · ")}</div>` : ""}
+      ${placeholders(text).length ? `<div class="tw-err">${I.alert.replace("<svg", '<svg class="ico-14-va2"')} ${placeholders(text).length} repère(s) « À COMPLÉTER » à remplacer par du vécu réel avant de valider : ${placeholders(text).map(esc).join(" · ")}</div>` : ""}
       <div class="tw-meta">${editable ? `${ring(n, max)}<span class="cnt ${n > max ? "over" : ""}" data-cnt="${p.id}">${n} / ${max}</span>` : ""}
         ${p.mediaFile ? `<span class="pill">🖼 image jointe</span>` : p.mediaPath ? `<span class="pill">🖼 ${esc(p.mediaPath.split("/").pop())}</span>` : ""}
-        ${p.validatedBy ? `<span class="pill">${I.shield.replace("<svg", '<svg style="width:12px;height:12px"')} ${esc(p.validatedBy)}</span>` : ""}
+        ${p.validatedBy ? `<span class="pill">${I.shield.replace("<svg", '<svg class="ico-12"')} ${esc(p.validatedBy)}</span>` : ""}
         ${li && p.status === "published" ? `<span class="small muted">Statistiques indisponibles</span>` : ""}
         ${p.metrics && !li ? `<span class="small muted">👁 ${nf(p.metrics.views)} · ♥ ${nf(p.metrics.likes)} · ↻ ${nf(p.metrics.retweets)} · ${p.metrics.engagementRatePct.toFixed(1)} %</span>` : ""}
-        ${url ? `<a class="small" href="${esc(url)}" target="_blank" rel="noopener">${li ? "Voir sur LinkedIn" : "Voir sur X"} ${I.ext.replace("<svg", '<svg style="width:12px;height:12px;vertical-align:-1px"')}</a>` : ""}</div>
+        ${url ? `<a class="small" href="${esc(url)}" target="_blank" rel="noopener">${li ? "Voir sur LinkedIn" : "Voir sur X"} ${I.ext.replace("<svg", '<svg class="ico-12-va1"')}</a>` : ""}</div>
       ${p.rationale && editable ? `<div class="tw-why">${I.bulb}<span>${esc(p.rationale)}</span></div>` : ""}
       ${p.visualBrief && (editable || mode === "planned") ? `<div class="tw-why">${I.image}<span><b>Idée de visuel :</b> ${esc(p.visualBrief)}</span></div>` : ""}
-      ${(p.warnings || []).map(w => `<div class="tw-why">${I.alert.replace("<svg", '<svg style="width:14px;height:14px;vertical-align:-2px"')}<span><b>Avertissement :</b> ${esc(w)}</span></div>`).join("")}
+      ${(p.warnings || []).map(w => `<div class="tw-why">${I.alert.replace("<svg", '<svg class="ico-14-va2"')}<span><b>Avertissement :</b> ${esc(w)}</span></div>`).join("")}
       ${mode === "edit" && !isHand(p) ? mediaBox(p) : ""}
       ${li && mode === "edit" ? liTools(p) : ""}
       ${editable ? historyHTML(p) : ""}
@@ -421,16 +421,16 @@ function wordDiff(a, b) {
 function historyHTML(p) {
   const h = p.history || [];
   if (!h.length) return "";
-  return `<details class="tw-why" style="display:block"><summary class="small muted">Historique (${h.length} version${h.length > 1 ? "s" : ""})</summary>
-    ${h.map((r, i) => ({ r, i })).reverse().map(({ r, i }) => `<div style="margin-top:8px"><div class="row small muted"><span>${fmtDate(r.at)}${r.feedback ? " · " + esc(r.feedback) : ""}</span><span class="spacer"></span>
+  return `<details class="tw-why blk"><summary class="small muted">Historique (${h.length} version${h.length > 1 ? "s" : ""})</summary>
+    ${h.map((r, i) => ({ r, i })).reverse().map(({ r, i }) => `<div class="mt-8"><div class="row small muted"><span>${fmtDate(r.at)}${r.feedback ? " · " + esc(r.feedback) : ""}</span><span class="spacer"></span>
       <button class="btn sm ghost" data-act="restore" data-id="${p.id}" data-idx="${i}">Restaurer cette version</button></div>
-      <div class="small" style="white-space:pre-wrap">${wordDiff(r.text, p.text)}</div><div class="small muted">(<del>retiré</del> / <ins>ajouté</ins> par rapport au texte actuel)</div></div>`).join("")}</details>`;
+      <div class="small pre-wrap">${wordDiff(r.text, p.text)}</div><div class="small muted">(<del>retiré</del> / <ins>ajouté</ins> par rapport au texte actuel)</div></div>`).join("")}</details>`;
 }
 
 // LinkedIn : ligne, visuel et aides de méthode d'un brouillon. Les aides ne
 // modifient rien : seul « Appliquer » écrit dans le texte.
 const TIC_SEV = { haute: "bad", moyenne: "warn" };
-const ticsHTML = tics => (tics || []).length ? `<ul class="small" style="margin:6px 0 0 18px">${tics.map(t => `<li><span class="pill ${TIC_SEV[t.severity] || ""}">${esc(t.severity)}</span> ${esc(t.rule)} : « ${esc(t.excerpt)} »</li>`).join("")}</ul>` : `<div class="small muted">Aucun tic repéré.</div>`;
+const ticsHTML = tics => (tics || []).length ? `<ul class="small tics">${tics.map(t => `<li><span class="pill ${TIC_SEV[t.severity] || ""}">${esc(t.severity)}</span> ${esc(t.rule)} : « ${esc(t.excerpt)} »</li>`).join("")}</ul>` : `<div class="small muted">Aucun tic repéré.</div>`;
 // ---- visuel : dépôt d'une image depuis le navigateur (glisser-déposer ou sélecteur, y compris sur mobile)
 const MEDIA_ACCEPT = "image/jpeg,image/png,image/gif";
 function mediaLimitsText(l) {
@@ -452,30 +452,30 @@ function mediaBox(p) {
   const a = acct(p.account), l = (S.mediaLimits || {})[p.account], li = a?.platform === "linkedin";
   const has = p.mediaFile || p.mediaPath;
   const can = !l || l.maxImages > 0;
-  return `<div class="tw-why media-box" style="display:block">
-    ${has ? `<div class="row" style="align-items:flex-start;gap:12px">
-      ${p.mediaFile ? `<img src="/api/posts/${p.id}/media-file?v=${encodeURIComponent(p.mediaFile)}" alt="${esc(p.mediaAlt || "Aperçu du visuel")}" style="max-width:160px;max-height:160px;border-radius:8px;object-fit:cover">` : ""}
-      <div style="flex:1;min-width:0"><div class="small">${p.mediaFile ? "Image enregistrée sur le serveur (copie stable pour la publication programmée)." : `Chemin serveur (ancien mode) : <code>${esc(p.mediaPath)}</code>`}</div></div>
+  return `<div class="tw-why media-box blk">
+    ${has ? `<div class="row media-row">
+      ${p.mediaFile ? `<img src="/api/posts/${p.id}/media-file?v=${encodeURIComponent(p.mediaFile)}" alt="${esc(p.mediaAlt || "Aperçu du visuel")}" class="media-thumb">` : ""}
+      <div class="fx-1-min0"><div class="small">${p.mediaFile ? "Image enregistrée sur le serveur (copie stable pour la publication programmée)." : `Chemin serveur (ancien mode) : <code>${esc(p.mediaPath)}</code>`}</div></div>
     </div>` : ""}
-    ${can ? `<label class="media-drop small muted" data-media-drop="${p.id}" style="display:block;margin-top:8px;padding:12px;border:2px dashed var(--line,#888);border-radius:8px;text-align:center;cursor:pointer">
+    ${can ? `<label class="media-drop small muted" data-media-drop="${p.id}">
       ${I.image} ${has ? "Remplacer l'image : glissez-la ici ou touchez pour choisir" : "Ajouter une image : glissez-la ici ou touchez pour choisir"}
-      <input type="file" accept="${MEDIA_ACCEPT}" data-media-file="${p.id}" style="display:none"></label>` : ""}
-    ${li && has ? `<div class="row" style="margin-top:8px"><input aria-label="Texte alternatif (120 caractères conseillés)" data-alt="${p.id}" value="${esc(p.mediaAlt || "")}" placeholder="Texte alternatif (120 caractères conseillés)" style="flex:1;width:auto"><button class="btn sm" data-act="media-alt" data-id="${p.id}">Enregistrer le texte</button></div>` : ""}
-    ${has ? `<div class="row" style="margin-top:8px"><button class="btn sm ghost" data-act="media-remove" data-id="${p.id}">Retirer l'image</button></div>` : ""}
-    <div class="small muted" style="margin-top:6px">${esc(mediaLimitsText(l))}</div>
-    ${p.visualBrief && !has && can ? `<div class="small muted" style="margin-top:6px">Un visuel est proposé mais aucune image n'est associée : le post partira sans image si vous validez.</div>` : ""}
+      <input type="file" accept="${MEDIA_ACCEPT}" data-media-file="${p.id}" class="hidden"></label>` : ""}
+    ${li && has ? `<div class="row mt-8"><input aria-label="Texte alternatif (120 caractères conseillés)" data-alt="${p.id}" value="${esc(p.mediaAlt || "")}" placeholder="Texte alternatif (120 caractères conseillés)" class="fx-1 w-auto"><button class="btn sm" data-act="media-alt" data-id="${p.id}">Enregistrer le texte</button></div>` : ""}
+    ${has ? `<div class="row mt-8"><button class="btn sm ghost" data-act="media-remove" data-id="${p.id}">Retirer l'image</button></div>` : ""}
+    <div class="small muted mt-6">${esc(mediaLimitsText(l))}</div>
+    ${p.visualBrief && !has && can ? `<div class="small muted mt-6">Un visuel est proposé mais aucune image n'est associée : le post partira sans image si vous validez.</div>` : ""}
   </div>`;
 }
 function liTools(p) {
-  return `<div class="tw-why" style="display:block">
-    <div class="row"><label class="small muted">Ligne</label><select aria-label="Ligne" data-line="${p.id}" style="width:auto">${LINES.map(l => `<option ${p.line === l ? "selected" : ""}>${l}</option>`).join("")}</select>
+  return `<div class="tw-why blk">
+    <div class="row"><label class="small muted">Ligne</label><select aria-label="Ligne" data-line="${p.id}" class="w-auto">${LINES.map(l => `<option ${p.line === l ? "selected" : ""}>${l}</option>`).join("")}</select>
       <span class="spacer"></span><span class="small muted">Aides (sur demande)</span>
       <button class="btn sm ghost" data-act="li-hooks" data-id="${p.id}">Accroches</button>
       <button class="btn sm ghost" data-act="li-humanize" data-id="${p.id}">Humanizer</button>
       <button class="btn sm ghost" data-act="li-audit" data-id="${p.id}">Audit</button>
       <button class="btn sm ghost" data-act="li-tics" data-id="${p.id}">Contrôle anti-tics</button></div>
-    ${p.ticCheckedAt ? `<div style="margin-top:6px"><span class="small muted">Dernier contrôle anti-tics :</span>${ticsHTML(p.tics)}</div>` : ""}
-    <div data-li-out="${p.id}" style="margin-top:8px"></div></div>`;
+    ${p.ticCheckedAt ? `<div class="mt-6"><span class="small muted">Dernier contrôle anti-tics :</span>${ticsHTML(p.tics)}</div>` : ""}
+    <div data-li-out="${p.id}" class="mt-8"></div></div>`;
 }
 
 // Réponse ou commentaire LinkedIn : on copie le texte et on le poste à la main.
@@ -501,7 +501,7 @@ function queueActions(p) {
     <button class="btn sm ghost danger" data-act="reject" data-id="${p.id}">Rejeter</button>
   </div>
   <div class="feedback"><input aria-label="Demandez une retouche : plus court, plus direct, ajoute un exemple…" data-fb="${p.id}" placeholder="Demandez une retouche : plus court, plus direct, ajoute un exemple…"><button class="btn sm" data-act="rewrite" data-id="${p.id}">${I.spark} Réécrire</button></div>
-  <div class="row hidden" data-at="${p.id}" style="margin-top:10px"><input aria-label="Date et heure de publication" type="datetime-local" style="width:auto"><button class="btn sm primary" data-act="validate-at-go" data-id="${p.id}">Planifier</button></div>`;
+  <div class="row hidden mt-10" data-at="${p.id}"><input aria-label="Date et heure de publication" type="datetime-local" class="w-auto"><button class="btn sm primary" data-act="validate-at-go" data-id="${p.id}">Planifier</button></div>`;
 }
 
 function empty(icon, title, sub, cta) {

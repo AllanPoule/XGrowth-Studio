@@ -1,0 +1,131 @@
+// Usage : node scripts/csp-rejeu.js --bin-a <binaire main> --bin-b <binaire tête> [--out dossier] [--only motif]  (ou --a/--b <127.0.0.1:port> pour viser deux serveurs déjà lancés ; --write-fixture <dossier> écrit seulement les données fictives).
+// Sortie : une ligne par état et thème (clair/sombre) : sha256 des captures pleine page A/B, violations de la CSP stricte style-src 'self' (forcée par interception, server.go intact) A → B, console A/B ; code 1 si une paire diffère ou si la console n'est pas vide.
+// Prérequis : Node 22+, puppeteer-core ou puppeteer résolvable par require (NODE_PATH, hors dépôt : ni package.json ni node_modules ajoutés) et un Chrome (CHROME_PATH ou --chrome) ; données fictives, 127.0.0.1 uniquement.
+"use strict";
+const fs = require("fs"), os = require("os"), path = require("path"), crypto = require("crypto"), zlib = require("zlib"), cp = require("child_process");
+
+const args = {};
+for (let i = 2; i < process.argv.length; i++) if (process.argv[i].startsWith("--")) args[process.argv[i].slice(2)] = process.argv[i + 1]?.startsWith("--") || process.argv[i + 1] === undefined ? "1" : process.argv[++i];
+const addr = s => (/^\d+$/.test(s) ? "127.0.0.1:" + s : s || "").replace(/^https?:\/\//, "").replace(/\/$/, "");
+// Seul 127.0.0.1 / localhost : jamais une adresse distante (ni production).
+const local = a => /^(127\.0\.0\.1|localhost):\d+$/.test(a);
+
+// ---- données fictives (aucun secret, aucun vrai compte) ----
+function png() { // PNG 16×16 uni, généré sans dépendance
+  const crcT = Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0 });
+  const crc = b => { let c = 0xffffffff; for (const x of b) c = crcT[(c ^ x) & 255] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0 };
+  const chunk = (t, d) => { const l = Buffer.alloc(4); l.writeUInt32BE(d.length); const td = Buffer.concat([Buffer.from(t), d]); const c = Buffer.alloc(4); c.writeUInt32BE(crc(td)); return Buffer.concat([l, td, c]) };
+  const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(16, 0); ihdr.writeUInt32BE(16, 4); ihdr[8] = 8; ihdr[9] = 2;
+  const raw = Buffer.concat(Array.from({ length: 16 }, () => Buffer.concat([Buffer.from([0]), Buffer.alloc(48, 0x7a)])));
+  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk("IHDR", ihdr), chunk("IDAT", zlib.deflateSync(raw)), chunk("IEND", Buffer.alloc(0))]);
+}
+function writeFixture(dir) {
+  const day = 86400000, base = Math.floor(Date.now() / day) * day, at = d => new Date(base + d * day).toISOString().replace(/\.\d+Z$/, "Z");
+  const MEDIA = "0123456789abcdef0123456789abcdef.png";
+  const acc = (name, extra) => Object.assign({ name, handle: name + "_fictif", backend: "dryrun", language: "fr", timezone: "Europe/Paris", slots: ["09:00", "18:00"], voice: "Direct.", topics: ["démo"], dailyLimit: 5, watch: [], inbox: { enabled: false } }, extra);
+  const post = (id, account, o) => Object.assign({ id, account, kind: "post", text: "Texte fictif " + id + ".", status: "draft", createdAt: at(-3), updatedAt: at(-2) }, o);
+  const hist = [{ text: "Première version fictive du texte.", feedback: "plus court", at: at(-3) }, { text: "Deuxième version fictive, avec un mot de plus.", at: at(-2) }];
+  const posts = [
+    post("p1", "demo", { text: "Brouillon X fictif avec un repère [À COMPLÉTER : un chiffre réel] à remplacer.", postType: "astuce", rationale: "Raison fictive.", visualBrief: "Schéma fictif.", warnings: ["Avertissement fictif"], history: hist, version: 2, mediaFile: MEDIA, mediaAlt: "Image fictive", validatedBy: "Allan" }),
+    post("p2", "demo", { text: "Brouillon X fictif, ancien chemin d'image.", mediaPath: "/srv/fictif/image.png", error: "Erreur fictive" }),
+    post("p3", "demo", { text: "Brouillon X fictif sans image, visuel proposé.", visualBrief: "Photo fictive." }),
+    post("p4", "demoli", { text: "Brouillon LinkedIn fictif.", line: "perso", history: hist, version: 2, mediaFile: MEDIA, mediaAlt: "Image fictive", ticCheckedAt: at(-1), tics: [{ severity: "haute", rule: "Règle fictive", excerpt: "extrait fictif" }, { severity: "moyenne", rule: "Autre règle fictive", excerpt: "autre extrait" }] }),
+    post("p5", "demoli", { text: "Brouillon LinkedIn fictif sans image.", line: "perso", ticCheckedAt: at(-1), tics: [] }),
+    post("p6", "demo", { text: "Post planifié fictif.", status: "scheduled", scheduledAt: at(1) }),
+    post("p7", "demo", { text: "Post publié fictif.", status: "published", publishedAt: at(-1), tweetId: "10007", metrics: { likes: 90, retweets: 9, replies: 9, quotes: 1, views: 9000, bookmarks: 2, engagementRatePct: 2.5, viewsKnown: true, updatedAt: at(-1) }, engagementPct: 2.5 }),
+    post("p8", "demoli", { kind: "comment", text: "Commentaire LinkedIn fictif.", targetText: "Post LinkedIn fictif à commenter.", targetUrl: "https://linkedin.test/p/1" }),
+    post("p9", "demoli", { kind: "reply", text: "Réponse LinkedIn fictive.", targetText: "Commentaire reçu fictif." }),
+    post("p10", "demoli", { kind: "reply", text: "Réponse LinkedIn traitée.", status: "handled", targetText: "Commentaire fictif traité.", handledAt: at(-1) }),
+    post("p11", "demoli", { kind: "reply", text: "Réponse LinkedIn rejetée.", status: "rejected", targetText: "Commentaire fictif rejeté." }),
+    post("p12", "demo", { kind: "reply", text: "Réponse X de campagne fictive.", targetText: "Post cible fictif.", replyTo: "2000", campaignId: "c1", warnings: ["Avertissement fictif"] }),
+    post("p13", "demo", { kind: "reply", text: "Réponse X envoyée fictive.", status: "published", publishedAt: at(-1), targetText: "Post cible fictif.", campaignId: "c1", tweetId: "10013" }),
+    post("p14", "demo", { kind: "reply", text: "Réponse X rejetée fictive.", status: "rejected", targetText: "Post cible fictif.", campaignId: "c1" }),
+    post("p15", "demo", { kind: "reddit_reply", text: "Brouillon Reddit fictif.", targetText: "Titre du fil fictif", targetUrl: "https://reddit.test/r/demosub/1", reddit: { sub: "demosub", warmup: true }, rationale: "Raison fictive.", warnings: ["Avertissement fictif"] }),
+  ];
+  const data = { version: 3, settings: { effort: "medium", minGapMinutes: 60, triageMinScore: 6, maxItemsPerRun: 40, onboarded: true },
+    accounts: [acc("demo", { sources: { reddit: { subs: ["demosub"] } } }), acc("demoli", { platform: "linkedin", line: "perso", displayName: "Démo LinkedIn", weeklyCap: 3 })],
+    posts, items: [], campaigns: [{ id: "c1", account: "demo", name: "Campagne fictive", active: true, repliesPerDay: 10, gapMinutes: 15, authorCooldown: 7, searchesPerDay: 12, pains: [{ id: "pa1", text: "Douleur fictive", searches: ["requête fictive"], solution: "Solution fictive", verifiedOn: "démo" }], createdAt: at(-4), searchesDone: 0 }],
+    candidates: [], inbox: [], learnings: [], log: [], auth: {}, inboxState: {} };
+  fs.mkdirSync(path.join(dir, "media"), { recursive: true, mode: 0o700 });
+  fs.writeFileSync(path.join(dir, "data.json"), JSON.stringify(data), { mode: 0o600 });
+  fs.writeFileSync(path.join(dir, "media", MEDIA), png());
+}
+if (args["write-fixture"]) { writeFixture(args["write-fixture"]); console.log("données fictives écrites dans " + args["write-fixture"]); process.exit(0) }
+
+// ---- états rejoués : [nom, route, localStorage "xg.<clé>", clics préalables] ----
+const OPEN = [["summary", true]], AT = [['[data-act="validate-at"]', true]];
+const STATES = [
+  ["home", "home", {}], ["queue", "queue", {}], ["queue-details", "queue", {}, OPEN], ["queue-validate-at", "queue", {}, AT],
+  ["queue-demoli", "queue", { acc: "demoli" }, OPEN], ["calendar", "calendar", {}], ["published", "published", {}],
+  ["comments-todo", "comments", { cf: "todo" }], ["comments-sent", "comments", { cf: "sent" }], ["comments-out", "comments", { cf: "out" }],
+  ["replies-reply-todo", "replies", { rmode: "reply", rf: "todo" }], ["replies-comment-todo", "replies", { rmode: "comment", rf: "todo" }],
+  ["replies-done", "replies", { rmode: "reply", rf: "done" }], ["replies-out", "replies", { rmode: "reply", rf: "out" }],
+];
+const only = args.only ? new RegExp(args.only) : null;
+const STRICT = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'";
+
+function load() {
+  for (const m of ["puppeteer-core", "puppeteer"]) try { return require(m) } catch {}
+  console.error("puppeteer-core (ou puppeteer) introuvable : l'installer hors du dépôt et pointer NODE_PATH dessus"); process.exit(2);
+}
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+async function launch(bin, port) { // serveur local sur données fictives jetables
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "csp-rejeu-")); writeFixture(home);
+  const child = cp.spawn(bin, ["serve", "--addr", "127.0.0.1:" + port, "--no-auth", "--no-scheduler"], { env: { PATH: process.env.PATH, XGROWTH_HOME: home }, stdio: "ignore" });
+  for (let i = 0; i < 50; i++) { try { if ((await fetch(`http://127.0.0.1:${port}/`)).ok) return { child, home } } catch {} await sleep(200) }
+  child.kill(); throw new Error("le serveur " + bin + " ne répond pas sur le port " + port);
+}
+
+(async () => {
+  const procs = [];
+  let A = addr(args.a), B = addr(args.b);
+  if (args["bin-a"] && args["bin-b"]) {
+    const pa = 18400 + Math.floor(Math.random() * 500), pb = pa + 1000;
+    procs.push(await launch(args["bin-a"], pa), await launch(args["bin-b"], pb)); A = "127.0.0.1:" + pa; B = "127.0.0.1:" + pb;
+  }
+  if (!A || !B || !local(A) || !local(B)) { console.error("deux adresses locales sont requises (--a/--b) ou --bin-a/--bin-b ; voir l'en-tête du script"); process.exit(2) }
+  const out = args.out || fs.mkdtempSync(path.join(os.tmpdir(), "csp-rejeu-shots-")); fs.mkdirSync(out, { recursive: true });
+  const pup = load();
+  const br = await pup.launch({ executablePath: args.chrome || process.env.CHROME_PATH || undefined, args: ["--no-sandbox"], headless: true });
+  const run = async (host, theme, strict, [name, view, ls, clicks]) => {
+    const p = await br.newPage(); await p.setViewport({ width: 1000, height: 1400 });
+    const con = [], viol = [];
+    p.on("console", m => con.push(m.type() + ": " + m.text().slice(0, 140))); p.on("pageerror", e => con.push("pageerror: " + String(e.message).slice(0, 140)));
+    await p.evaluateOnNewDocument(() => document.addEventListener("securitypolicyviolation", e => (window.__v = window.__v || []).push(e.violatedDirective), true));
+    if (strict) { // CSP stricte par interception du document : les en-têtes d'origine sont gardés, sauf la CSP
+      await p.setRequestInterception(true);
+      p.on("request", async r => {
+        if (r.resourceType() !== "document") return r.continue();
+        const resp = await fetch(r.url()), headers = {};
+        resp.headers.forEach((v, k) => { if (!/^(content-security-policy|content-length|content-encoding|transfer-encoding)$/i.test(k)) headers[k] = v });
+        r.respond({ status: resp.status, headers: { ...headers, "Content-Security-Policy": STRICT }, body: Buffer.from(await resp.arrayBuffer()) });
+      });
+    }
+    await p.goto(`http://${host}/`);
+    await p.evaluate((t, ls) => { localStorage.clear(); localStorage.setItem("xg.theme", t); for (const k in ls) localStorage.setItem("xg." + k, ls[k]) }, theme, ls);
+    await p.goto(`http://${host}/#/${view}`); await p.reload({ waitUntil: "networkidle0" }); await sleep(600);
+    for (const [sel, all] of clicks || []) for (const h of await p.$$(sel)) { await h.click().catch(() => {}); if (!all) break }
+    await p.mouse.move(0, 0); await sleep(500); // pointeur hors des cartes : pas de survol (translateY) dans la capture
+    const info = await p.evaluate(() => document.documentElement.dataset.theme + "/" + getComputedStyle(document.body).backgroundColor + "/cartes=" + document.querySelectorAll(".tweet").length + "/h1=" + (document.querySelector("h1") || {}).textContent);
+    const v = (await p.evaluate(() => window.__v || [])).length;
+    const attrs = await p.evaluate(() => document.querySelectorAll("[style]").length); // attributs style restants dans le DOM (déterministe)
+    const consoleCsp = con.filter(l => /Content Security Policy|style-src/i.test(l)).length;
+    let sha = "-";
+    if (!strict) { const buf = await p.screenshot({ path: path.join(out, `${name}-${host.split(":")[1]}-${theme}.png`), fullPage: true }); sha = crypto.createHash("sha256").update(buf).digest("hex").slice(0, 16) }
+    await p.close();
+    return { info, sha, attrs, viol: Math.max(v, consoleCsp), console: con.filter(l => !/Content Security Policy|style-src/i.test(l)).length + (strict ? 0 : consoleCsp) };
+  };
+  let diff = 0, dirty = 0, n = 0;
+  console.log("état | thème | captures A/B (sha256) | violations CSP stricte A → B | console A/B (mode normal)");
+  for (const st of STATES) { if (only && !only.test(st[0])) continue;
+    for (const theme of ["light", "dark"]) {
+      const na = await run(A, theme, false, st), nb = await run(B, theme, false, st), sa = await run(A, theme, true, st), sb = await run(B, theme, true, st);
+      const same = na.sha === nb.sha && na.info === nb.info; n++;
+      if (!same) diff++; if (na.console || nb.console) dirty++;
+      console.log([st[0], theme, na.sha + "/" + nb.sha + (same ? " IDENTIQUE" : " DIFFÉRENT"), sa.viol + " → " + sb.viol + " (style=\"\" DOM " + na.attrs + " → " + nb.attrs + ")", na.console + "/" + nb.console, nb.info].join(" | "));
+    } }
+  await br.close(); for (const x of procs) { x.child.kill(); fs.rmSync(x.home, { recursive: true, force: true }) }
+  console.log(`paires : ${n}, différentes : ${diff}, consoles non vides : ${dirty} ; captures dans ${out}`);
+  process.exit(diff || dirty ? 1 : 0);
+})().catch(e => { console.error(e); process.exit(2) });
