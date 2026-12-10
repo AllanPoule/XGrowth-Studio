@@ -70,24 +70,36 @@ function load() {
 }
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
-async function launch(bin, port) { // serveur local sur données fictives jetables
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), "csp-rejeu-")); writeFixture(home);
-  const child = cp.spawn(bin, ["serve", "--addr", "127.0.0.1:" + port, "--no-auth", "--no-scheduler"], { env: { PATH: process.env.PATH, XGROWTH_HOME: home }, stdio: "ignore" });
-  for (let i = 0; i < 50; i++) { try { if ((await fetch(`http://127.0.0.1:${port}/`)).ok) return { child, home } } catch {} await sleep(200) }
-  child.kill(); throw new Error("le serveur " + bin + " ne répond pas sur le port " + port);
+// Nettoyage idempotent et synchrone : serveurs enfants, répertoires temporaires, navigateur. Appelé une seule fois quel que soit le chemin (succès, exception, process.exit, SIGINT, SIGTERM).
+const procs = []; let browser = null, autoOut = null, keepOut = false, cleaned = false;
+function cleanup() {
+  if (cleaned) return; cleaned = true;
+  try { browser?.process()?.kill("SIGTERM") } catch {}
+  for (const x of procs) { try { x.child?.kill("SIGKILL") } catch {} try { fs.rmSync(x.home, { recursive: true, force: true }) } catch {} }
+  try { if (autoOut && !keepOut) fs.rmSync(autoOut, { recursive: true, force: true }) } catch {} // dossier de captures créé par défaut : conservé seulement quand le rejeu est allé à son terme (keepOut)
+}
+process.on("exit", cleanup);
+for (const [sig, code] of [["SIGINT", 130], ["SIGTERM", 143]]) process.on(sig, () => { cleanup(); process.exit(code) });
+
+async function launch(bin, port) { // serveur local sur données fictives jetables ; enregistré dans procs dès sa création pour être nettoyé même en cas d'échec
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "csp-rejeu-")), x = { child: null, home }; procs.push(x); writeFixture(home);
+  let failed = null;
+  x.child = cp.spawn(bin, ["serve", "--addr", "127.0.0.1:" + port, "--no-auth", "--no-scheduler"], { env: { PATH: process.env.PATH, XGROWTH_HOME: home }, stdio: "ignore" });
+  x.child.on("error", e => { failed = e }); x.child.on("exit", c => { failed = failed || new Error("code " + c) });
+  for (let i = 0; i < 50 && !failed; i++) { try { if ((await fetch(`http://127.0.0.1:${port}/`)).ok) return x } catch {} await sleep(200) }
+  throw new Error("le serveur " + bin + " ne répond pas sur le port " + port + (failed ? " (" + failed.message + ")" : ""));
 }
 
 (async () => {
-  const procs = [];
   let A = addr(args.a), B = addr(args.b);
   if (args["bin-a"] && args["bin-b"]) {
     const pa = 18400 + Math.floor(Math.random() * 500), pb = pa + 1000;
-    procs.push(await launch(args["bin-a"], pa), await launch(args["bin-b"], pb)); A = "127.0.0.1:" + pa; B = "127.0.0.1:" + pb;
+    await launch(args["bin-a"], pa); await launch(args["bin-b"], pb); A = "127.0.0.1:" + pa; B = "127.0.0.1:" + pb;
   }
   if (!A || !B || !local(A) || !local(B)) { console.error("deux adresses locales sont requises (--a/--b) ou --bin-a/--bin-b ; voir l'en-tête du script"); process.exit(2) }
-  const out = args.out || fs.mkdtempSync(path.join(os.tmpdir(), "csp-rejeu-shots-")); fs.mkdirSync(out, { recursive: true });
+  const out = args.out || (autoOut = fs.mkdtempSync(path.join(os.tmpdir(), "csp-rejeu-shots-"))); fs.mkdirSync(out, { recursive: true });
   const pup = load();
-  const br = await pup.launch({ executablePath: args.chrome || process.env.CHROME_PATH || undefined, args: ["--no-sandbox"], headless: true });
+  const br = browser = await pup.launch({ executablePath: args.chrome || process.env.CHROME_PATH || undefined, args: ["--no-sandbox"], headless: true });
   const run = async (host, theme, strict, [name, view, ls, clicks]) => {
     const p = await br.newPage(); await p.setViewport({ width: 1000, height: 1400 });
     const con = [], viol = [];
@@ -125,7 +137,7 @@ async function launch(bin, port) { // serveur local sur données fictives jetabl
       if (!same) diff++; if (na.console || nb.console) dirty++;
       console.log([st[0], theme, na.sha + "/" + nb.sha + (same ? " IDENTIQUE" : " DIFFÉRENT"), sa.viol + " → " + sb.viol + " (style=\"\" DOM " + na.attrs + " → " + nb.attrs + ")", na.console + "/" + nb.console, nb.info].join(" | "));
     } }
-  await br.close(); for (const x of procs) { x.child.kill(); fs.rmSync(x.home, { recursive: true, force: true }) }
+  await br.close(); keepOut = true; cleanup();
   console.log(`paires : ${n}, différentes : ${diff}, consoles non vides : ${dirty} ; captures dans ${out}`);
   process.exit(diff || dirty ? 1 : 0);
-})().catch(e => { console.error(e); process.exit(2) });
+})().catch(e => { console.error(e); process.exitCode = 2; cleanup(); process.exit(2) });
