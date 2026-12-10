@@ -459,7 +459,7 @@ function mediaBox(p) {
     </div>` : ""}
     ${can ? `<label class="media-drop small muted" data-media-drop="${p.id}">
       ${I.image} ${has ? "Remplacer l'image : glissez-la ici ou touchez pour choisir" : "Ajouter une image : glissez-la ici ou touchez pour choisir"}
-      <input type="file" accept="${MEDIA_ACCEPT}" data-media-file="${p.id}" class="hidden"></label>` : ""}
+      <input type="file" accept="${MEDIA_ACCEPT}" data-media-file="${p.id}" class="sr-only"></label>` : ""}
     ${li && has ? `<div class="row mt-8"><input aria-label="Texte alternatif (120 caractères conseillés)" data-alt="${p.id}" value="${esc(p.mediaAlt || "")}" placeholder="Texte alternatif (120 caractères conseillés)" class="fx-1 w-auto"><button class="btn sm" data-act="media-alt" data-id="${p.id}">Enregistrer le texte</button></div>` : ""}
     ${has ? `<div class="row mt-8"><button class="btn sm ghost" data-act="media-remove" data-id="${p.id}">Retirer l'image</button></div>` : ""}
     <div class="small muted mt-6">${esc(mediaLimitsText(l))}</div>
