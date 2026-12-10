@@ -1891,13 +1891,13 @@ function vReplies(v) {
   const lists = { todo: all.filter(p => p.status === "draft"), done: all.filter(p => p.status === "handled"), out: all.filter(p => p.status === "rejected") };
   v.innerHTML = `<div class="head"><div><h1>Réponses LinkedIn</h1><p>Collez un commentaire reçu ou le post d'un autre : l'IA rédige un brouillon dans votre voix. Rien n'est lu ni envoyé sur LinkedIn : vous copiez le texte et le postez vous-même.</p></div></div>
     <div class="card">
-      <div class="row"><select aria-label="Compte" id="rp-acc" style="width:auto">${lis.map(a => `<option value="${esc(a.name)}" ${a.name === cur ? "selected" : ""}>${esc(a.displayName || a.name)} · ${esc(a.line || "")}</option>`).join("")}</select>
+      <div class="row"><select aria-label="Compte" id="rp-acc" class="w-auto">${lis.map(a => `<option value="${esc(a.name)}" ${a.name === cur ? "selected" : ""}>${esc(a.displayName || a.name)} · ${esc(a.line || "")}</option>`).join("")}</select>
         <div class="seg" id="rp-mode">${[["reply", "Répondre à un commentaire"], ["comment", "Commenter le post d'un autre"]].map(([k, l]) => `<button data-m="${k}" class="${k === mode ? "on" : ""}">${l}</button>`).join("")}</div></div>
-      <textarea aria-label="Texte à commenter ou commentaire ciblé" id="rp-target" rows="5" style="margin-top:10px" placeholder="${mode === "comment" ? "Collez ici le texte du post à commenter" : "Collez ici le commentaire auquel répondre"}"></textarea>
-      <input aria-label="Lien (facultatif, gardé tel quel, jamais ouvert par l'outil)" id="rp-url" style="margin-top:8px" placeholder="Lien (facultatif, gardé tel quel, jamais ouvert par l'outil)">
-      <div class="row" style="margin-top:10px"><span class="spacer"></span><button class="btn primary" data-act="li-reply-draft">${I.spark} Rédiger le brouillon</button></div>
+      <textarea aria-label="Texte à commenter ou commentaire ciblé" id="rp-target" rows="5" class="mt-10" placeholder="${mode === "comment" ? "Collez ici le texte du post à commenter" : "Collez ici le commentaire auquel répondre"}"></textarea>
+      <input aria-label="Lien (facultatif, gardé tel quel, jamais ouvert par l'outil)" id="rp-url" class="mt-8" placeholder="Lien (facultatif, gardé tel quel, jamais ouvert par l'outil)">
+      <div class="row mt-10"><span class="spacer"></span><button class="btn primary" data-act="li-reply-draft">${I.spark} Rédiger le brouillon</button></div>
     </div>
-    <div class="seg" id="rf" style="margin:18px 0 12px">${[["todo", "À traiter", lists.todo.length], ["done", "Traités", lists.done.length], ["out", "Rejetés", lists.out.length]].map(([k, l, n]) => `<button data-f="${k}" class="${k === f ? "on" : ""}">${l} (${n})</button>`).join("")}</div>
+    <div class="seg my-seg" id="rf">${[["todo", "À traiter", lists.todo.length], ["done", "Traités", lists.done.length], ["out", "Rejetés", lists.out.length]].map(([k, l, n]) => `<button data-f="${k}" class="${k === f ? "on" : ""}">${l} (${n})</button>`).join("")}</div>
     ${lists[f].length ? lists[f].map(p => tweetCard(p, f === "todo" ? "hand" : "view")).join("") : empty(I.reply, f === "todo" ? "Aucun brouillon à traiter" : "Rien ici pour l'instant", f === "todo" ? "Collez un commentaire ou un post ci-dessus." : "")}`;
   $("#rp-acc", v).onchange = e => store.set("liReplyAcc", e.target.value);
   $$("#rp-mode button", v).forEach(b => b.onclick = () => { store.set("rmode", b.dataset.m); render() });
@@ -1944,27 +1944,27 @@ function vComments(v) {
   const campName = id => camps.find(c => c.id === id)?.name || "campagne supprimée";
   const body = f === "out"
     ? (lists.out.length || dismissed.length ? `${lists.out.map(p => tweetCard(p, "view")).join("")}
-        ${dismissed.length ? `<h3 style="margin-top:18px">Écartés par l'IA</h3>${dismissed.slice(0, 60).map(c => `<div class="card cand"><div class="row"><b>@${esc(c.author)}</b>${c.followers ? `<span class="small muted">${nf(c.followers)} abonnés</span>` : ""}<span class="spacer"></span><span class="pill">${esc(campName(c.campaignId))}</span>${c.score ? `<span class="pill">${c.score}/5</span>` : ""}</div>
+        ${dismissed.length ? `<h3 class="mt-18">Écartés par l'IA</h3>${dismissed.slice(0, 60).map(c => `<div class="card cand"><div class="row"><b>@${esc(c.author)}</b>${c.followers ? `<span class="small muted">${nf(c.followers)} abonnés</span>` : ""}<span class="spacer"></span><span class="pill">${esc(campName(c.campaignId))}</span>${c.score ? `<span class="pill">${c.score}/5</span>` : ""}</div>
           <div class="tw-text small">${esc(c.text)}</div>${c.reason ? `<div class="hint">${esc(c.reason)}</div>` : ""}<a class="small" href="${esc(c.url)}" target="_blank" rel="noopener">Voir sur X</a></div>`).join("")}` : ""}`
       : empty(I.x, "Rien d'écarté", "Les posts écartés par l'IA et les réponses rejetées apparaîtront ici."))
     : lists[f].length ? lists[f].map(p => tweetCard(p, f === "todo" ? "edit" : p.status === "published" ? "view" : "planned")).join("")
       : f === "todo" ? empty(I.reply, "Aucune réponse à valider", camps.length ? "Les campagnes actives cherchent des posts dans leur fenêtre horaire, au plus une fois par heure." : "Créez une campagne ci-dessous pour trouver des posts qui expriment une douleur que vous savez résoudre.")
         : empty(I.send, "Rien d'envoyé", "Les réponses validées et envoyées apparaîtront ici.");
   v.innerHTML = `<div class="head"><div><h1>Commentaires</h1><p>Des réponses utiles aux posts qui expriment une douleur que vous savez résoudre. Rien ne part sans votre validation.</p></div>
-    <div class="row"><span class="small muted">Validé par</span><input aria-label="Votre nom" id="who" value="${esc(who())}" placeholder="Votre nom" style="width:150px"></div></div>
+    <div class="row"><span class="small muted">Validé par</span><input aria-label="Votre nom" id="who" class="w-150" value="${esc(who())}" placeholder="Votre nom"></div></div>
     ${camps.length ? `<div class="camp-sum">${camps.map(c => { const st = stats[c.id] || {}; return `<div class="card"><div class="row"><b>${esc(c.name)}</b><span class="pill ${c.active ? "ok" : ""}">${c.active ? "Active" : "En pause"}</span></div>
       <div class="small muted">@${esc(handleOf(c.account))} · ${st.sentToday || 0} / ${c.repliesPerDay} envoyée(s) aujourd'hui · ${st.toValidate || 0} à valider</div>
-      <div class="small faint">${c.lastRunAt ? `Dernier passage ${rel(c.lastRunAt)} · ${c.searchesDone || 0} / ${c.searchesPerDay} recherche(s) aujourd'hui` : "Pas encore lancée"}${c.lastRunError ? ` · <span style="color:var(--bad)">${esc(c.lastRunError)}</span>` : ""}</div>
-      <div class="row" style="margin-top:8px"><button class="btn sm" data-act="camp-run" data-id="${c.id}">${I.radar} Chercher maintenant</button></div></div>` }).join("")}</div>` : ""}
-    <div class="seg" id="cf" style="margin:18px 0 12px">${[["todo", "À valider", lists.todo.length], ["sent", "Envoyés", lists.sent.length], ["out", "Écartés", lists.out.length + dismissed.length]].map(([k, l, n]) => `<button data-f="${k}" class="${k === f ? "on" : ""}">${l} (${n})</button>`).join("")}</div>
+      <div class="small faint">${c.lastRunAt ? `Dernier passage ${rel(c.lastRunAt)} · ${c.searchesDone || 0} / ${c.searchesPerDay} recherche(s) aujourd'hui` : "Pas encore lancée"}${c.lastRunError ? ` · <span class="txt-bad">${esc(c.lastRunError)}</span>` : ""}</div>
+      <div class="row mt-8"><button class="btn sm" data-act="camp-run" data-id="${c.id}">${I.radar} Chercher maintenant</button></div></div>` }).join("")}</div>` : ""}
+    <div class="seg my-seg" id="cf">${[["todo", "À valider", lists.todo.length], ["sent", "Envoyés", lists.sent.length], ["out", "Écartés", lists.out.length + dismissed.length]].map(([k, l, n]) => `<button data-f="${k}" class="${k === f ? "on" : ""}">${l} (${n})</button>`).join("")}</div>
     ${body}
     <h2>Campagnes</h2>
     ${camps.map(c => campaignForm(c)).join("")}
-    <div class="card"><div class="row between"><div><h3>Nouvelle campagne</h3><p class="small muted" style="margin:0">Un compte, des douleurs à repérer, une solution vérifiée pour chacune.</p></div><button class="btn" data-act="camp-new">Créer</button></div><div id="camp-new"></div></div>
+    <div class="card"><div class="row between"><div><h3>Nouvelle campagne</h3><p class="small muted m-0">Un compte, des douleurs à repérer, une solution vérifiée pour chacune.</p></div><button class="btn" data-act="camp-new">Créer</button></div><div id="camp-new"></div></div>
     <h2>Consigne des commentaires</h2>
-    <div class="card"><p class="small muted" style="margin-top:0">Envoyée à l'IA avec chaque lot de posts trouvés : quels posts méritent une réponse et comment l'écrire. Vide : la consigne par défaut, affichée en grisé.</p>
+    <div class="card"><p class="small muted mt-0">Envoyée à l'IA avec chaque lot de posts trouvés : quels posts méritent une réponse et comment l'écrire. Vide : la consigne par défaut, affichée en grisé.</p>
       <textarea aria-label="Consigne des commentaires" id="cprompt" rows="7" placeholder="${esc(S.commentsDefault || "")}">${esc(S.settings.commentsPrompt || "")}</textarea>
-      <div class="row" style="margin-top:12px"><span class="spacer"></span><button class="btn primary" data-act="cprompt-save">Enregistrer</button></div></div>`;
+      <div class="row mt-12"><span class="spacer"></span><button class="btn primary" data-act="cprompt-save">Enregistrer</button></div></div>`;
   $("#who", v).oninput = e => store.set("who", e.target.value.trim());
   $$("#cf button", v).forEach(b => b.onclick = () => { store.set("cf", b.dataset.f); render() });
   vQueueBind();
