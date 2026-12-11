@@ -43,6 +43,10 @@ func backupKeep() int {
 
 // writeFileDurable écrit path de façon atomique et durable : fichier
 // temporaire (0600), fsync du fichier, renommage, puis fsync du dossier.
+// syncFile est le point d'injection du fsync (fichier et dossier) : seuls les
+// tests le remplacent.
+var syncFile = func(f *os.File) error { return f.Sync() }
+
 func writeFileDurable(path string, b []byte) error { return writeFileAtomic(path, b, true) }
 
 // writeFileAtomic est writeFileDurable avec un fsync optionnel. Le chemin
@@ -66,7 +70,7 @@ func writeFileAtomic(path string, b []byte, sync bool) error {
 		return err
 	}
 	if sync {
-		if err := f.Sync(); err != nil {
+		if err := syncFile(f); err != nil {
 			f.Close()
 			os.Remove(tmp)
 			return err
@@ -92,7 +96,7 @@ func syncDir(dir string) error {
 		return err
 	}
 	defer d.Close()
-	return d.Sync()
+	return syncFile(d)
 }
 
 func backupDir(dataDir string) string { return filepath.Join(dataDir, backupDirName) }

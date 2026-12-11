@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -43,5 +44,49 @@ func TestStoreNoFsyncWritesAndFailsLikeDurable(t *testing.T) {
 			t.Fatalf("noFsync=%v : l'écriture aurait dû échouer", nofsync)
 		}
 		restore()
+	}
+}
+
+// Un Store par défaut doit réellement fsync lors de save : le fichier d'état
+// puis son dossier. Non parallèle : syncFile est une variable globale.
+func TestStoreSaveCallsFsyncByDefault(t *testing.T) {
+	dir := t.TempDir()
+	s, err := OpenStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	orig := syncFile
+	t.Cleanup(func() { syncFile = orig })
+
+	var synced []string
+	syncFile = func(f *os.File) error {
+		synced = append(synced, f.Name())
+		return f.Sync()
+	}
+	if err := s.save(); err != nil {
+		t.Fatal(err)
+	}
+	var file, folder bool
+	for _, n := range synced {
+		file = file || n == s.path+".tmp"
+		folder = folder || n == filepath.Dir(s.path)
+	}
+	if !file || !folder {
+		t.Fatalf("save doit fsync le fichier d'état et son dossier (fichier=%v dossier=%v, appels=%v)", file, folder, synced)
+	}
+}
+
+// Un fsync en échec fait remonter l'erreur de save.
+func TestStoreSaveReportsFsyncError(t *testing.T) {
+	s, err := OpenStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	orig := syncFile
+	t.Cleanup(func() { syncFile = orig })
+	boom := errors.New("fsync injecté")
+	syncFile = func(*os.File) error { return boom }
+	if err := s.save(); !errors.Is(err, boom) {
+		t.Fatalf("save doit renvoyer l'erreur du fsync, obtenu %v", err)
 	}
 }
