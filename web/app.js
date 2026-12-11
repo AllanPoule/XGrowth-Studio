@@ -1574,8 +1574,8 @@ async function mkReply(b, quote) {
 }
 
 function aiTestResult(r) {
-  return r.ok ? `<div class="sample"><div class="row small muted" style="margin-bottom:6px">${I.check.replace("<svg", '<svg style="width:14px;height:14px;color:var(--ok)"')} ${esc(providerName(r.provider))} répond en ${(r.ms / 1000).toFixed(1)} s</div>« ${esc(r.sample)} »</div>`
-    : `<div class="tw-err" style="margin-top:12px">${esc(r.error)}</div>`;
+  return r.ok ? `<div class="sample"><div class="row small muted mb-6">${I.check.replace("<svg", '<svg class="ico-14-ok"')} ${esc(providerName(r.provider))} répond en ${(r.ms / 1000).toFixed(1)} s</div>« ${esc(r.sample)} »</div>`
+    : `<div class="tw-err mt-12">${esc(r.error)}</div>`;
 }
 
 async function dropMedia(id, file) {
@@ -1663,26 +1663,26 @@ const wizard = {
     v.innerHTML = `<h1>Quelle IA écrit pour vous ?</h1>
       <p class="lead">XGrowth a détecté les IA disponibles sur ce serveur. Les CLI utilisent vos abonnements existants (Claude, ChatGPT) : rien à payer en plus.</p>
       ${providerCards(w.provider, "ob-")}
-      <div class="row" style="margin-top:16px"><input aria-label="Modèle" id="obm" value="${esc(w.model)}" placeholder="Modèle (facultatif) — ${esc((P || []).find(p => p.id === w.provider)?.defaultModel || "")}" style="flex:1;width:auto">
+      <div class="row mt-16"><input aria-label="Modèle" id="obm" value="${esc(w.model)}" placeholder="Modèle (facultatif) — ${esc((P || []).find(p => p.id === w.provider)?.defaultModel || "")}" class="fx-1 w-auto">
         <button class="btn" data-act="ob-test">${I.spark} Tester cette IA</button><button class="btn ghost sm" data-act="ob-redetect">${I.refresh}</button></div>
       <div id="obt">${w.test && w.test.provider === w.provider ? aiTestResult(w.test) : ""}</div>
       ${this.nav("Continuer", { skip: w.test?.ok ? "" : "Continuer sans tester" })}`;
   },
   s2(v) {
     const w = this.w;
-    const m = (id, t, d, badge) => `<button class="pcard ${w.method === id ? "on" : ""}" data-act="ob-method" data-m="${id}"><span class="check">${I.check}</span><h3>${t} ${badge || ""}</h3><p class="small muted" style="margin:6px 0 0">${d}</p></button>`;
+    const m = (id, t, d, badge) => `<button class="pcard ${w.method === id ? "on" : ""}" data-act="ob-method" data-m="${id}"><span class="check">${I.check}</span><h3>${t} ${badge || ""}</h3><p class="small muted m-6-b0">${d}</p></button>`;
     v.innerHTML = `<h1>Connectez votre compte X</h1><p class="lead">Choisissez comment XGrowth publie pour vous.</p>
       <div class="prov">${m("agentx", "Session X (AgentX)", "Le plus complet : publication, visuels, veille, signets. Utilise les cookies de votre navigateur.", '<span class="pill accent">Recommandé</span>')}
         ${m("xapi", "API X officielle", "Jeton OAuth 2.0. Lecture et recherche payantes côté X, pas de visuels.")}
         ${m("dryrun", "Simulation", "Pour essayer : rien n'est publié.")}</div>
-      <div id="obx" style="margin-top:18px"></div>${this.nav("Continuer", { disabled: !w.profile && w.method !== "dryrun" && w.method !== "xapi" })}`;
+      <div id="obx" class="mt-18"></div>${this.nav("Continuer", { disabled: !w.profile && w.method !== "dryrun" && w.method !== "xapi" })}`;
     const x = $("#obx");
     if (w.method === "agentx") {
       x.innerHTML = w.profile ? this.profileCard() : `<div class="card"><h3>Récupérer vos cookies X</h3>
         <ol class="how"><li>Ouvrez <a href="https://x.com" target="_blank" rel="noopener">x.com</a>, connecté au compte à utiliser.</li><li>Outils de développement (⌥⌘I ou F12) → <b>Application</b> → <b>Cookies</b> → <code>https://x.com</code>.</li><li>Copiez les valeurs de <code>auth_token</code> et <code>ct0</code> ci-dessous.</li></ol>
         <div class="grid"><div><label class="l">auth_token</label><input aria-label="auth_token" id="oat" type="password" autocomplete="off" spellcheck="false"></div><div><label class="l">ct0</label><input aria-label="ct0" id="oct" type="password" autocomplete="off" spellcheck="false"></div></div>
-        <div class="notice" style="margin-top:14px">${I.alert}<div>Ces cookies donnent un accès complet à votre compte : ils restent sur ce serveur (fichier lisible par lui seul) et ne sont jamais renvoyés au navigateur. L'automatisation par session web n'est pas autorisée par les conditions de X : un risque de suspension existe.</div></div>
-        <div class="row" style="margin-top:14px"><span class="spacer"></span><button class="btn primary" data-act="ob-connect">${I.shield} Connecter</button></div></div>`;
+        <div class="notice mt-14">${I.alert}<div>Ces cookies donnent un accès complet à votre compte : ils restent sur ce serveur (fichier lisible par lui seul) et ne sont jamais renvoyés au navigateur. L'automatisation par session web n'est pas autorisée par les conditions de X : un risque de suspension existe.</div></div>
+        <div class="row mt-14"><span class="spacer"></span><button class="btn primary" data-act="ob-connect">${I.shield} Connecter</button></div></div>`;
     } else if (w.method === "xapi") {
       x.innerHTML = `<div class="card"><label class="l">Votre handle X</label><input aria-label="Votre handle X" id="oh" value="${esc(w.handle)}" placeholder="@moncompte">
         <label class="l">Variable d'environnement du jeton (sur le serveur)</label><input aria-label="Variable d'environnement du jeton" id="otk" value="${esc(w.tokenEnv || "X_USER_TOKEN")}">
@@ -1693,7 +1693,7 @@ const wizard = {
   },
   profileCard() {
     const p = this.w.profile;
-    return `<div class="profile"><div class="av">${esc((p.screenName || "?")[0])}</div><div><b>${esc(p.name || p.screenName)}</b><div class="small muted">@${esc(p.screenName)} · ${nf(p.followersCount)} abonnés · ${nf(p.tweetsCount)} posts</div></div><span class="spacer"></span><span class="pill ok">${I.check.replace("<svg", '<svg style="width:12px;height:12px"')} Connecté</span></div>`;
+    return `<div class="profile"><div class="av">${esc((p.screenName || "?")[0])}</div><div><b>${esc(p.name || p.screenName)}</b><div class="small muted">@${esc(p.screenName)} · ${nf(p.followersCount)} abonnés · ${nf(p.tweetsCount)} posts</div></div><span class="spacer"></span><span class="pill ok">${I.check.replace("<svg", '<svg class="ico-12"')} Connecté</span></div>`;
   },
   s3(v) {
     const w = this.w;
@@ -1708,7 +1708,7 @@ const wizard = {
   s4(v) {
     const w = this.w;
     v.innerHTML = `<h1>Votre rythme et vos garde-fous</h1><p class="lead">Validez un brouillon : il prend automatiquement le prochain créneau libre.</p>
-      <div class="prov">${RHYTHMS.map(([t, slots, n], i) => `<button class="pcard ${w.rhythm === i ? "on" : ""}" data-act="ob-rhythm" data-i="${i}"><span class="check">${I.check}</span><h3>${t}</h3><div class="small muted">${n} post${n > 1 ? "s" : ""} par jour</div><div class="chips" style="margin-top:10px">${slots.map(s => `<span class="pill">${s}</span>`).join("")}</div></button>`).join("")}</div>
+      <div class="prov">${RHYTHMS.map(([t, slots, n], i) => `<button class="pcard ${w.rhythm === i ? "on" : ""}" data-act="ob-rhythm" data-i="${i}"><span class="check">${I.check}</span><h3>${t}</h3><div class="small muted">${n} post${n > 1 ? "s" : ""} par jour</div><div class="chips mt-10">${slots.map(s => `<span class="pill">${s}</span>`).join("")}</div></button>`).join("")}</div>
       <div class="grid"><div><label class="l">Fuseau horaire</label><input aria-label="Fuseau horaire" id="otz" value="${esc(w.tz)}"></div><div><label class="l">Votre nom (signe les validations)</label><input aria-label="Votre nom" id="owho" value="${esc(w.validator)}" placeholder="Prénom"></div></div>
       <label class="l">Concurrents à ne jamais nommer (facultatif)</label><input aria-label="Concurrents à ne jamais nommer" id="ocomp" value="${esc(w.competitors)}" placeholder="Acme, Globex">
       ${this.nav()}`;
@@ -1717,8 +1717,8 @@ const wizard = {
     const w = this.w;
     v.innerHTML = `<h1>Que voulez-vous surveiller ?</h1><p class="lead">Des comptes qui vous inspirent, des concurrents, une recherche. L'IA vous signale ce qui mérite un post. Facultatif.</p>
       <div class="card"><div class="row"><div class="seg" id="owk"><button data-k="user" class="on">Compte</button><button data-k="search">Recherche</button></div>
-        <input aria-label="Handle ou requête à suivre" id="owv" placeholder="@handle" style="flex:1;width:auto"><button class="btn" data-act="ob-watch">Ajouter</button></div>
-        <div class="chips" style="margin-top:12px">${w.watch.map((t, i) => `<span class="chip on">${t.kind === "user" ? "@" : "🔎 "}${esc(t.value)} <a href="#" data-act="ob-unwatch" data-i="${i}" style="color:var(--muted);margin-left:4px">✕</a></span>`).join("") || `<span class="small muted">Aucune cible pour l'instant.</span>`}</div></div>
+        <input aria-label="Handle ou requête à suivre" id="owv" placeholder="@handle" class="fx-1 w-auto"><button class="btn" data-act="ob-watch">Ajouter</button></div>
+        <div class="chips mt-12">${w.watch.map((t, i) => `<span class="chip on">${t.kind === "user" ? "@" : "🔎 "}${esc(t.value)} <a href="#" data-act="ob-unwatch" data-i="${i}" class="x-muted">✕</a></span>`).join("") || `<span class="small muted">Aucune cible pour l'instant.</span>`}</div></div>
       ${this.nav(w.addOnly ? "Créer le compte" : "Continuer", { skip: w.watch.length ? "" : "Passer" })}`;
     $$("#owk button").forEach(b => b.onclick = () => { $$("#owk button").forEach(x => x.classList.toggle("on", x === b)); $("#owv").placeholder = b.dataset.k === "user" ? "@handle" : "agents IA lang:fr -is:retweet" });
   },
@@ -1727,7 +1727,7 @@ const wizard = {
     v.innerHTML = `<h1>Votre premier post <span class="gradtext">en direct</span></h1>
       <p class="lead">${esc(providerName(w.provider))} écrit trois propositions pour @${esc(w.saved?.handle || "")}. Elles arrivent dans « À valider ».</p>
       <div class="composer glow"><textarea aria-label="Un sujet ? (vide = idées tirées de vos thèmes)" id="obb" placeholder="Un sujet ? (vide = idées tirées de vos thèmes)"></textarea><div class="bar"><span class="spacer"></span><button class="btn primary" data-act="ob-gen">${I.spark} Écrire 3 propositions</button></div></div>
-      <div id="obd" style="margin-top:16px">${w.drafts ? w.drafts.map(p => tweetCard(p, "view")).join("") : ""}</div>
+      <div id="obd" class="mt-16">${w.drafts ? w.drafts.map(p => tweetCard(p, "view")).join("") : ""}</div>
       ${this.nav("Ouvrir mon studio", { skip: "" })}`;
   },
   readStep() {

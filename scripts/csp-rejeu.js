@@ -62,8 +62,23 @@ function writeFixture(dir) {
 }
 if (args["write-fixture"]) { writeFixture(args["write-fixture"]); console.log("données fictives écrites dans " + args["write-fixture"]); process.exit(0) }
 
-// ---- états rejoués : [nom, route, localStorage "xg.<clé>", clics préalables] ----
+// ---- états rejoués : [nom, route, localStorage "xg.<clé>", clics préalables, scripts évalués dans la page avant les clics] ----
 const OPEN = [["summary", true]], AT = [['[data-act="validate-at"]', true]];
+const wz = (step, code) => ["wizard.start(" + step + ");" + (code || "") + "wizard.render()"];
+const FAKEPOST = '{id:"w1",account:"demo",kind:"post",text:"Brouillon fictif de l\'assistant.",status:"draft",createdAt:"2026-01-01T10:00:00Z",updatedAt:"2026-01-01T10:00:00Z"}';
+const WIZ = [
+  ["assistant-1", "home", {}, [], wz(1)],
+  ["assistant-1-test-ok", "home", {}, [], wz(1, 'wizard.w.test={ok:true,provider:wizard.w.provider,ms:1234,sample:"Texte fictif de test."};')],
+  ["assistant-1-test-err", "home", {}, [], wz(1, 'wizard.w.test={ok:false,provider:wizard.w.provider,error:"Erreur fictive"};')],
+  ["assistant-2-agentx", "home", {}, [], wz(2)],
+  ["assistant-2-profil", "home", {}, [], wz(2, 'wizard.w.profile={screenName:"fictif",name:"Nom fictif",followersCount:1234,tweetsCount:567};')],
+  ["assistant-2-xapi", "home", {}, [], wz(2, 'wizard.w.method="xapi";')],
+  ["assistant-2-simulation", "home", {}, [], wz(2, 'wizard.w.method="dryrun";')],
+  ["assistant-3", "home", {}, [], wz(3)],
+  ["assistant-4", "home", {}, [], wz(4)],
+  ["assistant-5", "home", {}, [], wz(5, 'wizard.w.watch=[{kind:"user",value:"source_fictive"},{kind:"search",value:"requête fictive"}];')],
+  ["assistant-6", "home", {}, [], wz(6, 'wizard.w.saved={handle:"fictif"};wizard.w.drafts=[' + FAKEPOST + '];')],
+];
 const STATES = [
   ["home", "home", {}], ["queue", "queue", {}], ["queue-details", "queue", {}, OPEN], ["queue-validate-at", "queue", {}, AT],
   ["queue-demoli", "queue", { acc: "demoli" }, OPEN], ["calendar", "calendar", {}], ["published", "published", {}], ["watch", "watch", {}],
@@ -74,6 +89,8 @@ const STATES = [
   ["settings", "settings", {}],
   // Formulaires de comptes (X et LinkedIn) ouverts : « Modifier » sur chaque carte, puis les blocs repliables (Sources, Affiner l'IA).
   ["compte", "settings", {}, [['[data-act="acc-toggle"]', true], ["details.tune > summary", true]]],
+  // Assistant de démarrage (overlay) : une capture par étape (1 IA, 2 compte X sous ses 4 variantes, 3 voix, 4 rythme, 5 veille, 6 premier post), états fictifs posés dans wizard.w.
+  ...WIZ,
 ];
 const only = args.only ? new RegExp(args.only) : null;
 const STRICT = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'";
@@ -114,7 +131,7 @@ async function launch(bin, port) { // serveur local sur données fictives jetabl
   const out = args.out || (autoOut = fs.mkdtempSync(path.join(os.tmpdir(), "csp-rejeu-shots-"))); fs.mkdirSync(out, { recursive: true });
   const pup = load();
   const br = browser = await pup.launch({ executablePath: args.chrome || process.env.CHROME_PATH || undefined, args: ["--no-sandbox"], headless: true });
-  const run = async (host, theme, strict, [name, view, ls, clicks]) => {
+  const run = async (host, theme, strict, [name, view, ls, clicks, ev]) => {
     const p = await br.newPage(); await p.setViewport({ width: 1000, height: 1400 });
     const con = [], viol = [];
     p.on("console", m => con.push(m.type() + ": " + m.text().slice(0, 140))); p.on("pageerror", e => con.push("pageerror: " + String(e.message).slice(0, 140)));
@@ -131,6 +148,7 @@ async function launch(bin, port) { // serveur local sur données fictives jetabl
     await p.goto(`http://${host}/`);
     await p.evaluate((t, ls) => { localStorage.clear(); localStorage.setItem("xg.theme", t); for (const k in ls) localStorage.setItem("xg." + k, ls[k]) }, theme, ls);
     await p.goto(`http://${host}/#/${view}`); await p.reload({ waitUntil: "networkidle0" }); await sleep(600);
+    for (const e of ev || []) await p.evaluate(e);
     for (const [sel, all] of clicks || []) for (const h of await p.$$(sel)) { await h.click().catch(() => {}); if (!all) break }
     await p.mouse.move(0, 0); await sleep(500); // pointeur hors des cartes : pas de survol (translateY) dans la capture
     const info = await p.evaluate(() => document.documentElement.dataset.theme + "/" + getComputedStyle(document.body).backgroundColor + "/cartes=" + document.querySelectorAll(".tweet").length + "/h1=" + (document.querySelector("h1") || {}).textContent);
@@ -161,6 +179,25 @@ async function launch(bin, port) { // serveur local sur données fictives jetabl
     const res = await p.evaluate(() => { const s = document.querySelector("a.skip[data-skip]"); if (s) s.click(); return { injected: document.querySelectorAll("#x").length + (window.__x ? 1 : 0), skip: !!s, focused: !!document.activeElement && document.activeElement.id === "view" } });
     const ok = res.injected === 0 && res.skip && res.focused; if (!ok) trap++;
     console.log(`hash piégé ${JSON.stringify(payload)} | #x=${res.injected} lien=${res.skip} focus=#view:${res.focused} | ${ok ? "OK" : "ÉCHEC"}`);
+    await p.close();
+  }
+  // Adresse piégée dans l'assistant : guillemets/chevrons dans le modèle, le nom/handle du profil X et la cible suivie. Rien ne doit devenir élément ni attribut.
+  {
+    const p = await br.newPage(); await p.goto(`http://${B}/`);
+    await p.evaluate(() => { localStorage.clear(); location.hash = "#/home" }); await p.reload({ waitUntil: "networkidle0" }); await sleep(400);
+    const res = await p.evaluate(() => {
+      const T = '"><img id=x src=x onerror="window.__x=1"> \'onfocus=\'window.__x=1\' x=\'';
+      let bad = 0;
+      for (const step of [1, 2, 5, 6]) {
+        wizard.start(step); Object.assign(wizard.w, { model: T, handle: T, tokenEnv: T, profile: { screenName: T, name: T, followersCount: 1, tweetsCount: 1 }, watch: [{ kind: "user", value: T }], saved: { handle: T }, drafts: null }); wizard.render();
+        bad += document.querySelectorAll("#x, [onfocus], [onerror]").length + (window.__x ? 1 : 0);
+      }
+      wizard.start(2); wizard.w.profile = { screenName: T, name: T, followersCount: 1, tweetsCount: 1 }; wizard.render();
+      bad += document.querySelectorAll("#x, [onfocus], [onerror]").length;
+      return bad;
+    });
+    if (res) trap++;
+    console.log(`assistant piégé (modèle, profil, handle, cible) | éléments/attributs injectés=${res} | ${res ? "ÉCHEC" : "OK"}`);
     await p.close();
   }
   await br.close(); keepOut = true; cleanup();

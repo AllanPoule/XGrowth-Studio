@@ -70,7 +70,7 @@ Une vue par lot, chacune dans une PR légère (relecture + tests, Lighthouse acc
 | 6 | `vWatch` + `vPublished` (`796-908`) — **fait** (10/12/2026) | 11 (15) | 7 règles (`.minw-180`, `a.rm-x`, `.m-hint`, `.card.tbl-wrap`, `.chart-bars`, `.nowrap`) |
 | 7 | `vSettings` + `providerCards` + `rulesBlock`, `feedbackList` (`932-942`, `1016-1081`, `1091-1135` après recompte) — **fait** (11/12/2026) ; inclut le seul style dynamique (logo fournisseur, 4 classes `.p-*`) | 29 (36) | 12 règles (4 `.p-*`, `.m-10-b0`, `.m-6-b0`, `.mt-14`, `.mt-22`, `.w-90`, `.w-1pc`, `.lbl-flex`, `.card.log-box`) |
 | 8 | `accountForm`, `linkedinAccountForm`, `readAccountForm`, `sourcesBox`, `sourcesCommon` (`1140-1510`) — **fait** (11/12/2026) | 20 (23) | 4 règles (`.mt-16`, `.mt-20`, `label.l.l-m0`, `.row.g-18`) |
-| 9 | Assistant (`wizard`, `1601-1790`) | 10 (12) | ~10 lignes |
+| 9 | Assistant (`wizard`, `1625-1790`) et restitution du test d'IA (`aiTestResult`) — **fait** (11/12/2026) | 12 (15) | 4 règles (`.mb-6`, `svg.ico-14-ok`, `a.x-muted`) |
 | 10 | Reddit (`1797-1885`) | 9 (9) | ~10 lignes |
 | 11 | Entrée et coque : `liBanner`, `authShell`, `renderSetup`, `renderLogin`, `campaignForm`, divers (`200-373`, `1973-2039`) | ~8 (~9) | ~5 lignes |
 | 12 (final) | Retirer `'unsafe-inline'` de `server.go`, test d'en-tête | 1 + test | 0 |
@@ -105,12 +105,12 @@ Décision de Louis : **A**, le 10/12/2026 (lot 1 = `vInbox`, avec création du b
 | 7 `vSettings` + `providerCards` + `rulesBlock` + `feedbackList` | fait (11/12/2026) | 88 → 59 lignes, 104 → 68 attributs (0 sur les 4 fonctions ; 29 lignes, 36 attributs retirés) | 59 lignes (68 attributs), lots 8 à 12 |
 | 8 formulaires de comptes (`accountForm`, `linkedinAccountForm`, `sourcesBox`, `sourcesCommon`) | fait (11/12/2026) | 59 → 39 lignes, 68 → 45 attributs (0 dans le périmètre ; 20 lignes, 23 attributs retirés) | 39 lignes (45 attributs), lots 9 à 12 |
 
-Deux décomptes, à ne pas confondre (valeurs sur `main` après le lot 7 ; après le lot 8 : 39 et 45) :
+Deux décomptes, à ne pas confondre (valeurs sur `main` après le lot 7 ; après le lot 8 : 39 et 45 ; après le lot 9 : 27 et 30) :
 
 | Commande | Ce qu'elle compte | Valeur |
 |---|---|---|
-| `grep -c 'style="' web/app.js` | lignes contenant au moins un `style="` | 59 (39 après le lot 8) |
-| `grep -o 'style="' web/app.js \| wc -l` | attributs `style="` | 68 (45 après le lot 8) |
+| `grep -c 'style="' web/app.js` | lignes contenant au moins un `style="` | 59 (39 après le lot 8, 27 après le lot 9) |
+| `grep -o 'style="' web/app.js \| wc -l` | attributs `style="` | 68 (45 après le lot 8, 30 après le lot 9) |
 
 Les colonnes « lignes (attributs) » du §5 suivent cette règle ; le total de départ était 162 lignes (186 attributs).
 
@@ -172,3 +172,11 @@ Remarques du lot 6 :
 - Classes réutilisées : `.fx-1`, `.w-auto`, `.mt-12`, `.my-seg`, `.mb-12`, `svg.ico-12`. Nouvelles (bloc « lot 6 » en fin d'`app.css`) : `.minw-180`, `a.rm-x`, `.m-hint`, `.card.tbl-wrap`, `.chart-bars`, `.nowrap`.
 - Règle `brand.css`, par élément : `input`/`select` : `brand.css:159` ne redéfinit ni `width`, ni `flex`, ni `min-width` ; `.w-auto` (0,1,0) bat `input,select{width:100%}` (0,0,1). `a.rm-x` : `brand.css:40` pose `a:hover{color:var(--ink)}` (0,1,1) et `app.css:18` `a{text-decoration:none}` : `a.rm-x,a.rm-x:hover` (0,2,1 au survol) garde la couleur atténuée et le soulignement de l'attribut d'origine. `.card.tbl-wrap` : `brand.css:131` `.card{padding:22px}` et `brand.css:308` (mobile) `.card{padding:17px}` sont à (0,1,0) : (0,2,0) l'emporte, y compris sous `@media`. `td` : `brand.css:213` ne touche pas `white-space`. `.chart-bars` : aucune règle `svg` générique dans `.card`. `.m-hint` : le `<p>` n'est pas dans `.head`, donc `.head p` (`brand.css:100`) ne s'applique pas. `.row`, `.chips`, `.seg` : aucune règle de marge dans `brand.css`.
 - `scripts/csp-rejeu.js` : seul le tableau `STATES` change, ajout de l'état `watch` (Veille). `published` y était déjà. Limite : les données fictives n'ont ni cible de veille ni élément (`items: []`, `watch: []`) : seule la branche VIDE de la Veille est rendue (pas de puces ✕, pas de cartes d'éléments, pas de suggestion IA) ; la table Historique de Performances est rendue (une publication), pas le graphique « Vues des derniers posts » (il faut au moins 2 publications) ni les autres périodes. Ces branches sont rejouées par le relecteur avec un script indépendant.
+
+Remarques du lot 9 :
+
+- Décompte : 15 attributs `style="` sur 12 lignes retirés (10 lignes, 12 attributs dans `wizard` : champ Modèle, cartes de méthode, `#obx`, notice et bouton des cookies, icône du profil, rythmes, champ « Handle ou requête », puces de veille et leur ✕, `#obd` ; 2 lignes, 3 attributs dans `aiTestResult`). Total `app.js` 39 → 27 lignes, 45 → 30 attributs. `grep -c 'esc(' web/app.js` : 217 avant et après (aucune valeur nouvelle à échapper ; modèle, nom et handle du profil X, cible suivie, handle étaient déjà sous `esc()`).
+- `aiTestResult` (restitution du test d'IA) est émis dans l'assistant (étape 1, `#obt`) ET dans Réglages (`app.js:1416`, `#ai-out`) : le gabarit est converti une fois pour les deux appelants.
+- Classes réutilisées : `.mt-10`, `.mt-12`, `.mt-14`, `.mt-16`, `.mt-18`, `.fx-1`, `.w-auto`, `.m-6-b0`, `svg.ico-12`. Nouvelles (bloc « lot 9 » en fin d'`app.css`) : `.mb-6`, `svg.ico-14-ok`, `a.x-muted` (+ `:hover`). `a.rm-x` n'est pas réutilisée : elle impose un soulignement permanent (variante du lot 6), alors que le ✕ de l'assistant n'est souligné qu'au survol.
+- Règle `brand.css`, par élément : `.notice`, `.chips`, `.row`, `.profile`, `.sample`, `.tw-err`, `.pcard p` : aucune marge, largeur ni `flex` dans `brand.css` ; les classes de marge (0,1,0, après `.tw-err` dans `app.css`) suffisent. `input` : `brand.css:159` ne pose ni `width` ni `flex` (`.fx-1.w-auto` bat `input{width:100%}`). `a:hover{color:var(--ink)}` (`brand.css:40`, 0,1,1) : `a.x-muted:hover` (0,2,1) garde la couleur atténuée comme l'attribut d'origine.
+- `scripts/csp-rejeu.js` : `STATES` reçoit un 5e champ (scripts évalués dans la page) et 11 états « assistant » (étape 1 sans test, test réussi, test en erreur ; étape 2 en session X sans profil, avec profil, API officielle, simulation ; étapes 3, 4, 5 avec deux cibles, 6 avec un brouillon) : 22 paires (clair, sombre), 2 par état. Contrôle ajouté : modèle, profil, handle et cible suivie piégés (guillemets, chevrons, `onerror`, `onfocus`) sur les étapes 1, 2, 5 et 6 : 0 élément et 0 attribut injectés. Limites : les états sont posés par `wizard.start()` puis des valeurs fictives dans `wizard.w` (pas de clics sur les boutons : « Connecter », « Tester cette IA » appellent des API réelles) ; le test d'IA est donc simulé.
