@@ -53,7 +53,7 @@ function writeFixture(dir) {
   const idea = (id, status, n) => Object.assign({ id, account: "demo", title: "Idée fictive " + n, angle: "Angle fictif " + n + ".", why: "Intérêt fictif " + n + ".", status, createdAt: at(-n) }, status === "proposed" ? {} : { decidedAt: at(-n + 1) }, status === "drafted" ? { postId: "p1" } : {});
   const ideas = [idea("i1", "proposed", 5), idea("i2", "proposed", 4), idea("i3", "kept", 3), idea("i4", "drafted", 2), idea("i5", "dismissed", 1)];
   const data = { version: 3, settings: { effort: "medium", minGapMinutes: 60, triageMinScore: 6, maxItemsPerRun: 40, onboarded: true },
-    accounts: [acc("demo", { sources: { reddit: { subs: ["demosub"] } }, ideas: { enabled: true, perRequest: 3, themes: ["thème fictif"] } }), acc("demoli", { platform: "linkedin", line: "perso", displayName: "Démo LinkedIn", weeklyCap: 3 }), acc("demopause", { paused: true, pausedAt: at(-2) })],
+    accounts: [acc("demo", { sources: { changelog: "https://exemple.test/CHANGELOG.md", githubUser: "demo-fictif", news: true, newsPrompt: "Consigne fictive.", method: "Méthode fictive.", reddit: { subs: ["demosub"], keywords: ["mot-clé fictif"], warmup: true, domain: "exemple.test", childNames: ["Prénom fictif"] } }, watch: [{ id: "w1", kind: "user", value: "source_fictive", primary: true }, { id: "w2", kind: "user", value: "autre_fictive" }], goals: "Objectif fictif.", examples: ["Exemple fictif un", "Exemple fictif deux"], displayName: "Démo fictive", aiModel: "modèle-fictif", premium: true, autoTriage: true, ideas: { enabled: true, perRequest: 3, themes: ["thème fictif"] } }), acc("demoli", { platform: "linkedin", line: "perso", displayName: "Démo LinkedIn", weeklyCap: 3 }), acc("demopause", { paused: true, pausedAt: at(-2) })],
     posts, ideas, items: [], campaigns: [{ id: "c1", account: "demo", name: "Campagne fictive", active: true, repliesPerDay: 10, gapMinutes: 15, authorCooldown: 7, searchesPerDay: 12, pains: [{ id: "pa1", text: "Douleur fictive", searches: ["requête fictive"], solution: "Solution fictive", verifiedOn: "démo" }], createdAt: at(-4), searchesDone: 0 }],
     candidates: [], inbox: [], learnings: [], log: [], auth: {}, inboxState: {} };
   fs.mkdirSync(path.join(dir, "media"), { recursive: true, mode: 0o700 });
@@ -72,6 +72,8 @@ const STATES = [
   ["replies-done", "replies", { rmode: "reply", rf: "done" }], ["replies-out", "replies", { rmode: "reply", rf: "out" }],
   ["compose", "compose", {}], ["compose-demoli", "compose", { acc: "demoli" }], ["control", "control", {}],
   ["settings", "settings", {}],
+  // Formulaires de comptes (X et LinkedIn) ouverts : « Modifier » sur chaque carte, puis les blocs repliables (Sources, Affiner l'IA).
+  ["compte", "settings", {}, [['[data-act="acc-toggle"]', true], ["details.tune > summary", true]]],
 ];
 const only = args.only ? new RegExp(args.only) : null;
 const STRICT = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'";
