@@ -18,7 +18,7 @@ Balayage à la touche Tab (puis Maj+Tab) des 12 vues de l'application et de l'as
 | Pièges au clavier | aucun (Tab et Maj+Tab font le tour de chaque vue puis sortent vers le navigateur) |
 | Élément focalisé sans indicateur visible | aucun sur les 410 arrêts mesurés par thème (bureau) |
 | Contraste de l'indicateur de focus | 5,66 : 1 minimum en clair, 10,73 : 1 en sombre (seuil 3 : 1) |
-| Constats | 3 transversaux (KB-1 à KB-3), 8 propres à une vue, 1 hors périmètre clavier mais bloquant pour l'interface (HP-1) |
+| Constats | 3 transversaux (KB-1 à KB-3, KB-1 corrigé le 11/12/2026), 8 propres à une vue, 1 hors périmètre clavier mais bloquant pour l'interface (HP-1) |
 | Bloquant | 1 (Q-1 : ajout d'image impossible au clavier) — **corrigé le 10/12/2026**, voir « Q-1 corrigé » |
 
 ## Méthode
@@ -83,7 +83,7 @@ Lecture : l'anneau `outline` dépasse 3 : 1 sur les quatre fonds dans les deux t
 
 | N° | Constat | Preuve / étapes pour reproduire | Gravité | Correctif minimal proposé |
 |---|---|---|---|---|
-| KB-1 | Pas de lien d'évitement : 17 arrêts Tab (bureau) avant le contenu de chaque vue | Charger `#/queue`, appuyer 18 fois sur Tab : le 18ᵉ arrêt est le premier élément de la vue (mesuré : « 1er arrêt dans la vue : #18 » sur les 12 vues). `document.querySelector("a[href^='#main'],.skip")` → `null`. | gênant (WCAG 2.4.1) | Ajouter en première position un lien « Aller au contenu » vers `#view` (avec `tabindex="-1"` sur la cible), visible au focus. |
+| KB-1 | **Corrigé le 11/12/2026** (voir « KB-1 corrigé »). Pas de lien d'évitement : 17 arrêts Tab (bureau) avant le contenu de chaque vue | Charger `#/queue`, appuyer 18 fois sur Tab : le 18ᵉ arrêt est le premier élément de la vue (mesuré : « 1er arrêt dans la vue : #18 » sur les 12 vues). `document.querySelector("a[href^='#main'],.skip")` → `null`. | gênant (WCAG 2.4.1) | Ajouter en première position un lien « Aller au contenu » vers `#view` (avec `tabindex="-1"` sur la cible), visible au focus. |
 | KB-2 | Le focus est perdu (retombe sur `<body>`) après chaque re-rendu complet : Entrée sur un lien de navigation, changement de compte, segments de Commentaires / Réponses reçues / Réponses LinkedIn / Reddit, chaque étape de l'assistant | Accueil : Tab jusqu'à « À valider », Entrée → `location.hash = "#/queue"`, `document.activeElement` = `body` (le titre d'onglet change bien en « À valider · XGrowth Studio »). Reddit : focaliser « Brouillons (1) », Entrée → l'onglet bascule, `activeElement` = `body`. Assistant : Entrée sur « Commencer » → étape 2, `activeElement` = `body` (même retour à `<body>` constaté à chaque transition suivante, jusqu'à l'étape 8). `render()` remplace tout `#root` (`web/app.js`, fonction `render`). Conservé en revanche dans Créer et Veille (segments qui ne re-rendent pas). | gênant (WCAG 2.4.3) | Après `render()`, restaurer le focus sur l'élément équivalent (même `id` / `data-act` + `data-f`), et, sur changement de route, placer le focus sur le `<h1>` (`tabindex="-1"`). |
 | KB-3 | Les toasts ne sont pas atteignables au clavier : `tabIndex = -1`, donc hors de l'ordre de tabulation ; la pause du minuteur « au focus » (`web/toast.js`) ne peut jamais être déclenchée au clavier ; un message d'erreur de 12 s ne peut être ni relu ni fermé au clavier | Dans la console : `toast("Test", true)`, puis Tab depuis le début : 60 Tab sans jamais atteindre `#toasts` (« atteint par Tab = false »). | mineur (le message est annoncé par `role="alert"` / `role="status"`) | Rendre le toast focalisable (`tabindex="0"`) ou ajouter un bouton de fermeture, et fermer à Échap. À traiter après HP-1. |
 
@@ -210,3 +210,18 @@ Preuve, parcours Tab dans Chrome headless (script indépendant hors dépôt, don
 ## Ce qui n'a pas été mesuré
 
 Lecteur d'écran (annonces, ordre de lecture, noms des liens de navigation) ; Firefox et Safari ; zoom 200 % et texte agrandi ; mode contraste forcé ; clavier virtuel mobile ; états d'erreur et listes longues ; les autres filtres des segments (Envoyés, Écartés, Traités, Rejetés, etc.) à la touche Tab ; réordonnancement par flèches de `.qrow` sur plusieurs lignes ; nom des deux `<nav>` (aucun `aria-label` ; une seule est affichée à la fois sur bureau, le comportement à 900 px et en dessous n'a pas été examiné) .
+
+## KB-1 corrigé (11/12/2026)
+
+Correctif : `web/app.js` (`render()`) ajoute en première position de `.app` le lien `<a class="skip" href="#/<vue courante>" data-skip>Aller au contenu</a>` et pose `tabindex="-1"` sur `#view`. Un `href="#view"` changerait `location.hash` et le routeur (qui lit le hash) afficherait la vue « view », donc inexistante (Accueil par défaut) : le gestionnaire de clic existant intercepte `[data-skip]`, fait `preventDefault()` puis `#view.focus()`. Le `href` (la route courante) n'est qu'un repli inoffensif. `web/app.css` : `.skip` (fixe en haut à gauche, fond `--panel`, texte `--ink`), masqué hors focus par un découpage (`clip`/`clip-path`, 1 px) et non par un décalage hors écran (une capture pleine page le montrait), visible à `:focus` ; `#view:focus{outline:none}` (conteneur non interactif, focalisé par programme). L'indicateur du lien est le `:focus-visible` global (`outline:2px solid var(--a1)`, `brand.css:41`). Règle `brand.css` par élément : `a{color}` et `a:hover{color:var(--ink)}` (`brand.css:39-40`) : `.skip` pose sa propre couleur (0,1,0) et reste lisible au survol ; aucune règle `brand.css` sur `.app > a`, `#view` ni `.skip`. Aucun `style="` ajouté (`web/app.js` : 88 lignes / 104 attributs, avant comme après).
+
+Preuve (Chrome headless, vraies touches, script hors dépôt, données fictives, bureau 1280 px, avant = `main`, après = branche) :
+
+| Vue / thème | 1er Tab avant | 1er Tab après | Indicateur / page | Texte / fond du lien | Entrée | Tab suivant | Reste de l'ordre |
+|---|---|---|---|---|---|---|---|
+| Accueil, clair | sélecteur de compte | « Aller au contenu », visible | 5,90 : 1 | 15,91 : 1 | `activeElement` = `#view`, hash `#/home` inchangé | « Créer avec l'IA » (1er élément de la vue) | identique (27 → 28 arrêts) |
+| Accueil, sombre | idem | idem | 15,31 : 1 | 15,88 : 1 | idem | idem | identique |
+| File, clair / sombre | idem | idem | 5,90 / 15,31 : 1 | 15,91 / 15,88 : 1 | `#view`, hash `#/queue` inchangé | sélecteur « Toutes les lignes » | identique (81 → 82) |
+| Réponses LinkedIn, clair / sombre | idem | idem | 5,90 / 15,31 : 1 | 15,91 / 15,88 : 1 | `#view`, hash `#/replies` inchangé | sélecteur de compte de la vue | identique (40 → 41) |
+
+Seuil 3 : 1 respecté. `document.querySelector(".skip")` n'est plus `null`. `scripts/csp-rejeu.js` (`main` contre branche) : 36 paires, 0 différente, console 0/0. Lighthouse accessibilité (mobile) : File 100, Accueil 100, Commentaires 100. `go vet` et `go test ./...` OK. KB-2 (perte du focus au re-rendu) n'est pas traité : après Entrée, un re-rendu ramène encore le focus sur `<body>`.

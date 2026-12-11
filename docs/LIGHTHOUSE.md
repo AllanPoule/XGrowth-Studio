@@ -155,7 +155,7 @@ Résultat :
 
 ## Contraste de la tuile figée de l'Accueil (thème clair)
 
-Mesure du 10/12/2026, Lighthouse 13.7.0 mobile, Chrome headless shell 1255, jeu fictif de la section « accueil, créer… » plus un post validé (envoi dans la minute, donc tuile `.qtile.fixed`), `xg.theme` posé par profil. Cause : `.qtile.fixed{opacity:.85}` fondait `--muted` (#5d6878, 5,65:1 sur blanc) à 4,07 à 4,14:1. Correction : `opacity:.92` pour cette seule tuile en thème clair (4,73:1 calculé ; le thème sombre et les autres usages de `.small`/`.muted` ne changent pas, `.qtile` n'existe que sur l'Accueil).
+Mesure du 10/12/2026, Lighthouse 13.7.0 mobile, Chrome headless shell 1255, jeu fictif de la section « accueil, créer… » plus un post validé (envoi dans la minute, donc tuile `.qtile.fixed`), `xg.theme` posé par profil. Cause : `.qtile.fixed{opacity:.85}` fondait `--muted` (#5d6878, 5,65:1 sur blanc) à 4,07 à 4,14:1. Correction : `opacity:.92` pour cette seule tuile en thème clair (4,94:1 mesuré ; le thème sombre et les autres usages de `.small`/`.muted` ne changent pas, `.qtile` n'existe que sur l'Accueil).
 
 | Vue | Clair avant | Clair après | Sombre avant | Sombre après |
 |---|---|---|---|---|
