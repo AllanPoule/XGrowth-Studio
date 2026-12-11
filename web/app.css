@@ -77,6 +77,9 @@ input:focus,textarea:focus,select:focus{border-color:var(--a1);box-shadow:0 0 0 
 textarea{min-height:96px;resize:vertical;line-height:1.5}
 label.l,div.l{display:block;font-size:12.5px;font-weight:600;color:var(--ink2);margin:14px 0 6px}
 .hint{font-size:12.5px;color:var(--muted);margin-top:5px}
+/* a11y : un lien dans un paragraphe ne se distingue pas par la seule couleur (Lighthouse link-in-text-block) ; h2 qui garde le rendu d'un h3 (ordre des titres h1 > h2) */
+.hint a,.how a{text-decoration:underline}
+.h-sub{font-size:15px;margin:0 0 4px;font-weight:740;letter-spacing:-.022em}
 .pill{display:inline-flex;align-items:center;gap:6px;padding:2px 10px;border-radius:999px;font-size:12px;font-weight:600;background:var(--panel2);color:var(--muted);border:1px solid var(--line)}
 .pill.ok{color:var(--ok);background:var(--okbg);border-color:transparent}
 .pill.warn{color:var(--warn);background:var(--warnbg);border-color:transparent}

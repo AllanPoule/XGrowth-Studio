@@ -162,6 +162,19 @@ Mesure du 10/12/2026, Lighthouse 13.7.0 mobile, Chrome headless shell 1255, jeu 
 | `/#/home` | 96 (`span.small.muted`, 4,14:1) | 100 | 100 | 100 |
 | `/#/queue`, `/#/comments`, `/#/replies`, `/#/control` | 100 | 100 | 100 | 100 |
 
+## Lien dans un texte, ordre des titres de l'assistant, bouton de déconnexion
+
+Mesure du 11/12/2026 sur `main` à `40c9d3d` (avant) puis sur la branche de correction (après). Lighthouse 12.8.2 en mode instantané (`snapshot`) sur la page déjà dans l'état voulu, accessibilité seule, viewport 412 px, Chrome for Testing 1255 headless, jeu fictif de `scripts/csp-rejeu.js --write-fixture`, `--no-auth --no-scheduler`, thème fixé par `xg.theme`, un seul passage. Le mode instantané est nécessaire : l'étape 2 de l'assistant n'existe qu'après un clic. Réglages : fiche du compte ouverte (« Modifier ») et « Sources de ce compte » dépliée.
+
+| Vue | Thème | Accessibilité avant → après | Audit en échec avant |
+|---|---|---|---|
+| Réglages (sources du compte ouvertes) | Clair / sombre | 96 → 100 / 96 → 100 | `link-in-text-block` : `<a data-act="reddit-prefill">` (« Proposer les subs conseillés », dans un `.hint`) |
+| Assistant, étape 2 (« Connectez votre compte X », AgentX) | Clair / sombre | 95 → 100 / 95 → 100 | `heading-order` : les `h3` des cartes de méthode et « Récupérer vos cookies X » après un `h1` ; `link-in-text-block` : le lien `x.com` de la procédure |
+
+L'étape 2 est mesurée à 95 et non 98 : l'état par défaut (méthode AgentX, sans profil) affiche aussi la procédure des cookies, dont le lien `x.com` échoue `link-in-text-block`.
+
+Corrections (`web/app.css`, `web/app.js`) : `.hint a, .how a` sont soulignés (distinction autre que la couleur) ; les titres de l'étape 2 sont des `h2` de classe `.h-sub`, qui reprend le rendu d'un `h3` (15 px, marge `0 0 4px`, graisse 740) ; le bouton de déconnexion de la barre latérale, nommé par `title` seul, reçoit un `aria-label` identique (« Se déconnecter »). Aucun style en ligne, CSP inchangée. Seul changement visuel : le soulignement des liens concernés.
+
 ## Limites
 
 Sont audités avec Lighthouse, sur données fictives, en thème clair et en thème sombre réel (`xg.theme`) : l'assistant de bienvenue, la file, le calendrier, les réglages, l'accueil, créer, commentaires, réponses reçues, veille, performances, contrôle, et les vues Réponses (LinkedIn) et Reddit (qui n'apparaissent qu'avec un compte LinkedIn ou un sub réglé, d'où le jeu de données dédié). Ne sont pas couverts :
