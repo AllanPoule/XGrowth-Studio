@@ -81,3 +81,33 @@ types-compte | light | eaec1ffa0f92d70c/eaec1ffa0f92d70c IDENTIQUE | 0 → 0 (st
 types-compte | dark | e4c95cd78770a9fd/e4c95cd78770a9fd IDENTIQUE | 0 → 0 (style="" DOM 0 → 0) | 0/0 | dark/rgb(11, 16, 21)/cartes=0/h1=Réglages
 types-reglages-remplis | light | 315ef31cd6549434/315ef31cd6549434 IDENTIQUE | 0 → 0 (style="" DOM 0 → 0) | 0/0 | light/rgb(243, 245, 241)/cartes=0/h1=Réglages
 types-reglages-remplis | dark | 922ad3108fdce56b/922ad3108fdce56b IDENTIQUE | 0 → 0 (style="" DOM 0 → 0) | 0/0 | dark/rgb(11, 16, 21)/cartes=0/h1=Réglages
+compose-types-remplis | light | 36f3406b4c8de032/36f3406b4c8de032 IDENTIQUE | 0 → 0 (style="" DOM 0 → 0) | 0/0 | light/rgb(243, 245, 241)/cartes=0/h1=Créer
+compose-types-remplis | dark | a7c360e1ca6e3117/a7c360e1ca6e3117 IDENTIQUE | 0 → 0 (style="" DOM 0 → 0) | 0/0 | dark/rgb(11, 16, 21)/cartes=0/h1=Créer
+compose-types-vides | light | 4b44a6ac395bd496/4b44a6ac395bd496 IDENTIQUE | 0 → 0 (style="" DOM 0 → 0) | 0/0 | light/rgb(243, 245, 241)/cartes=0/h1=Créer
+compose-types-vides | dark | ef64444863b559c1/ef64444863b559c1 IDENTIQUE | 0 → 0 (style="" DOM 0 → 0) | 0/0 | dark/rgb(11, 16, 21)/cartes=0/h1=Créer
+queue-filtre-ligne | light | 05d13053fd461158/05d13053fd461158 IDENTIQUE | 0 → 0 (style="" DOM 2 → 2) | 0/0 | light/rgb(243, 245, 241)/cartes=2/h1=À valider
+queue-filtre-ligne | dark | c2c22af990c73d17/c2c22af990c73d17 IDENTIQUE | 0 → 0 (style="" DOM 2 → 2) | 0/0 | dark/rgb(11, 16, 21)/cartes=2/h1=À valider
+calendar-filtre-ligne | light | cad4a7617b084a0b/cad4a7617b084a0b IDENTIQUE | 0 → 0 (style="" DOM 0 → 0) | 0/0 | light/rgb(243, 245, 241)/cartes=1/h1=Calendrier
+calendar-filtre-ligne | dark | 10ae14e08eeb78e6/10ae14e08eeb78e6 IDENTIQUE | 0 → 0 (style="" DOM 0 → 0) | 0/0 | dark/rgb(11, 16, 21)/cartes=1/h1=Calendrier
+li-accroches | light | b657eb634e3e8327/b657eb634e3e8327 IDENTIQUE | 0 → 0 (style="" DOM 2 → 2) | 0/0 | light/rgb(243, 245, 241)/cartes=2/h1=À valider
+li-accroches | dark | ff72240a0356ea48/ff72240a0356ea48 IDENTIQUE | 0 → 0 (style="" DOM 2 → 2) | 0/0 | dark/rgb(11, 16, 21)/cartes=2/h1=À valider
+li-humanizer | light | 4f014e759057902c/4f014e759057902c IDENTIQUE | 0 → 0 (style="" DOM 2 → 2) | 0/0 | light/rgb(243, 245, 241)/cartes=2/h1=À valider
+li-humanizer | dark | 03f1f823a12441eb/03f1f823a12441eb IDENTIQUE | 0 → 0 (style="" DOM 2 → 2) | 0/0 | dark/rgb(11, 16, 21)/cartes=2/h1=À valider
+li-audit | light | c97529693775b91c/c97529693775b91c IDENTIQUE | 0 → 0 (style="" DOM 2 → 2) | 0/0 | light/rgb(243, 245, 241)/cartes=2/h1=À valider
+li-audit | dark | e7426a644a8022ac/e7426a644a8022ac IDENTIQUE | 0 → 0 (style="" DOM 2 → 2) | 0/0 | dark/rgb(11, 16, 21)/cartes=2/h1=À valider
+li-humanizer-sans-changement | light | 1e67854d2897e77d/1e67854d2897e77d IDENTIQUE | 0 → 0 (style="" DOM 2 → 2) | 0/0 | light/rgb(243, 245, 241)/cartes=2/h1=À valider
+li-humanizer-sans-changement | dark | 0eae466d9a86d5b4/0eae466d9a86d5b4 IDENTIQUE | 0 → 0 (style="" DOM 2 → 2) | 0/0 | dark/rgb(11, 16, 21)/cartes=2/h1=À valider
+li-audit-sans-suggestion | light | a71c91a3935f10d8/a71c91a3935f10d8 IDENTIQUE | 0 → 0 (style="" DOM 2 → 2) | 0/0 | light/rgb(243, 245, 241)/cartes=2/h1=À valider
+li-audit-sans-suggestion | dark | ef05caf3776c6dd1/ef05caf3776c6dd1 IDENTIQUE | 0 → 0 (style="" DOM 2 → 2) | 0/0 | dark/rgb(11, 16, 21)/cartes=2/h1=À valider
+reddit-fils | light | 9a7c6e58dfa79703/9a7c6e58dfa79703 IDENTIQUE | 0 → 0 (style="" DOM 0 → 0) | 0/0 | light/rgb(243, 245, 241)/cartes=0/h1=Reddit
+reddit-fils | dark | db39248bc9391ac9/db39248bc9391ac9 IDENTIQUE | 0 → 0 (style="" DOM 0 → 0) | 0/0 | dark/rgb(11, 16, 21)/cartes=0/h1=Reddit
+reddit-brouillons | light | 5ea9b174a0dce93a/5ea9b174a0dce93a IDENTIQUE | 0 → 0 (style="" DOM 2 → 2) | 0/0 | light/rgb(243, 245, 241)/cartes=0/h1=Reddit
+reddit-brouillons | dark | f695c3751f77ae40/f695c3751f77ae40 IDENTIQUE | 0 → 0 (style="" DOM 2 → 2) | 0/0 | dark/rgb(11, 16, 21)/cartes=0/h1=Reddit
+reddit-publiees | light | 85fec9e1bec50749/85fec9e1bec50749 IDENTIQUE | 0 → 0 (style="" DOM 0 → 0) | 0/0 | light/rgb(243, 245, 241)/cartes=0/h1=Reddit
+reddit-publiees | dark | 940a3193836b9c62/940a3193836b9c62 IDENTIQUE | 0 → 0 (style="" DOM 0 → 0) | 0/0 | dark/rgb(11, 16, 21)/cartes=0/h1=Reddit
+hash piégé "\"><b id=x>" | #x=0 lien=true focus=#view:true | OK
+hash piégé "x\" onfocus=\"window.__x=1\" autofocus x=\"" | #x=0 lien=true focus=#view:true | OK
+hash piégé "<img id=x src=x>" | #x=0 lien=true focus=#view:true | OK
+assistant piégé (modèle, profil, handle, cible) | éléments/attributs injectés=0 | OK
+lot 11 piégé (campagne, types, bannière LinkedIn, li-accroches/humanizer/audit) | éléments/attributs injectés=0 | OK
+paires : 106, différentes : 4, consoles non vides : 4 ; captures dans /tmp/csp-rejeu-shots-4Fo3He
