@@ -348,6 +348,7 @@ function render() {
   const prov = S.ai?.provider, pinfo = (P || []).find(p => p.id === prov);
   const navItem = ([k, l, ic], cls = "") => `<a href="#/${k}" class="${k === r ? "on" : ""} ${cls}"${k === r ? ' aria-current="page"' : ""}>${ic}<span>${l}</span>${c[k] ? `<span class="count">${c[k]}</span>` : ""}</a>`;
   $("#root").innerHTML = `<div class="app">
+    <a class="skip" href="#/${esc(r)}" data-skip>Aller au contenu</a>
     <aside class="side">
       <div class="brand"><span class="mark">${I.logo}</span><span class="brandword">XGrowth<span class="brand-sub">STUDIO</span></span></div>
       ${S.accounts.length > 1 ? `<div class="ctxbox"><label for="ctx-acc">Compte</label>${ctxSelect(true)}</div>` : ""}
@@ -361,7 +362,7 @@ function render() {
     </aside>
     <div>
       <div class="mtop"><span class="mark">${I.logo}</span><span class="brandword">XGrowth<span class="brand-sub">STUDIO</span></span><span class="spacer"></span>${S.accounts.length > 1 ? ctxSelect(true, "ctx-acc-m") : ""}<button class="btn ghost sm" data-go="settings">${esc(providerName(prov))}</button></div>
-      <main class="main"><div class="wrap" id="view"></div></main>
+      <main class="main"><div class="wrap" id="view" tabindex="-1"></div></main>
     </div>
     <nav class="mnav">${routesShown().filter(x => x[0] !== "published" && (x[0] !== "comments" || (S.campaigns || []).length)).map(([k, l, ic]) => `<a href="#/${k}" class="${k === r ? "on" : ""}"${k === r ? ' aria-current="page"' : ""}>${ic}<span>${l}</span>${c[k] ? `<span class="count">${c[k]}</span>` : ""}</a>`).join("")}</nav>
   </div>`;
@@ -1580,6 +1581,7 @@ document.addEventListener("change", async e => {
 });
 
 document.addEventListener("click", async e => {
+  if (e.target.closest("[data-skip]")) { e.preventDefault(); $("#view")?.focus(); return }
   const go = e.target.closest("[data-go]");
   if (go) { location.hash = "#/" + go.dataset.go; return }
   const b = e.target.closest("[data-act]");
