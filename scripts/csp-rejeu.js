@@ -41,6 +41,9 @@ function writeFixture(dir) {
     post("p13", "demo", { kind: "reply", text: "Réponse X envoyée fictive.", status: "published", publishedAt: at(-1), targetText: "Post cible fictif.", campaignId: "c1", tweetId: "10013" }),
     post("p14", "demo", { kind: "reply", text: "Réponse X rejetée fictive.", status: "rejected", targetText: "Post cible fictif.", campaignId: "c1" }),
     post("p15", "demo", { kind: "reddit_reply", text: "Brouillon Reddit fictif.", targetText: "Titre du fil fictif", targetUrl: "https://reddit.test/r/demosub/1", reddit: { sub: "demosub", warmup: true }, rationale: "Raison fictive.", warnings: ["Avertissement fictif"] }),
+    // Reddit : brouillon sans réchauffement dans r/daddit (pastille de relecture), brouillon terminé avec lien du fil et lien de la réponse publiée.
+    post("p22", "demo", { kind: "reddit_reply", text: "Réponse Reddit publiée fictive.\nDeuxième ligne fictive.", status: "handled", handledAt: at(-1), targetText: "Titre du fil fictif traité", targetUrl: "https://reddit.test/r/demosub/2", postUrn: "https://reddit.test/r/demosub/2/c/9", reddit: { sub: "demosub" } }),
+    post("p23", "demo", { kind: "reddit_reply", text: "Brouillon Reddit fictif pour r/daddit.", targetText: "Autre titre de fil fictif", targetUrl: "https://reddit.test/r/daddit/3", reddit: { sub: "daddit", warmup: false } }),
     // Post figé sur l'Accueil (.qtile.fixed : validé, ni glissable ni campagne) + réponse de campagne planifiée (figée aussi).
     post("p16", "demo", { text: "Post validé fictif, figé dans la file.", status: "validated", scheduledAt: at(2), validatedBy: "Allan" }),
     post("p17", "demo", { kind: "reply", text: "Réponse de campagne planifiée fictive.", status: "scheduled", scheduledAt: at(3), targetText: "Post cible fictif.", replyTo: "2001", campaignId: "c1" }),
@@ -52,9 +55,12 @@ function writeFixture(dir) {
   ];
   const idea = (id, status, n) => Object.assign({ id, account: "demo", title: "Idée fictive " + n, angle: "Angle fictif " + n + ".", why: "Intérêt fictif " + n + ".", status, createdAt: at(-n) }, status === "proposed" ? {} : { decidedAt: at(-n + 1) }, status === "drafted" ? { postId: "p1" } : {});
   const ideas = [idea("i1", "proposed", 5), idea("i2", "proposed", 4), idea("i3", "kept", 3), idea("i4", "drafted", 2), idea("i5", "dismissed", 1)];
+  // Éléments Reddit : un fil à trier (corps multiligne), un fil gardé, un fil ignoré (non listé), un fil dont le brouillon est rédigé (non listé).
+  const ritem = (id, status, o) => Object.assign({ id, account: "demo", source: "reddit:demosub", tweetId: "r" + id, url: "https://reddit.test/r/demosub/" + id, author: "auteur_fictif", text: "Titre du fil fictif " + id + "\nCorps fictif ligne un.\nCorps fictif ligne deux.", status, score: 0, fetchedAt: at(-1), postedAt: at(-1) }, o);
+  const items = [ritem("ri1", "pending"), ritem("ri2", "kept"), ritem("ri3", "ignored"), ritem("ri4", "drafted"), ritem("ri5", "pending", { text: "Fil fictif sans corps", author: "" })];
   const data = { version: 3, settings: { effort: "medium", minGapMinutes: 60, triageMinScore: 6, maxItemsPerRun: 40, onboarded: true },
     accounts: [acc("demo", { sources: { changelog: "https://exemple.test/CHANGELOG.md", githubUser: "demo-fictif", news: true, newsPrompt: "Consigne fictive.", method: "Méthode fictive.", reddit: { subs: ["demosub"], keywords: ["mot-clé fictif"], warmup: true, domain: "exemple.test", childNames: ["Prénom fictif"] } }, watch: [{ id: "w1", kind: "user", value: "source_fictive", primary: true }, { id: "w2", kind: "user", value: "autre_fictive" }], goals: "Objectif fictif.", examples: ["Exemple fictif un", "Exemple fictif deux"], displayName: "Démo fictive", aiModel: "modèle-fictif", premium: true, autoTriage: true, ideas: { enabled: true, perRequest: 3, themes: ["thème fictif"] } }), acc("demoli", { platform: "linkedin", line: "perso", displayName: "Démo LinkedIn", weeklyCap: 3 }), acc("demopause", { paused: true, pausedAt: at(-2) })],
-    posts, ideas, items: [], campaigns: [{ id: "c1", account: "demo", name: "Campagne fictive", active: true, repliesPerDay: 10, gapMinutes: 15, authorCooldown: 7, searchesPerDay: 12, pains: [{ id: "pa1", text: "Douleur fictive", searches: ["requête fictive"], solution: "Solution fictive", verifiedOn: "démo" }], createdAt: at(-4), searchesDone: 0 }],
+    posts, ideas, items, campaigns: [{ id: "c1", account: "demo", name: "Campagne fictive", active: true, repliesPerDay: 10, gapMinutes: 15, authorCooldown: 7, searchesPerDay: 12, pains: [{ id: "pa1", text: "Douleur fictive", searches: ["requête fictive"], solution: "Solution fictive", verifiedOn: "démo" }], createdAt: at(-4), searchesDone: 0 }],
     candidates: [], inbox: [], learnings: [], log: [], auth: {}, inboxState: {} };
   fs.mkdirSync(path.join(dir, "media"), { recursive: true, mode: 0o700 });
   fs.writeFileSync(path.join(dir, "data.json"), JSON.stringify(data), { mode: 0o600 });
@@ -91,6 +97,8 @@ const STATES = [
   ["compte", "settings", {}, [['[data-act="acc-toggle"]', true], ["details.tune > summary", true]]],
   // Assistant de démarrage (overlay) : une capture par étape (1 IA, 2 compte X sous ses 4 variantes, 3 voix, 4 rythme, 5 veille, 6 premier post), états fictifs posés dans wizard.w.
   ...WIZ,
+  // Vue Reddit : fils à trier et gardés (cartes d'éléments), brouillons en cours (réchauffement, r/daddit), publiées (lien du fil + lien de la réponse). rdAcc fixe le compte.
+  ["reddit-fils", "reddit", { rdAcc: "demo", rdf: "items" }], ["reddit-brouillons", "reddit", { rdAcc: "demo", rdf: "drafts" }], ["reddit-publiees", "reddit", { rdAcc: "demo", rdf: "done" }],
 ];
 const only = args.only ? new RegExp(args.only) : null;
 const STRICT = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'";

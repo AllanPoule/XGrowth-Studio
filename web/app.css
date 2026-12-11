@@ -376,3 +376,7 @@ label.l.l-m0{margin:0}
 svg.ico-14-ok{width:14px;height:14px;color:var(--ok)}
 a.x-muted,a.x-muted:hover{color:var(--muted)}
 a.x-muted{margin-left:4px}
+/* lot 10 : vue Reddit (redditItemCard, redditDraftCard, vReddit). brand.css (chargé après) n'a aucune règle de largeur, flex, min-width ni marge sur input/select/.hint/.seg (.seg : padding/radius/fond seulement) : classes simples (0,1,0), placées après .hint (0,1,0) et input,select{width:100%} (0,0,1). */
+.mb-0{margin-bottom:0}
+.minw-160{min-width:160px}
+.minw-200{min-width:200px}

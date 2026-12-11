@@ -71,7 +71,7 @@ Une vue par lot, chacune dans une PR légère (relecture + tests, Lighthouse acc
 | 7 | `vSettings` + `providerCards` + `rulesBlock`, `feedbackList` (`932-942`, `1016-1081`, `1091-1135` après recompte) — **fait** (11/12/2026) ; inclut le seul style dynamique (logo fournisseur, 4 classes `.p-*`) | 29 (36) | 12 règles (4 `.p-*`, `.m-10-b0`, `.m-6-b0`, `.mt-14`, `.mt-22`, `.w-90`, `.w-1pc`, `.lbl-flex`, `.card.log-box`) |
 | 8 | `accountForm`, `linkedinAccountForm`, `readAccountForm`, `sourcesBox`, `sourcesCommon` (`1140-1510`) — **fait** (11/12/2026) | 20 (23) | 4 règles (`.mt-16`, `.mt-20`, `label.l.l-m0`, `.row.g-18`) |
 | 9 | Assistant (`wizard`, `1625-1790`) et restitution du test d'IA (`aiTestResult`) — **fait** (11/12/2026) | 12 (15) | 4 règles (`.mb-6`, `svg.ico-14-ok`, `a.x-muted`) |
-| 10 | Reddit (`1797-1885`) | 9 (9) | ~10 lignes |
+| 10 | Reddit : `redditItemCard`, `redditDraftCard`, `vReddit` (`1824-1912`) — **fait** (11/12/2026) | 9 (9) | 3 règles (`.mb-0`, `.minw-160`, `.minw-200`) |
 | 11 | Entrée et coque : `liBanner`, `authShell`, `renderSetup`, `renderLogin`, `campaignForm`, divers (`200-373`, `1973-2039`) | ~8 (~9) | ~5 lignes |
 | 12 (final) | Retirer `'unsafe-inline'` de `server.go`, test d'en-tête | 1 + test | 0 |
 
@@ -104,13 +104,15 @@ Décision de Louis : **A**, le 10/12/2026 (lot 1 = `vInbox`, avec création du b
 | 6 `vWatch` + `vPublished` | fait (10/12/2026) | 99 → 88 lignes, 119 → 104 attributs (0 sur les lignes 796-908 ; 11 lignes, 15 attributs retirés) | 88 lignes (104 attributs), lots 7 à 12 |
 | 7 `vSettings` + `providerCards` + `rulesBlock` + `feedbackList` | fait (11/12/2026) | 88 → 59 lignes, 104 → 68 attributs (0 sur les 4 fonctions ; 29 lignes, 36 attributs retirés) | 59 lignes (68 attributs), lots 8 à 12 |
 | 8 formulaires de comptes (`accountForm`, `linkedinAccountForm`, `sourcesBox`, `sourcesCommon`) | fait (11/12/2026) | 59 → 39 lignes, 68 → 45 attributs (0 dans le périmètre ; 20 lignes, 23 attributs retirés) | 39 lignes (45 attributs), lots 9 à 12 |
+| 9 assistant (`wizard`) + `aiTestResult` | fait (11/12/2026) | 39 → 27 lignes, 45 → 30 attributs (0 dans le périmètre ; 12 lignes, 15 attributs retirés) | 27 lignes (30 attributs), lots 10 à 12 |
+| 10 Reddit (`redditItemCard`, `redditDraftCard`, `vReddit`) | fait (11/12/2026) | 27 → 18 lignes, 30 → 21 attributs (0 dans les 3 fonctions ; 9 lignes, 9 attributs retirés) | 18 lignes (21 attributs), lots 11 et 12 |
 
-Deux décomptes, à ne pas confondre (valeurs sur `main` après le lot 7 ; après le lot 8 : 39 et 45 ; après le lot 9 : 27 et 30) :
+Deux décomptes, à ne pas confondre (valeurs sur `main` après le lot 7 ; après le lot 8 : 39 et 45 ; après le lot 9 : 27 et 30 ; après le lot 10 : 18 et 21) :
 
 | Commande | Ce qu'elle compte | Valeur |
 |---|---|---|
-| `grep -c 'style="' web/app.js` | lignes contenant au moins un `style="` | 59 (39 après le lot 8, 27 après le lot 9) |
-| `grep -o 'style="' web/app.js \| wc -l` | attributs `style="` | 68 (45 après le lot 8, 30 après le lot 9) |
+| `grep -c 'style="' web/app.js` | lignes contenant au moins un `style="` | 59 (39 après le lot 8, 27 après le lot 9, 18 après le lot 10) |
+| `grep -o 'style="' web/app.js \| wc -l` | attributs `style="` | 68 (45 après le lot 8, 30 après le lot 9, 21 après le lot 10) |
 
 Les colonnes « lignes (attributs) » du §5 suivent cette règle ; le total de départ était 162 lignes (186 attributs).
 
@@ -180,3 +182,12 @@ Remarques du lot 9 :
 - Classes réutilisées : `.mt-10`, `.mt-12`, `.mt-14`, `.mt-16`, `.mt-18`, `.fx-1`, `.w-auto`, `.m-6-b0`, `svg.ico-12`. Nouvelles (bloc « lot 9 » en fin d'`app.css`) : `.mb-6`, `svg.ico-14-ok`, `a.x-muted` (+ `:hover`). `a.rm-x` n'est pas réutilisée : elle impose un soulignement permanent (variante du lot 6), alors que le ✕ de l'assistant n'est souligné qu'au survol.
 - Règle `brand.css`, par élément : `.notice`, `.chips`, `.row`, `.profile`, `.sample`, `.tw-err`, `.pcard p` : aucune marge, largeur ni `flex` dans `brand.css` ; les classes de marge (0,1,0, après `.tw-err` dans `app.css`) suffisent. `input` : `brand.css:159` ne pose ni `width` ni `flex` (`.fx-1.w-auto` bat `input{width:100%}`). `a:hover{color:var(--ink)}` (`brand.css:40`, 0,1,1) : `a.x-muted:hover` (0,2,1) garde la couleur atténuée comme l'attribut d'origine.
 - `scripts/csp-rejeu.js` : `STATES` reçoit un 5e champ (scripts évalués dans la page) et 11 états « assistant » (étape 1 sans test, test réussi, test en erreur ; étape 2 en session X sans profil, avec profil, API officielle, simulation ; étapes 3, 4, 5 avec deux cibles, 6 avec un brouillon) : 22 paires (clair, sombre), 2 par état. Contrôle ajouté : modèle, profil, handle et cible suivie piégés (guillemets, chevrons, `onerror`, `onfocus`) sur les étapes 1, 2, 5 et 6 : 0 élément et 0 attribut injectés. Limites : les états sont posés par `wizard.start()` puis des valeurs fictives dans `wizard.w` (pas de clics sur les boutons : « Connecter », « Tester cette IA » appellent des API réelles) ; le test d'IA est donc simulé.
+
+Remarques du lot 10 :
+
+- Décompte : 9 attributs `style="` sur 9 lignes retirés (`redditItemCard` : corps du fil ; `redditDraftCard` : icône d'avertissement, texte publié, ligne des liens, champ du lien de réponse ; `vReddit` : sélecteur Compte, champ du fil, `.hint`, `#rdf`). Total `app.js` 27 → 18 lignes, 30 → 21 attributs, 0 dans les 3 fonctions. Les 18 lignes restantes relèvent du lot 11 (`accountSelect`, `typesEditor`, `liBanner`/`authShell`/`renderSetup`, `campaignForm`) et des gabarits `li-humanize`/`li-audit`.
+- Classes réutilisées : `.mt-6`, `.pre-wrap`, `svg.ico-14-va2`, `.fx-1`, `.w-auto`, `.my-seg`. Nouvelles (bloc « lot 10 » en fin d'`app.css`) : `.mb-0`, `.minw-160`, `.minw-200`. Aucun nom de classe n'est construit à partir d'une donnée.
+- Règle `brand.css`, par élément : `input`/`select` (`brand.css:159`) ne pose ni `width`, ni `flex`, ni `min-width` : `.w-auto` (0,1,0) bat `input,select{width:100%}` (0,0,1). `.hint` n'a aucune règle dans `brand.css` ; `.mb-0` suit `.hint{margin-top:5px}` et ne touche que la marge basse. `.seg` (`brand.css:167`) ne règle que padding, rayon et fond : `.my-seg` ne concurrence rien. `.tw-text` : `brand.css:195` pose `margin-top:10px`, sans `white-space` (`.pre-wrap` redondant avec `app.css:124`, gardé par fidélité à l'attribut d'origine). `svg.ico-14-va2` (0,1,1) vient après `.tw-why svg` (0,1,1) dans `app.css`.
+- Échappement : `data-id`, `data-edit` et `data-rurl` portaient l'identifiant du serveur sans `esc()` (3 + 5 occurrences dans les 3 fonctions). `esc()` appliqué partout : `grep -c 'esc(' web/app.js` 217 → 224. Aucune valeur nouvelle n'est interpolée brute. Test d'adresse piégée (identifiant, texte, sub, auteur, lien du fil et de la réponse, avertissement, motif avec guillemets, chevrons, `onerror`, `onfocus`) : sur `main`, 2 (fils), 7 (brouillons) et 1 (publiées) éléments ou attributs injectés ; sur la tête, 0, 0, 0.
+- `scripts/csp-rejeu.js` : la fixture reçoit 5 éléments Reddit (dont un fil sans corps ni auteur, un gardé, un ignoré et un déjà rédigé, non listés) et 2 brouillons de plus (r/daddit sans réchauffement ; publié avec lien du fil et lien de la réponse). `STATES` reçoit 3 états : `reddit-fils`, `reddit-brouillons`, `reddit-publiees` (2 paires chacun, clair et sombre : 6 paires en tout). Rejeu complet (lancé en deux moitiés) : 68 paires, 0 différente. Limite : les 2 attributs `style` restants de l'état `reddit-brouillons` sont la hauteur posée en JS sur les zones de texte (identique sur `main`).
+- Console : `assistant-2-agentx` affiche 2 messages sur `main` comme sur la tête (appel réseau de l'assistant, hors lot) ; tous les états Reddit sont à 0/0.
