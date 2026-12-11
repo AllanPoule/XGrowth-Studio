@@ -380,3 +380,9 @@ a.x-muted{margin-left:4px}
 .mb-0{margin-bottom:0}
 .minw-160{min-width:160px}
 .minw-200{min-width:200px}
+/* lot 11 (dernier lot de conversion) : écran d'entrée, liBanner, sélecteurs, gabarits li-*, campagne. brand.css (chargé après) pose .authbox .brand{padding-bottom:27px} (0,2,0) : .authbox .brand.brand-auth (0,3,0) garde les 22px de l'attribut d'origine ; .card{border-color:var(--line)} (0,1,0) : .card.bd-warn (0,2,0) l'emporte ; ni .hint ni button/p/h3 n'y ont de marge ou de largeur concurrente */
+.authbox .brand.brand-auth{justify-content:center;padding-bottom:22px}
+.card.bd-warn{border-color:var(--warn)}
+.ta-c{text-align:center}
+.w-100{width:100%}
+.mt-n6{margin-top:-6px}
