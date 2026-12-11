@@ -90,3 +90,35 @@ func TestStoreSaveReportsFsyncError(t *testing.T) {
 		t.Fatalf("save doit renvoyer l'erreur du fsync, obtenu %v", err)
 	}
 }
+
+// Un fsync en échec UNIQUEMENT sur le dossier fait remonter l'erreur de save et
+// de writeFileDurable (le fsync du fichier réussit). Non parallèle : syncFile
+// est une variable globale.
+func TestStoreSaveReportsDirFsyncError(t *testing.T) {
+	dir := t.TempDir()
+	s, err := OpenStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	orig := syncFile
+	t.Cleanup(func() { syncFile = orig })
+
+	boom := errors.New("fsync dossier injecté")
+	var dirCalls int
+	syncFile = func(f *os.File) error {
+		if st, err := f.Stat(); err == nil && st.IsDir() {
+			dirCalls++
+			return boom
+		}
+		return f.Sync()
+	}
+	if err := s.save(); !errors.Is(err, boom) {
+		t.Fatalf("save doit renvoyer l'erreur du fsync du dossier, obtenu %v", err)
+	}
+	if dirCalls == 0 {
+		t.Fatal("le fsync du dossier n'a pas été appelé")
+	}
+	if err := writeFileDurable(filepath.Join(dir, "d.json"), []byte("x")); !errors.Is(err, boom) {
+		t.Fatalf("writeFileDurable doit renvoyer l'erreur du fsync du dossier, obtenu %v", err)
+	}
+}
