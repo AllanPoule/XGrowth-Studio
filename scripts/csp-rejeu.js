@@ -138,7 +138,17 @@ async function launch(bin, port) { // serveur local sur données fictives jetabl
       if (!same) diff++; if (na.console || nb.console) dirty++;
       console.log([st[0], theme, na.sha + "/" + nb.sha + (same ? " IDENTIQUE" : " DIFFÉRENT"), sa.viol + " → " + sb.viol + " (style=\"\" DOM " + na.attrs + " → " + nb.attrs + ")", na.console + "/" + nb.console, nb.info].join(" | "));
     } }
+  // Contrôle hash piégé (a11y KB-1) : une adresse hostile ne doit injecter aucun élément, et le lien d'évitement doit rester présent et fonctionnel.
+  let trap = 0;
+  for (const payload of ['"><b id=x>', 'x" onfocus="window.__x=1" autofocus x="', "<img id=x src=x>"]) {
+    const p = await br.newPage(); await p.goto(`http://${B}/`);
+    await p.evaluate(h => { location.hash = h }, "#/" + payload); await p.reload({ waitUntil: "networkidle0" }); await sleep(400);
+    const res = await p.evaluate(() => { const s = document.querySelector("a.skip[data-skip]"); if (s) s.click(); return { injected: document.querySelectorAll("#x").length + (window.__x ? 1 : 0), skip: !!s, focused: !!document.activeElement && document.activeElement.id === "view" } });
+    const ok = res.injected === 0 && res.skip && res.focused; if (!ok) trap++;
+    console.log(`hash piégé ${JSON.stringify(payload)} | #x=${res.injected} lien=${res.skip} focus=#view:${res.focused} | ${ok ? "OK" : "ÉCHEC"}`);
+    await p.close();
+  }
   await br.close(); keepOut = true; cleanup();
   console.log(`paires : ${n}, différentes : ${diff}, consoles non vides : ${dirty} ; captures dans ${out}`);
-  process.exit(diff || dirty ? 1 : 0);
+  process.exit(diff || dirty || trap ? 1 : 0);
 })().catch(e => { console.error(e); process.exitCode = 2; cleanup(); process.exit(2) });
