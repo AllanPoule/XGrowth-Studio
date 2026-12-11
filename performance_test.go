@@ -1753,11 +1753,12 @@ func TestPerfAutoAnalysisSkipsAccountWithoutNewPosts(t *testing.T) {
 // retentée une heure plus tard, sans rappeler l'IA à chaque passage.
 func TestPerfTransientAIFailureRetriedWithinHours(t *testing.T) {
 	// Parallèle : ce test simule 24 h minute par minute (1440 passages, chacun
-	// écrit le fichier d'état avec fsync) ; il est borné par les E/S, pas par le
+	// écrit le fichier d'état, sans fsync : Store.noFsync) ; il est borné par les E/S, pas par le
 	// CPU, et n'utilise ni variable d'environnement ni état global.
 	t.Parallel()
 	ctx := context.Background()
 	e := newEnv(t)
+	e.st.store.noFsync = true // simulation 24 h : le fsync n'est pas ce qu'on mesure
 	perfFixture(t, e, "main")
 	recentPerf(t, e, e.now.Add(-8*24*time.Hour))
 	e.tune(t, nil, func(s *Settings) { s.AutoPerfAnalysis = true })
@@ -1977,11 +1978,12 @@ func TestPerfNewAccountAnalyzedOnItsOwnConditions(t *testing.T) {
 // tomberait à 31 h). « second » est analysé une fois et son état ne bouge plus.
 func TestPerfPermanentFailureBackoffOver24h(t *testing.T) {
 	// Parallèle : ce test simule 24 h minute par minute (1440 passages, chacun
-	// écrit le fichier d'état avec fsync) ; il est borné par les E/S, pas par le
+	// écrit le fichier d'état, sans fsync : Store.noFsync) ; il est borné par les E/S, pas par le
 	// CPU, et n'utilise ni variable d'environnement ni état global.
 	t.Parallel()
 	ctx := context.Background()
 	e := newEnv(t)
+	e.st.store.noFsync = true // simulation 24 h : le fsync n'est pas ce qu'on mesure
 	addPerfAccount(t, e, "second")
 	perfFixture(t, e, "main")
 	perfFixture(t, e, "second")
@@ -2387,7 +2389,7 @@ func tickEveryMinute(e *env, d time.Duration) {
 //     appels par compte en 24 h (critère 3).
 func TestPerfDiskFailureDoesNotRecallAIEveryHour(t *testing.T) {
 	// Parallèle : ce test simule 24 h minute par minute (1440 passages, chacun
-	// écrit le fichier d'état avec fsync) ; il est borné par les E/S, pas par le
+	// écrit le fichier d'état, sans fsync : Store.noFsync) ; il est borné par les E/S, pas par le
 	// CPU, et n'utilise ni variable d'environnement ni état global.
 	t.Parallel()
 	for _, c := range []struct {
@@ -2401,6 +2403,7 @@ func TestPerfDiskFailureDoesNotRecallAIEveryHour(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 			e := perfThreeAccounts(t)
+			e.st.store.noFsync = true // simulation 24 h ; le chemin d'erreur (rename) reste réel
 			calls := perfCallsByAccount(e, c.fail)
 			restore := breakSave(t, e.st.store.path)
 			tickEveryMinute(e, 24*time.Hour)

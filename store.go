@@ -351,6 +351,15 @@ type Store struct {
 	mu      sync.Mutex
 	data    *Data
 	modTime time.Time
+	// noFsync saute le fsync des écritures de ce Store. Faux par défaut
+	// (durable) ; non exporté, aucune variable d'environnement ni drapeau :
+	// seuls des tests de simulation sur 24 h le posent.
+	noFsync bool
+}
+
+// writeFile écrit path comme writeFileDurable, sauf si noFsync est posé.
+func (s *Store) writeFile(path string, b []byte) error {
+	return writeFileAtomic(path, b, !s.noFsync)
 }
 
 func homeDir() string {
@@ -474,7 +483,7 @@ func (s *Store) save() error {
 	if err != nil {
 		return err
 	}
-	if err := writeFileDurable(s.path, b); err != nil {
+	if err := s.writeFile(s.path, b); err != nil {
 		return err
 	}
 	if st, err := os.Stat(s.path); err == nil {
