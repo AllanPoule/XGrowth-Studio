@@ -1664,7 +1664,7 @@ const wizard = {
       <p class="lead">XGrowth a détecté les IA disponibles sur ce serveur. Les CLI utilisent vos abonnements existants (Claude, ChatGPT) : rien à payer en plus.</p>
       ${providerCards(w.provider, "ob-")}
       <div class="row mt-16"><input aria-label="Modèle" id="obm" value="${esc(w.model)}" placeholder="Modèle (facultatif) — ${esc((P || []).find(p => p.id === w.provider)?.defaultModel || "")}" class="fx-1 w-auto">
-        <button class="btn" data-act="ob-test">${I.spark} Tester cette IA</button><button class="btn ghost sm" data-act="ob-redetect">${I.refresh}</button></div>
+        <button class="btn" data-act="ob-test">${I.spark} Tester cette IA</button><button class="btn ghost sm" data-act="ob-redetect" aria-label="Relancer la détection de l'IA" title="Relancer la détection de l'IA">${I.refresh.replace("<svg ", '<svg aria-hidden="true" ')}</button></div>
       <div id="obt">${w.test && w.test.provider === w.provider ? aiTestResult(w.test) : ""}</div>
       ${this.nav("Continuer", { skip: w.test?.ok ? "" : "Continuer sans tester" })}`;
   },
