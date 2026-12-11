@@ -105,10 +105,10 @@ let dirty = false;       // formulaire modifié et pas encore enregistré : pas 
 document.addEventListener("input", e => { if (e.target.closest("#view")) dirty = true });
 
 const PROVIDER_STYLE = {
-  "claude-code": { bg: "linear-gradient(135deg,#d97757,#b4532a)", l: "CC" },
-  codex: { bg: "linear-gradient(135deg,#10a37f,#0b7a5f)", l: "AI" },
-  gemini: { bg: "linear-gradient(135deg,#4285f4,#9b72cb)", l: "G" },
-  anthropic: { bg: "linear-gradient(135deg,#8b5cf6,#3b82f6)", l: "API" },
+  "claude-code": { c: "p-claude-code", l: "CC" },
+  codex: { c: "p-codex", l: "AI" },
+  gemini: { c: "p-gemini", l: "G" },
+  anthropic: { c: "p-anthropic", l: "API" },
 };
 
 // ------------------------------------------------------------------ API
@@ -934,10 +934,10 @@ function providerCards(selected, prefix = "") {
     const st = PROVIDER_STYLE[p.id] || {};
     const status = p.available ? `<span class="pill ok">${p.kind === "cli" ? "Installé" : "Configuré"}</span>` : `<span class="pill">${p.kind === "cli" ? "Non installé" : "Clé absente"}</span>`;
     return `<button class="pcard ${p.id === selected ? "on" : ""} ${p.available ? "" : "na"}" data-act="${prefix}pick" data-p="${p.id}">
-      <span class="check">${I.check}</span><div class="logo" style="background:${st.bg}">${st.l}</div>
+      <span class="check">${I.check}</span><div class="logo ${st.c || ""}">${st.l}</div>
       <h3>${esc(p.name)}</h3><div class="small muted">${esc(p.vendor)} · ${p.kind === "cli" ? "CLI locale" : "API"}${p.experimental ? " · expérimental" : ""}</div>
-      <div class="row" style="margin-top:10px">${status}${p.version ? `<span class="small faint">${esc(p.version.slice(0, 28))}</span>` : ""}</div>
-      <p class="small muted" style="margin:10px 0 0">${esc(p.hint)}</p></button>`;
+      <div class="row mt-10">${status}${p.version ? `<span class="small faint">${esc(p.version.slice(0, 28))}</span>` : ""}</div>
+      <p class="small muted m-10-b0">${esc(p.hint)}</p></button>`;
   }).join("")}</div>`;
 }
 
@@ -1020,14 +1020,14 @@ function feedbackList() {
   const body = l => l.source === "edit" && l.before
     ? `<div class="fb-diff"><div><span class="small faint">IA</span> ${esc(l.before)}</div><div><span class="small faint">Vous</span> ${esc(l.after)}</div></div>`
     : `<div>${esc(l.text)}</div>`;
-  return `<h3 style="margin-top:18px">Vos derniers retours</h3><div class="fb-list">${shown.map(l => `<div class="fb ${l.ignored ? "off" : ""}">
+  return `<h3 class="mt-18">Vos derniers retours</h3><div class="fb-list">${shown.map(l => `<div class="fb ${l.ignored ? "off" : ""}">
     <div class="fb-head"><span class="pill ${l.source === "edit" ? "accent" : ""}">${FB_SOURCE[l.source || ""]}</span>
       <span class="small muted">${fmtDate(l.createdAt, { dateStyle: "short" })} · ${l.account ? "@" + esc(handleOf(l.account)) : "tous les comptes"}${l.postId ? ` · post ${esc(l.postId)}` : ""}${l.synthesizedAt ? " · synthétisé" : ""}</span>
       <span class="spacer"></span><button class="btn ghost sm" data-act="unlearn" data-id="${l.id}" title="Supprimer ce retour" aria-label="Supprimer ce retour">✕</button></div>
     ${body(l)}
-    <div class="row" style="margin-top:8px"><select data-fb-cat="${l.id}" style="width:auto" aria-label="Catégorie du retour"><option value="">Sans catégorie</option>${Object.entries(cats).map(([k, v]) => `<option value="${k}" ${l.category === k ? "selected" : ""}>${esc(v)}</option>`).join("")}</select>
+    <div class="row mt-8"><select class="w-auto" data-fb-cat="${l.id}" aria-label="Catégorie du retour"><option value="">Sans catégorie</option>${Object.entries(cats).map(([k, v]) => `<option value="${k}" ${l.category === k ? "selected" : ""}>${esc(v)}</option>`).join("")}</select>
       <label class="toggle small"><input type="checkbox" data-act="fb-ignore" data-id="${l.id}" ${l.ignored ? "checked" : ""}><span class="sw"></span>Ne pas apprendre</label></div></div>`).join("")}</div>
-    ${ls.length > shown.length ? `<button class="btn ghost sm" style="margin-top:8px" data-act="fb-all">Voir les ${ls.length} retours</button>` : ""}`;
+    ${ls.length > shown.length ? `<button class="btn ghost sm mt-8" data-act="fb-all">Voir les ${ls.length} retours</button>` : ""}`;
 }
 
 function rulesBlock() {
@@ -1046,11 +1046,11 @@ function rulesBlock() {
   const cmp = r => { const c = (rv.compare || {})[r.id]; return c ? `<details class="tune"><summary>Avant / après (${c.days} jours)</summary><div class="hint">Avant le ${esc(fmtDate(c.at, day))} : ${esc(grp(c.before))}<br>Après (${c.afterDays} jour${c.afterDays > 1 ? "s" : ""}) : ${esc(grp(c.after))}<br>${esc(c.note)}</div></details>` : ""; };
   // échéance de réexamen : signalée une fois passée, la règle reste en place
   const review = r => r.status !== "accepted" || !r.reviewAt ? "" : `<div class="hint">${due.has(r.id) ? `<span class="pill warn">À réexaminer</span> échéance du ${esc(fmtDate(r.reviewAt, day))} dépassée, la règle reste en place. ` : `Réexamen le ${esc(fmtDate(r.reviewAt, day))}. `}
-      <input type="number" min="1" max="730" value="${r.reviewDays || S.settings.ruleReviewDays || 90}" data-default="${r.reviewDays || S.settings.ruleReviewDays || 90}" data-review-days="${esc(r.id)}" style="width:70px" aria-label="Jours avant réexamen"> j
+      <input type="number" min="1" max="730" value="${r.reviewDays || S.settings.ruleReviewDays || 90}" data-default="${r.reviewDays || S.settings.ruleReviewDays || 90}" class="w-70" data-review-days="${esc(r.id)}" aria-label="Jours avant réexamen"> j
       <button class="btn sm ghost" data-act="rule-review" data-id="${esc(r.id)}">${due.has(r.id) ? "Réexaminée, la garder" : "Régler"}</button></div>`;
-  const row = r => `<tr><td class="small muted" style="width:90px">${scope(r)}</td>
+  const row = r => `<tr><td class="small muted w-90">${scope(r)}</td>
     <td>${r.status === "proposed" ? `<input data-rule="${esc(r.id)}" value="${esc(r.text)}" aria-label="Texte de la règle">` : esc(r.text)}${perf(r)}${r.rationale ? `<div class="hint">${esc(r.rationale)}</div>` : ""}${review(r)}${examples(r)}${r.status === "accepted" ? cmp(r) : ""}</td>
-    <td style="width:1%;white-space:nowrap"><span class="pill ${RULE_STATUS[r.status][1]}">${RULE_STATUS[r.status][0]}</span>
+    <td class="w-1pc nowrap"><span class="pill ${RULE_STATUS[r.status][1]}">${RULE_STATUS[r.status][0]}</span>
       ${r.status === "proposed" ? `<button class="btn sm primary" data-act="rule-accept" data-id="${esc(r.id)}">Accepter</button><button class="btn sm ghost" data-act="rule-refuse" data-id="${esc(r.id)}">Refuser</button>`
         : r.status === "accepted" ? `<button class="btn sm ghost" data-act="rule-revoke" data-id="${esc(r.id)}">Retirer</button>`
         : r.status === "revoked" ? `<button class="btn sm ghost" data-act="rule-accept" data-id="${esc(r.id)}">Remettre</button>` : ""}</td></tr>`;
@@ -1060,20 +1060,20 @@ function rulesBlock() {
       <button class="btn sm ghost" data-act="rule-merge" data-ids="${esc(m.ids.join(","))}">Fusionner (garder la première)</button></div>`).join("");
   const conflicts = (rv.contradictions || []).map(c => `<div class="hint"><span class="pill warn">Contradiction possible</span> « ${txt(c.ids[0])} » et « ${txt(c.ids[1])} » (${esc(c.reason)}). À vous de trancher : retirez ou reformulez l'une des deux.</div>`).join("");
   const dueN = (rv.due || []).length;
-  return `<h3 style="margin-top:22px">Règles apprises</h3>
+  return `<h3 class="mt-22">Règles apprises</h3>
     ${dueN ? `<p class="hint"><span class="pill warn">${dueN} règle${dueN > 1 ? "s" : ""} à réexaminer</span> Rien n'est désactivé automatiquement.</p>` : ""}
-    ${dups || conflicts ? `<div class="card" style="margin:8px 0">${dups}${conflicts}<p class="small muted" style="margin:6px 0 0">Ce sont des propositions : rien ne change sans votre clic.</p></div>` : ""}
-    <p class="small muted" style="margin-top:0">L'IA relit vos retours (rejets, réécritures, leçons) et les résultats de vos posts publiés, et en tire des règles d'écriture. Une règle en place guide chaque demande ; une règle refusée ou retirée n'est jamais reproposée.</p>
+    ${dups || conflicts ? `<div class="card my-8">${dups}${conflicts}<p class="small muted m-6-b0">Ce sont des propositions : rien ne change sans votre clic.</p></div>` : ""}
+    <p class="small muted mt-0">L'IA relit vos retours (rejets, réécritures, leçons) et les résultats de vos posts publiés, et en tire des règles d'écriture. Une règle en place guide chaque demande ; une règle refusée ou retirée n'est jamais reproposée.</p>
     <div class="row"><label class="toggle"><input type="checkbox" data-setting="rulesAutoAccept" ${S.settings.rulesAutoAccept ? "checked" : ""}><span class="sw"></span>Appliquer d'office les règles proposées</label>
       <label class="toggle"><input type="checkbox" data-setting="autoSynthesis" ${S.settings.autoSynthesis ? "checked" : ""}><span class="sw"></span>Synthèse chaque semaine</label>
-      <label class="small muted" style="display:flex;align-items:center;gap:6px">Réexamen des règles (jours)<input type="number" min="1" max="730" value="${S.settings.ruleReviewDays || 90}" data-setting="ruleReviewDays" style="width:70px"></label>
+      <label class="small muted lbl-flex">Réexamen des règles (jours)<input type="number" min="1" max="730" value="${S.settings.ruleReviewDays || 90}" class="w-70" data-setting="ruleReviewDays"></label>
       <span class="spacer"></span><span class="small muted">${pending} retour${pending > 1 ? "s" : ""} à synthétiser</span>
       <button class="btn sm" data-act="synthesize" ${pending < 2 ? "disabled title=\"2 retours au moins\"" : ""}>${I.spark} Synthétiser maintenant</button></div>
-    <div class="row" style="margin-top:8px"><label class="toggle"><input type="checkbox" data-setting="autoPerfAnalysis" ${S.settings.autoPerfAnalysis ? "checked" : ""}><span class="sw"></span>Analyse hebdomadaire des performances</label>
+    <div class="row mt-8"><label class="toggle"><input type="checkbox" data-setting="autoPerfAnalysis" ${S.settings.autoPerfAnalysis ? "checked" : ""}><span class="sw"></span>Analyse hebdomadaire des performances</label>
       <span class="spacer"></span><span class="small muted">Les règles de performance restent à valider.</span>
       <button class="btn sm" data-act="perf-analyze">${I.spark} Analyser les performances</button></div>
-    ${live.length ? `<table style="margin-top:12px">${live.map(row).join("")}</table>` : `<p class="hint">Aucune règle apprise pour l'instant.</p>`}
-    ${old.length ? `<details class="tune" style="margin-top:10px"><summary>Règles refusées ou retirées (${old.length})</summary><table>${old.map(row).join("")}</table></details>` : ""}`;
+    ${live.length ? `<table class="mt-12">${live.map(row).join("")}</table>` : `<p class="hint">Aucune règle apprise pour l'instant.</p>`}
+    ${old.length ? `<details class="tune mt-10"><summary>Règles refusées ou retirées (${old.length})</summary><table>${old.map(row).join("")}</table></details>` : ""}`;
 }
 
 // bilan de POST /api/rules/analyze : nombre de règles proposées, suivi de
@@ -1092,24 +1092,24 @@ function vSettings(v) {
   const s = S.settings, sel = S.ai?.provider;
   v.innerHTML = `<div class="head"><div><h1>Réglages</h1><p>Votre IA, vos comptes X et vos garde-fous.</p></div><a class="small faint" href="${SOURCE_URL}/blob/main/CHANGELOG.md" target="_blank" rel="noopener" title="Voir les nouveautés">V${esc(S.version)} · Nouveautés</a></div>
     <h2>Intelligence artificielle</h2>
-    <div class="card"><p class="muted small" style="margin-top:0">XGrowth utilise les IA déjà installées sur le serveur : votre abonnement Claude via Claude Code, votre compte ChatGPT via Codex, ou l'API. Elles tournent sans aucun outil : elles écrivent, rien d'autre.</p>
+    <div class="card"><p class="muted small mt-0">XGrowth utilise les IA déjà installées sur le serveur : votre abonnement Claude via Claude Code, votre compte ChatGPT via Codex, ou l'API. Elles tournent sans aucun outil : elles écrivent, rien d'autre.</p>
       ${providerCards(sel)}
-      <div class="grid" style="margin-top:14px"><div><label class="l">Modèle (vide = défaut du fournisseur)</label><input id="model" value="${esc(S.ai?.model || "")}" placeholder="${esc((P || []).find(p => p.id === sel)?.defaultModel || "")}"></div>
+      <div class="grid mt-14"><div><label class="l">Modèle (vide = défaut du fournisseur)</label><input id="model" value="${esc(S.ai?.model || "")}" placeholder="${esc((P || []).find(p => p.id === sel)?.defaultModel || "")}"></div>
       ${sel === "anthropic" ? `<div><label class="l">Effort</label><select id="effort">${["low", "medium", "high", "xhigh", "max"].map(x => `<option ${s.effort === x ? "selected" : ""}>${x}</option>`).join("")}</select></div>` : ""}</div>
-      <div class="row" style="margin-top:14px"><button class="btn" data-act="ai-test">${I.spark} Tester</button><button class="btn primary" data-act="ai-save">Enregistrer</button><button class="btn ghost sm" data-act="ai-refresh">${I.refresh} Détecter à nouveau</button></div>
+      <div class="row mt-14"><button class="btn" data-act="ai-test">${I.spark} Tester</button><button class="btn primary" data-act="ai-save">Enregistrer</button><button class="btn ghost sm" data-act="ai-refresh">${I.refresh} Détecter à nouveau</button></div>
       <div id="ai-out"></div></div>
     <h2>Comptes X</h2>${S.accounts.map(accountForm).join("")}
-    <div class="card"><div class="row between"><div><h3>Ajouter un compte</h3><p class="small muted" style="margin:0">L'assistant vous guide : connexion à X, voix, rythme.</p></div><button class="btn" data-act="wizard-account">Ajouter</button></div></div>
-    <div class="card"><div class="row between"><div><h3>Ajouter un compte LinkedIn</h3><p class="small muted" style="margin:0">Une ligne éditoriale par compte (perso, kinflux, allan-drdrt). Publication par l'API officielle (après « Se connecter »), à la main ou en simulation.</p></div><button class="btn" data-act="add-linkedin">Ajouter</button></div></div>
+    <div class="card"><div class="row between"><div><h3>Ajouter un compte</h3><p class="small muted m-0">L'assistant vous guide : connexion à X, voix, rythme.</p></div><button class="btn" data-act="wizard-account">Ajouter</button></div></div>
+    <div class="card"><div class="row between"><div><h3>Ajouter un compte LinkedIn</h3><p class="small muted m-0">Une ligne éditoriale par compte (perso, kinflux, allan-drdrt). Publication par l'API officielle (après « Se connecter »), à la main ou en simulation.</p></div><button class="btn" data-act="add-linkedin">Ajouter</button></div></div>
     <h2>Affiner l'IA</h2>
-    <div class="card" id="tune-common"><p class="small muted" style="margin-top:0">Valable pour tous les comptes. Chaque compte peut remplacer ces réglages (Comptes X › Modifier › Affiner l'IA pour ce compte).</p>
+    <div class="card" id="tune-common"><p class="small muted mt-0">Valable pour tous les comptes. Chaque compte peut remplacer ces réglages (Comptes X › Modifier › Affiner l'IA pour ce compte).</p>
       <label class="l" for="rules">Règles d'écriture communes</label><textarea id="rules" rows="4" placeholder="Une règle par ligne. Ex. : N'invente jamais un chiffre.">${esc((s.rules || []).join("\n"))}</textarea>
       <div class="hint">Ajoutées à chaque demande, avec les règles apprises en place. Les consignes propres à un compte restent dans sa fiche.</div>
-      <h3 style="margin-top:22px">Consignes par demande</h3><p class="small muted" style="margin-top:0">Vide : la consigne par défaut, affichée en grisé.</p>
+      <h3 class="mt-22">Consignes par demande</h3><p class="small muted mt-0">Vide : la consigne par défaut, affichée en grisé.</p>
       ${promptsFields(s.prompts, k => S.defaults?.prompts?.[k], "gp-")}
-      <h3 style="margin-top:22px">Types de posts</h3><p class="small muted" style="margin-top:0">Chaque brouillon relève d'un type ; l'IA privilégie le type le plus en retard sur sa part visée (30 derniers jours).</p>
+      <h3 class="mt-22">Types de posts</h3><p class="small muted mt-0">Chaque brouillon relève d'un type ; l'IA privilégie le type le plus en retard sur sa part visée (30 derniers jours).</p>
       ${typesEditor(s.postTypes, "Aucun type commun : l'IA écrit sans type, sauf pour les comptes qui ont les leurs.")}
-      <div class="row" style="margin-top:14px"><span class="spacer"></span><button class="btn primary" data-act="tune-save">Enregistrer</button></div></div>
+      <div class="row mt-14"><span class="spacer"></span><button class="btn primary" data-act="tune-save">Enregistrer</button></div></div>
     ${sourcesCommon()}
     <h2>Garde-fous</h2>
     <div class="card"><div class="grid"><div><label class="l">Écart minimal entre deux posts</label><select id="gap">${[15, 30, 60, 120, 180, 240].map(m => `<option value="${m}" ${s.minGapMinutes === m ? "selected" : ""}>${m < 60 ? m + " min" : m / 60 + " h"}</option>`).join("")}</select></div>
@@ -1117,14 +1117,14 @@ function vSettings(v) {
       <div><label class="l">Contenus triés par passage</label><input id="maxi" type="number" value="${s.maxItemsPerRun}"></div></div>
       <label class="l">Concurrents jamais nommés</label><input id="comp" value="${esc((s.competitors || []).join(", "))}" placeholder="Acme, Globex"><div class="hint">Un post qui en nomme un est bloqué à la validation et juste avant l'envoi.</div>
       <label class="l">Expressions interdites</label><input id="ban" value="${esc((s.bannedPhrases || []).join(", "))}" placeholder="révolutionnaire, game changer">
-      <div class="row" style="margin-top:14px"><span class="spacer"></span><button class="btn primary" data-act="guards-save">Enregistrer</button></div></div>
+      <div class="row mt-14"><span class="spacer"></span><button class="btn primary" data-act="guards-save">Enregistrer</button></div></div>
     <h2>Vos retours et règles apprises</h2>
-    <div class="card"><p class="small muted" style="margin-top:0">Relus par l'IA avant chaque rédaction. Vos corrections à la main, demandes de réécriture et motifs de rejet arrivent ici d'eux-mêmes ; vous pouvez aussi noter une leçon.</p>
-      <div class="row"><select id="la" aria-label="Compte concerné par la leçon" style="width:auto"><option value="">Tous les comptes</option>${S.accounts.map(a => `<option value="${esc(a.name)}">@${esc(a.handle || a.name)}</option>`).join("")}</select><input id="lt" placeholder="Ex. : jamais de question rhétorique en accroche" style="flex:1;width:auto"><button class="btn" data-act="learn">Ajouter</button></div>
+    <div class="card"><p class="small muted mt-0">Relus par l'IA avant chaque rédaction. Vos corrections à la main, demandes de réécriture et motifs de rejet arrivent ici d'eux-mêmes ; vous pouvez aussi noter une leçon.</p>
+      <div class="row"><select id="la" class="w-auto" aria-label="Compte concerné par la leçon"><option value="">Tous les comptes</option>${S.accounts.map(a => `<option value="${esc(a.name)}">@${esc(a.handle || a.name)}</option>`).join("")}</select><input id="lt" class="fx-1 w-auto" placeholder="Ex. : jamais de question rhétorique en accroche"><button class="btn" data-act="learn">Ajouter</button></div>
       ${feedbackList()}
       ${rulesBlock()}</div>
     <h2>Journal</h2>
-    <div class="card" style="padding:6px 8px;max-height:320px;overflow:auto"><table>${(S.log || []).slice().reverse().map(e => `<tr><td class="small muted" style="white-space:nowrap">${fmtDate(e.at, { dateStyle: "short", timeStyle: "short" })}</td><td><span class="pill ${e.level === "error" ? "bad" : ""}">${e.level}</span></td><td class="small">${esc(e.message)}</td></tr>`).join("") || `<tr><td class="muted">Rien pour l'instant.</td></tr>`}</table></div>`;
+    <div class="card log-box"><table>${(S.log || []).slice().reverse().map(e => `<tr><td class="small muted nowrap">${fmtDate(e.at, { dateStyle: "short", timeStyle: "short" })}</td><td><span class="pill ${e.level === "error" ? "bad" : ""}">${e.level}</span></td><td class="small">${esc(e.message)}</td></tr>`).join("") || `<tr><td class="muted">Rien pour l'instant.</td></tr>`}</table></div>`;
   $$("[data-setting]", v).forEach(i => i.onchange = () => run(null, () => api("/api/settings", { [i.dataset.setting]: i.type === "number" ? Number(i.value) : i.checked }), "Réglage enregistré"));
   $$("[data-fb-cat]", v).forEach(sel => sel.onchange = () => run(null, () => api(`/api/learnings/${sel.dataset.fbCat}`, { category: sel.value }), "Catégorie enregistrée"));
   $$("[data-timing-mode]", v).forEach(sel => sel.onchange = () => {
