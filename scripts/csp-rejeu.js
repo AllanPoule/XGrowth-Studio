@@ -85,6 +85,9 @@ const WIZ = [
   ["assistant-5", "home", {}, [], wz(5, 'wizard.w.watch=[{kind:"user",value:"source_fictive"},{kind:"search",value:"requête fictive"}];')],
   ["assistant-6", "home", {}, [], wz(6, 'wizard.w.saved={handle:"fictif"};wizard.w.drafts=[' + FAKEPOST + '];')],
 ];
+const LIBAN = st => "S.accounts.find(a=>a.name==='demoli').backend='linkedin';S.linkedin=" + (st ? "{accounts:{demoli:{state:'" + st + "',daysLeft:3}}}" : "{accounts:{}}") + ";render()";
+// Gabarits li-* : api() simulée (réponses fictives, aucune requête), clic réel sur le bouton du premier post LinkedIn, attente du rendu.
+const LIACT = (act, vide) => "api=async p=>(" + JSON.stringify(vide ? { hooks: [], text: "Version fictive.", changes: [], chars: 10, hookChars: 5, tics: [], suggestions: [] } : { hooks: ["Accroche fictive un", "Accroche fictive deux"], text: "Version fictive proposée.\nSeconde ligne.", changes: ["Changement fictif un", "Changement fictif deux"], chars: 321, hookChars: 42, tics: [{ severity: "haute", rule: "Règle fictive", excerpt: "extrait fictif" }], suggestions: [{ area: "Zone fictive", advice: "Conseil fictif" }] }) + ");document.querySelector('[data-act=\"" + act + "\"]').click();new Promise(r=>setTimeout(r,500))";
 const STATES = [
   ["home", "home", {}], ["queue", "queue", {}], ["queue-details", "queue", {}, OPEN], ["queue-validate-at", "queue", {}, AT],
   ["queue-demoli", "queue", { acc: "demoli" }, OPEN], ["calendar", "calendar", {}], ["published", "published", {}], ["watch", "watch", {}],
@@ -97,6 +100,15 @@ const STATES = [
   ["compte", "settings", {}, [['[data-act="acc-toggle"]', true], ["details.tune > summary", true]]],
   // Assistant de démarrage (overlay) : une capture par étape (1 IA, 2 compte X sous ses 4 variantes, 3 voix, 4 rythme, 5 veille, 6 premier post), états fictifs posés dans wizard.w.
   ...WIZ,
+  // Lot 11 : écran d'entrée (connexion, création du mot de passe : le serveur de rejeu est lancé avec --no-auth, les écrans sont donc rendus par appel direct de renderLogin()/renderSetup()), bannière LinkedIn (3 états posés dans S.linkedin), formulaire de campagne ouvert et nouvelle campagne, types de posts (Réglages et formulaire de compte), file de publication, calendrier, gabarits li-hooks / li-humanize / li-audit (api() simulée dans la page, puis clic réel sur le bouton).
+  ["entree-connexion", "home", {}, [], ["renderLogin()"]], ["entree-creation", "home", {}, [], ["renderSetup()"]],
+  ["li-bandeau-deconnecte", "home", {}, [], [LIBAN(null)]], ["li-bandeau-expire", "home", {}, [], [LIBAN("expired")]], ["li-bandeau-expire-bientot", "home", {}, [], [LIBAN("expiring")]],
+  ["campagne-ouverte", "comments", { cf: "todo" }, [[".camp summary", true]]], ["campagne-nouvelle", "comments", { cf: "todo" }, [['[data-act="camp-new"]', true]]],
+  ["types-reglages", "settings", {}], ["types-compte", "settings", {}, [['[data-act="acc-toggle"]', true]]], ["types-reglages-remplis", "settings", {}, [], ['S.settings.postTypes=[{key:"astuce",label:"Astuce fictive",goal:"Confiance",share:60,prompt:"Consigne fictive."},{key:"coulisses",label:"Coulisses fictives",goal:"Proximité",share:40,prompt:"Autre consigne."}];render()']],
+  ["compose-types-remplis", "compose", {}, [], ['S.settings.postTypes=[{key:"astuce",label:"Astuce fictive",goal:"Confiance",share:60,prompt:"Consigne fictive."},{key:"coulisses",label:"Coulisses fictives",goal:"Proximité",share:40,prompt:"Autre consigne."}];render()']], ["compose-types-vides", "compose", {}],
+  ["queue-filtre-ligne", "queue", { acc: "demoli", lineFilter: "perso" }, OPEN], ["calendar-filtre-ligne", "calendar", { acc: "demoli", lineFilter: "perso" }],
+  ["li-accroches", "queue", { acc: "demoli" }, OPEN, [LIACT("li-hooks")]], ["li-humanizer", "queue", { acc: "demoli" }, OPEN, [LIACT("li-humanize")]], ["li-audit", "queue", { acc: "demoli" }, OPEN, [LIACT("li-audit")]],
+  ["li-humanizer-sans-changement", "queue", { acc: "demoli" }, OPEN, [LIACT("li-humanize", true)]], ["li-audit-sans-suggestion", "queue", { acc: "demoli" }, OPEN, [LIACT("li-audit", true)]],
   // Vue Reddit : fils à trier et gardés (cartes d'éléments), brouillons en cours (réchauffement, r/daddit), publiées (lien du fil + lien de la réponse). rdAcc fixe le compte.
   ["reddit-fils", "reddit", { rdAcc: "demo", rdf: "items" }], ["reddit-brouillons", "reddit", { rdAcc: "demo", rdf: "drafts" }], ["reddit-publiees", "reddit", { rdAcc: "demo", rdf: "done" }],
 ];
@@ -206,6 +218,29 @@ async function launch(bin, port) { // serveur local sur données fictives jetabl
     });
     if (res) trap++;
     console.log(`assistant piégé (modèle, profil, handle, cible) | éléments/attributs injectés=${res} | ${res ? "ÉCHEC" : "OK"}`);
+    await p.close();
+  }
+  // Lot 11 : adresse piégée dans le formulaire de campagne (id, nom, compte, notes, douleurs), les types de posts, les accroches / version / suggestions li-* (api simulée) et la bannière LinkedIn. Rien ne doit devenir élément ni attribut.
+  {
+    const p = await br.newPage(); await p.goto(`http://${B}/`);
+    await p.evaluate(() => { localStorage.clear(); location.hash = "#/queue" }); await p.reload({ waitUntil: "networkidle0" }); await sleep(400);
+    const res = await p.evaluate(async () => {
+      const T = '"><img id=x src=x onerror="window.__x=1"> \'onfocus=\'window.__x=1\' x=\'';
+      const count = () => document.querySelectorAll("#x, [onfocus], [onerror]").length + (window.__x ? 1 : 0);
+      let bad = 0;
+      document.body.insertAdjacentHTML("beforeend", "<div id=zone>" + campaignForm({ id: T, name: T, account: T, notes: T, hours: T, pains: [{ id: T, text: T, searches: [T], solution: T, verifiedOn: T }] }) + campaignForm(null) + typesEditor([{ key: T, label: T, goal: T, share: 1, prompt: T }], "Vide fictif") + "</div>");
+      bad += count(); document.getElementById("zone").remove();
+      S.accounts.push({ name: T, displayName: T, handle: T, platform: "linkedin", backend: "linkedin" }); S.linkedin = { accounts: {} };
+      document.body.insertAdjacentHTML("beforeend", "<div id=zone>" + liBanner() + "</div>"); bad += count(); document.getElementById("zone").remove(); S.accounts.pop();
+      api = async () => ({ hooks: [T], text: T, changes: [T], chars: 1, hookChars: 1, tics: [], suggestions: [{ area: T, advice: T }] });
+      document.body.insertAdjacentHTML("beforeend", `<div id=zone><div data-li-out="${esc(T)}"></div></div>`);
+      for (const act of ["li-hooks", "li-humanize", "li-audit"]) {
+        document.body.insertAdjacentHTML("beforeend", `<button id=zb data-act="${act}" data-id="${esc(T)}"></button>`); document.getElementById("zb").click(); await new Promise(r => setTimeout(r, 400)); document.getElementById("zb").remove(); bad += count();
+      }
+      return bad;
+    });
+    if (res) trap++;
+    console.log(`lot 11 piégé (campagne, types, bannière LinkedIn, li-accroches/humanizer/audit) | éléments/attributs injectés=${res} | ${res ? "ÉCHEC" : "OK"}`);
     await p.close();
   }
   await br.close(); keepOut = true; cleanup();
