@@ -338,8 +338,29 @@ function counts() {
   return { queue: q, watch: w, comments: cm, replies: rp, reddit: rd, inbox: ib, control: S.control?.attention || 0 };
 }
 
+// Focus conservé à travers un re-rendu complet de #root (WCAG 2.4.3). Jamais sur un champ de saisie (curseur, sélection).
+const FOCUS_ATTRS = ["data-act", "data-f", "data-id", "data-go", "data-p", "data-m", "data-i", "data-k", "data-n", "href", "name", "aria-label"];
+let lastRoute;
+function focusSnap() {
+  const el = document.activeElement, root = $("#root");
+  if (!el || !root || el === root || !root.contains(el) || el.matches("textarea,input:not([type=checkbox],[type=radio])")) return null;
+  const sel = el.id ? "#" + CSS.escape(el.id) : el.tagName.toLowerCase() + FOCUS_ATTRS.filter(a => el.hasAttribute(a)).map(a => `[${a}="${CSS.escape(el.getAttribute(a))}"]`).join("");
+  return { sel, idx: [...root.querySelectorAll(sel)].indexOf(el) };
+}
+function focusRestore(snap, routeChanged) {
+  const opt = { preventScroll: true }, h1 = $("#view h1") || $("#obv h1");
+  if (routeChanged && h1) { h1.tabIndex = -1; h1.focus(opt); return }
+  if (!snap) return;
+  const el = snap.idx >= 0 && $$(snap.sel, $("#root"))[snap.idx];
+  const t = el || $("#view") || $("#obv h1");
+  if (t) { if (!t.matches("a,button,select,input,[tabindex]")) t.tabIndex = -1; t.focus(opt) }
+}
+
 function render() {
   if (!S) return;
+  // sortie de l'assistant : lastRoute est encore indéfini, mais le focus doit atterrir sur le h1 de la vue d'arrivée
+  const snap = focusSnap(), r0 = route(), routeChanged = (lastRoute !== undefined && r0 !== lastRoute) || !!$("#root .ob");
+  lastRoute = r0;
   restoreEdits();
   dirty = false;
   const r = route(), c = counts();
@@ -369,6 +390,7 @@ function render() {
   const views = { home: vHome, queue: vQueue, compose: vCompose, calendar: vCalendar, watch: vWatch, published: vPublished, settings: vSettings, comments: vComments, inbox: vInbox, replies: vReplies, reddit: vReddit, control: vControl };
   (views[r] || vHome)($("#view"));
   $("#view").insertAdjacentHTML("afterbegin", liBanner());
+  focusRestore(snap, routeChanged);
 }
 
 // ------------------------------------------------------------------ composants
@@ -1611,12 +1633,15 @@ const wizard = {
   },
   steps: ["Bienvenue", "IA", "Compte X", "Voix", "Rythme", "Veille", "Premier post"],
   render() {
-    const w = this.w, st = this.steps;
+    const snap = focusSnap(), w = this.w, st = this.steps;
+    // run() a désactivé le bouton focalisé : le focus est retombé sur BODY, on le pose sur le h1 de l'étape
+    const lost = !snap && !!$("#root .ob") && (!document.activeElement || document.activeElement === document.body);
     const first = w.addOnly ? 2 : 0;
     $("#root").innerHTML = `<div class="overlay"><div class="ob">
       <div class="ob-top"><span class="mark">${I.logo}</span><span class="brandword">XGrowth<span class="brand-sub">STUDIO</span></span><div class="steps">${st.slice(first).map((_, i) => `<i class="${i + first === w.step ? "on" : i + first < w.step ? "done" : ""}"></i>`).join("")}</div></div>
       <div id="obv"></div></div></div>`;
     this["s" + w.step]($("#obv"));
+    focusRestore(snap, lost);
   },
   nav(nextLabel = "Continuer", opts = {}) {
     const first = this.w.addOnly ? 2 : 0;
