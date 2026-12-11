@@ -348,7 +348,7 @@ function focusSnap() {
   return { sel, idx: [...root.querySelectorAll(sel)].indexOf(el) };
 }
 function focusRestore(snap, routeChanged) {
-  const opt = { preventScroll: true }, h1 = $("#view h1");
+  const opt = { preventScroll: true }, h1 = $("#view h1") || $("#obv h1");
   if (routeChanged && h1) { h1.tabIndex = -1; h1.focus(opt); return }
   if (!snap) return;
   const el = snap.idx >= 0 && $$(snap.sel, $("#root"))[snap.idx];
@@ -358,7 +358,8 @@ function focusRestore(snap, routeChanged) {
 
 function render() {
   if (!S) return;
-  const snap = focusSnap(), r0 = route(), routeChanged = lastRoute !== undefined && r0 !== lastRoute;
+  // sortie de l'assistant : lastRoute est encore indéfini, mais le focus doit atterrir sur le h1 de la vue d'arrivée
+  const snap = focusSnap(), r0 = route(), routeChanged = (lastRoute !== undefined && r0 !== lastRoute) || !!$("#root .ob");
   lastRoute = r0;
   restoreEdits();
   dirty = false;
@@ -1633,12 +1634,14 @@ const wizard = {
   steps: ["Bienvenue", "IA", "Compte X", "Voix", "Rythme", "Veille", "Premier post"],
   render() {
     const snap = focusSnap(), w = this.w, st = this.steps;
+    // run() a désactivé le bouton focalisé : le focus est retombé sur BODY, on le pose sur le h1 de l'étape
+    const lost = !snap && !!$("#root .ob") && (!document.activeElement || document.activeElement === document.body);
     const first = w.addOnly ? 2 : 0;
     $("#root").innerHTML = `<div class="overlay"><div class="ob">
       <div class="ob-top"><span class="mark">${I.logo}</span><span class="brandword">XGrowth<span class="brand-sub">STUDIO</span></span><div class="steps">${st.slice(first).map((_, i) => `<i class="${i + first === w.step ? "on" : i + first < w.step ? "done" : ""}"></i>`).join("")}</div></div>
       <div id="obv"></div></div></div>`;
     this["s" + w.step]($("#obv"));
-    focusRestore(snap, false);
+    focusRestore(snap, lost);
   },
   nav(nextLabel = "Continuer", opts = {}) {
     const first = this.w.addOnly ? 2 : 0;
