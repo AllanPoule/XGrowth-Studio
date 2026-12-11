@@ -68,7 +68,7 @@ Une vue par lot, chacune dans une PR légère (relecture + tests, Lighthouse acc
 | 4 | `vControl` + `vHome` (`519-578`) — **fait** (10/12/2026) | 8 (9) | 5 règles (`.my-8`, `.mt-4`, `.mt-8-b0`, `.card.bd-bad`, `a.a-block`) |
 | 5 | `vQueue`, `vCompose`, `ideaBank` (`715-764`) — **fait** (10/12/2026) | 8 (9) | 0 (classes des lots 2 et 3 réutilisées) |
 | 6 | `vWatch` + `vPublished` (`796-908`) — **fait** (10/12/2026) | 11 (15) | 7 règles (`.minw-180`, `a.rm-x`, `.m-hint`, `.card.tbl-wrap`, `.chart-bars`, `.nowrap`) |
-| 7 | `vSettings` + `providerCards` + `rulesBlock`, `feedbackList` (`909-1114`) ; inclut le seul style dynamique | 30 (37) | ~25 lignes |
+| 7 | `vSettings` + `providerCards` + `rulesBlock`, `feedbackList` (`932-942`, `1016-1081`, `1091-1135` après recompte) — **fait** (11/12/2026) ; inclut le seul style dynamique (logo fournisseur, 4 classes `.p-*`) | 29 (36) | 12 règles (4 `.p-*`, `.m-10-b0`, `.m-6-b0`, `.mt-14`, `.mt-22`, `.w-90`, `.w-1pc`, `.lbl-flex`, `.card.log-box`) |
 | 8 | `accountForm`, `linkedinAccountForm`, `readAccountForm`, `sourcesBox`, `sourcesCommon` (`1116-1522`) | 25 (29) | ~20 lignes |
 | 9 | Assistant (`wizard`, `1601-1790`) | 10 (12) | ~10 lignes |
 | 10 | Reddit (`1797-1885`) | 9 (9) | ~10 lignes |
@@ -102,13 +102,14 @@ Décision de Louis : **A**, le 10/12/2026 (lot 1 = `vInbox`, avec création du b
 | 4 `vControl` + `vHome` | fait (10/12/2026) | 115 → 107 lignes, 137 → 128 attributs (0 sur les lignes 519-582 ; 8 lignes, 9 attributs retirés) | 107 lignes (128 attributs), lots 5 à 12 |
 | 5 `vQueue` + `vCompose` + `ideaBank` | fait (10/12/2026) | 107 → 99 lignes, 128 → 119 attributs (0 sur les lignes 715-764 ; 8 lignes, 9 attributs retirés) | 99 lignes (119 attributs), lots 6 à 12 |
 | 6 `vWatch` + `vPublished` | fait (10/12/2026) | 99 → 88 lignes, 119 → 104 attributs (0 sur les lignes 796-908 ; 11 lignes, 15 attributs retirés) | 88 lignes (104 attributs), lots 7 à 12 |
+| 7 `vSettings` + `providerCards` + `rulesBlock` + `feedbackList` | fait (11/12/2026) | 88 → 59 lignes, 104 → 68 attributs (0 sur les 4 fonctions ; 29 lignes, 36 attributs retirés) | 59 lignes (68 attributs), lots 8 à 12 |
 
-Deux décomptes, à ne pas confondre (valeurs sur `main` après le lot 5) :
+Deux décomptes, à ne pas confondre (valeurs sur `main` après le lot 7) :
 
 | Commande | Ce qu'elle compte | Valeur |
 |---|---|---|
-| `grep -c 'style="' web/app.js` | lignes contenant au moins un `style="` | 99 |
-| `grep -o 'style="' web/app.js \| wc -l` | attributs `style="` | 119 |
+| `grep -c 'style="' web/app.js` | lignes contenant au moins un `style="` | 59 |
+| `grep -o 'style="' web/app.js \| wc -l` | attributs `style="` | 68 |
 
 Les colonnes « lignes (attributs) » du §5 suivent cette règle ; le total de départ était 162 lignes (186 attributs).
 
@@ -147,6 +148,14 @@ Remarques du lot 5 :
 - Aucune règle CSS ajoutée : `.w-150`, `.fx-1`, `.w-auto`, `.mt-8`, `.mt-10`, `.mt-12` et `.m-0` existent déjà (lots 2 et 3).
 - Règle `brand.css`, par élément : `input`/`select` (`.w-150`, `.w-auto`, `.fx-1 w-auto`) : `brand.css:159` ne redéfinit que `background`, `border-color`, `border-radius`, `padding`, `font-size`, `min-height`, jamais `width` ni `flex` ; `app.css:75` pose `input,textarea,select{width:100%}` (0,0,1), battu par une classe (0,1,0). `label.small.muted` (`.fx-1`) et `b` (`.fx-1`) : aucune règle dans `brand.css`. `.row` (`.mt-8`, `.mt-10`) : seule `.head:not(.home-head) .row` en mobile, étrangère. `p.small.muted` (`.m-0`) : aucune marge dans `brand.css`. `details.tune` (`.mt-12`) : `app.css:255` ne pose ni marge haute ni largeur ; `.idea .small{margin-top:4px}` (0,2,0) vise d'autres éléments.
 - `scripts/csp-rejeu.js` : ce que le script versionné couvre et ne couvre pas pour ce lot. Il rend l'accueil, la file, le calendrier, les performances, les commentaires et les réponses avec ses données fictives, mais il n'a aucune donnée de contrôle et ne rend que la branche VIDE de la banque d'idées ; les vues Contrôle, Créer et banque d'idées peuplée n'y sont donc pas prouvées. Ces branches sont rejouées par le relecteur avec un script indépendant (fixture peuplée), pas par le script versionné.
+
+Remarques du lot 7 :
+
+- Plage recomptée sur `main` (fd2993f) : la plage « 909-1114 » du plan était périmée. Les 4 fonctions sont `providerCards` (932-942), `feedbackList` (1016-1031), `rulesBlock` (1033-1081) et `vSettings` (1091-1135) : 29 lignes, 36 attributs `style="`, tous retirés. Total `app.js` 88 → 59 lignes, 104 → 68 attributs. Tous les `esc()` sont conservés (5 + 28 + 9 = 42 avant et après). Hors lot : la ligne 1001 (`typesEditor`, un `style="margin-top:8px"`) ne fait partie d'aucune de ces 4 fonctions, elle reste pour un lot suivant.
+- Style dynamique : `PROVIDER_STYLE` porte désormais une classe (`c: "p-claude-code"` etc., table FERMÉE) au lieu de `bg`, et le logo s'écrit `<div class="logo ${st.c || ""}">`. Aucune donnée n'entre dans un nom de classe ; un fournisseur hors table n'a pas de classe (même rendu qu'avant : `background:undefined` était invalide, donc aucun fond). Les 4 dégradés sont repris à l'identique dans `.p-claude-code`, `.p-codex`, `.p-gemini`, `.p-anthropic` (`app.css`).
+- Classes réutilisées : `.mt-0`, `.mt-8`, `.mt-10`, `.mt-12`, `.mt-18`, `.m-0`, `.my-8`, `.w-auto`, `.w-70`, `.fx-1`, `.nowrap`. Nouvelles (bloc « lot 7 » en fin d'`app.css`) : `.p-*` ×4, `.m-10-b0`, `.m-6-b0`, `.mt-14`, `.mt-22`, `.w-90`, `.w-1pc`, `.lbl-flex`, `.card.log-box`.
+- Règle `brand.css`, par élément : `.pcard .logo` (`brand.css:219`) ne pose que `border-radius`, jamais de fond : `.p-*` (0,1,0) n'a pas de concurrent. `.card` (`my-8`, `log-box`) : `brand.css:131` pose `padding:22px` (0,1,0), battu par `.card.log-box` (0,2,0) ; aucune marge sur `.card` (la règle `.card+.card` ne concerne pas ces cartes, précédées d'un `p`/`h3`). `h3` (`.mt-22`, `.mt-18`) : `brand.css:102` ne règle ni marge ni largeur ; `app.css:49` `h3{margin:0 0 4px}` (0,0,1) garde la marge basse. `table`, `td` (`.w-90`, `.w-1pc`, `.nowrap`, `.mt-12`) : `brand.css:211/213` ne touchent ni `width` ni `white-space` ni marge. `input`/`select` (`.w-70`, `.w-auto`, `.fx-1`) : `brand.css:159` ne redéfinit pas `width`/`flex` ; `app.css:75` `width:100%` (0,0,1) est battu. `label` (`.lbl-flex`) : seule `label.l` existe dans `brand.css:166`, étrangère (le label n'a pas la classe `l`). `.row`, `.grid`, `details.tune`, `p.small.muted` : aucune marge dans `brand.css` (`.grid,.grid2…{gap}` seulement).
+- `scripts/csp-rejeu.js` : seul `STATES` change, ajout de l'état `settings` (Réglages). Limite : les données fictives n'ont ni retour, ni règle, ni entrée de journal : seules les branches VIDES de la liste des retours, des règles apprises (« Aucune règle apprise pour l'instant. ») et du journal sont rendues par le script versionné ; les fournisseurs sont ceux détectés sur la machine. Les branches peuplées sont rejouées avec une copie hors dépôt du script (fixture enrichie), et le repli « fournisseur hors table » n'est pas rendu (le serveur ne renvoie que les 4 fournisseurs de la table).
 
 Remarques du lot 6 :
 

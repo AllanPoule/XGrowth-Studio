@@ -61,6 +61,7 @@ const STATES = [
   ["replies-reply-todo", "replies", { rmode: "reply", rf: "todo" }], ["replies-comment-todo", "replies", { rmode: "comment", rf: "todo" }],
   ["replies-done", "replies", { rmode: "reply", rf: "done" }], ["replies-out", "replies", { rmode: "reply", rf: "out" }],
   ["compose", "compose", {}], ["compose-demoli", "compose", { acc: "demoli" }], ["control", "control", {}],
+  ["settings", "settings", {}],
 ];
 const only = args.only ? new RegExp(args.only) : null;
 const STRICT = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'";

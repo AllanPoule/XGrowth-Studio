@@ -353,3 +353,16 @@ a.rm-x{margin-left:4px}
 .card.tbl-wrap{padding:6px 8px;overflow-x:auto}
 .chart-bars{width:100%;height:140px}
 .nowrap{white-space:nowrap}
+/* lot 7 : vSettings + providerCards + rulesBlock + feedbackList. Logos fournisseur : couleurs reprises à l'identique de l'ancien PROVIDER_STYLE.bg ; le nom de classe vient de la table fermée PROVIDER_STYLE, jamais d'une donnée (brand.css .pcard .logo ne pose que border-radius). Utilitaires (0,1,0) : ni brand.css ni app.css n'ont de règle concurrente sur margin/width/white-space de ces éléments (h3 (0,0,1), td, table, input). */
+.p-claude-code{background:linear-gradient(135deg,#d97757,#b4532a)}
+.p-codex{background:linear-gradient(135deg,#10a37f,#0b7a5f)}
+.p-gemini{background:linear-gradient(135deg,#4285f4,#9b72cb)}
+.p-anthropic{background:linear-gradient(135deg,#8b5cf6,#3b82f6)}
+.m-10-b0{margin:10px 0 0}
+.m-6-b0{margin:6px 0 0}
+.mt-14{margin-top:14px}
+.mt-22{margin-top:22px}
+.w-90{width:90px}
+.w-1pc{width:1%}
+.lbl-flex{display:flex;align-items:center;gap:6px}
+.card.log-box{padding:6px 8px;max-height:320px;overflow:auto}
