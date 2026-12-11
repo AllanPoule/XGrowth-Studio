@@ -138,7 +138,9 @@ async function launch(bin, port) { // serveur local sur données fictives jetabl
       if (!same) diff++; if (na.console || nb.console) dirty++;
       console.log([st[0], theme, na.sha + "/" + nb.sha + (same ? " IDENTIQUE" : " DIFFÉRENT"), sa.viol + " → " + sb.viol + " (style=\"\" DOM " + na.attrs + " → " + nb.attrs + ")", na.console + "/" + nb.console, nb.info].join(" | "));
     } }
-  // Contrôle hash piégé (a11y KB-1) : une adresse hostile ne doit injecter aucun élément, et le lien d'évitement doit rester présent et fonctionnel.
+  // Contrôle hash piégé (a11y KB-1) : garde de NON-RÉGRESSION. L'adresse piégée ne doit casser ni la page ni le lien d'évitement.
+  // L'injection de HTML est empêchée par esc() dans web/app.js (gabarit du lien d'évitement) ; elle n'est PAS démontrable en Chromium
+  // (le fragment est percent-encodé : " < > deviennent %22 %3C %3E). Ce contrôle ne détecte donc pas l'absence d'esc() : il passe aussi sans.
   let trap = 0;
   for (const payload of ['"><b id=x>', 'x" onfocus="window.__x=1" autofocus x="', "<img id=x src=x>"]) {
     const p = await br.newPage(); await p.goto(`http://${B}/`);
