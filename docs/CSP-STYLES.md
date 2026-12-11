@@ -69,7 +69,7 @@ Une vue par lot, chacune dans une PR légère (relecture + tests, Lighthouse acc
 | 5 | `vQueue`, `vCompose`, `ideaBank` (`715-764`) — **fait** (10/12/2026) | 8 (9) | 0 (classes des lots 2 et 3 réutilisées) |
 | 6 | `vWatch` + `vPublished` (`796-908`) — **fait** (10/12/2026) | 11 (15) | 7 règles (`.minw-180`, `a.rm-x`, `.m-hint`, `.card.tbl-wrap`, `.chart-bars`, `.nowrap`) |
 | 7 | `vSettings` + `providerCards` + `rulesBlock`, `feedbackList` (`932-942`, `1016-1081`, `1091-1135` après recompte) — **fait** (11/12/2026) ; inclut le seul style dynamique (logo fournisseur, 4 classes `.p-*`) | 29 (36) | 12 règles (4 `.p-*`, `.m-10-b0`, `.m-6-b0`, `.mt-14`, `.mt-22`, `.w-90`, `.w-1pc`, `.lbl-flex`, `.card.log-box`) |
-| 8 | `accountForm`, `linkedinAccountForm`, `readAccountForm`, `sourcesBox`, `sourcesCommon` (`1116-1522`) | 25 (29) | ~20 lignes |
+| 8 | `accountForm`, `linkedinAccountForm`, `readAccountForm`, `sourcesBox`, `sourcesCommon` (`1140-1510`) — **fait** (11/12/2026) | 20 (23) | 4 règles (`.mt-16`, `.mt-20`, `label.l.l-m0`, `.row.g-18`) |
 | 9 | Assistant (`wizard`, `1601-1790`) | 10 (12) | ~10 lignes |
 | 10 | Reddit (`1797-1885`) | 9 (9) | ~10 lignes |
 | 11 | Entrée et coque : `liBanner`, `authShell`, `renderSetup`, `renderLogin`, `campaignForm`, divers (`200-373`, `1973-2039`) | ~8 (~9) | ~5 lignes |
@@ -103,13 +103,14 @@ Décision de Louis : **A**, le 10/12/2026 (lot 1 = `vInbox`, avec création du b
 | 5 `vQueue` + `vCompose` + `ideaBank` | fait (10/12/2026) | 107 → 99 lignes, 128 → 119 attributs (0 sur les lignes 715-764 ; 8 lignes, 9 attributs retirés) | 99 lignes (119 attributs), lots 6 à 12 |
 | 6 `vWatch` + `vPublished` | fait (10/12/2026) | 99 → 88 lignes, 119 → 104 attributs (0 sur les lignes 796-908 ; 11 lignes, 15 attributs retirés) | 88 lignes (104 attributs), lots 7 à 12 |
 | 7 `vSettings` + `providerCards` + `rulesBlock` + `feedbackList` | fait (11/12/2026) | 88 → 59 lignes, 104 → 68 attributs (0 sur les 4 fonctions ; 29 lignes, 36 attributs retirés) | 59 lignes (68 attributs), lots 8 à 12 |
+| 8 formulaires de comptes (`accountForm`, `linkedinAccountForm`, `sourcesBox`, `sourcesCommon`) | fait (11/12/2026) | 59 → 39 lignes, 68 → 45 attributs (0 dans le périmètre ; 20 lignes, 23 attributs retirés) | 39 lignes (45 attributs), lots 9 à 12 |
 
-Deux décomptes, à ne pas confondre (valeurs sur `main` après le lot 7) :
+Deux décomptes, à ne pas confondre (valeurs sur `main` après le lot 7 ; après le lot 8 : 39 et 45) :
 
 | Commande | Ce qu'elle compte | Valeur |
 |---|---|---|
-| `grep -c 'style="' web/app.js` | lignes contenant au moins un `style="` | 59 |
-| `grep -o 'style="' web/app.js \| wc -l` | attributs `style="` | 68 |
+| `grep -c 'style="' web/app.js` | lignes contenant au moins un `style="` | 59 (39 après le lot 8) |
+| `grep -o 'style="' web/app.js \| wc -l` | attributs `style="` | 68 (45 après le lot 8) |
 
 Les colonnes « lignes (attributs) » du §5 suivent cette règle ; le total de départ était 162 lignes (186 attributs).
 
@@ -156,6 +157,14 @@ Remarques du lot 7 :
 - Classes réutilisées : `.mt-0`, `.mt-8`, `.mt-10`, `.mt-12`, `.mt-18`, `.m-0`, `.my-8`, `.w-auto`, `.w-70`, `.fx-1`, `.nowrap`. Nouvelles (bloc « lot 7 » en fin d'`app.css`) : `.p-*` ×4, `.m-10-b0`, `.m-6-b0`, `.mt-14`, `.mt-22`, `.w-90`, `.w-1pc`, `.lbl-flex`, `.card.log-box`.
 - Règle `brand.css`, par élément : `.pcard .logo` (`brand.css:219`) ne pose que `border-radius`, jamais de fond : `.p-*` (0,1,0) n'a pas de concurrent. `.card` (`my-8`, `log-box`) : `brand.css:131` pose `padding:22px` (0,1,0), battu par `.card.log-box` (0,2,0) ; aucune marge sur `.card` (la règle `.card+.card` ne concerne pas ces cartes, précédées d'un `p`/`h3`). `h3` (`.mt-22`, `.mt-18`) : `brand.css:102` ne règle ni marge ni largeur ; `app.css:49` `h3{margin:0 0 4px}` (0,0,1) garde la marge basse. `table`, `td` (`.w-90`, `.w-1pc`, `.nowrap`, `.mt-12`) : `brand.css:211/213` ne touchent ni `width` ni `white-space` ni marge. `input`/`select` (`.w-70`, `.w-auto`, `.fx-1`) : `brand.css:159` ne redéfinit pas `width`/`flex` ; `app.css:75` `width:100%` (0,0,1) est battu. `label` (`.lbl-flex`) : seule `label.l` existe dans `brand.css:166`, étrangère (le label n'a pas la classe `l`). `.row`, `.grid`, `details.tune`, `p.small.muted` : aucune marge dans `brand.css` (`.grid,.grid2…{gap}` seulement).
 - `scripts/csp-rejeu.js` : seul `STATES` change, ajout de l'état `settings` (Réglages). Limite : les données fictives n'ont ni retour, ni règle, ni entrée de journal : seules les branches VIDES de la liste des retours, des règles apprises (« Aucune règle apprise pour l'instant. ») et du journal sont rendues par le script versionné ; les fournisseurs sont ceux détectés sur la machine. Les branches peuplées sont rejouées avec une copie hors dépôt du script (fixture enrichie), et le repli « fournisseur hors table » n'est pas rendu (le serveur ne renvoie que les 4 fournisseurs de la table).
+
+Remarques du lot 8 :
+
+- Décompte : 23 attributs `style="` sur 20 lignes retirés (`accountForm`, `linkedinAccountForm`, `sourcesBox`, `sourcesCommon`, plus les deux `<span style="color:var(--bad)">` de `loadSources`, devenus `.txt-bad`). Total `app.js` 59 → 39 lignes, 68 → 45 attributs, 0 dans le périmètre. `readAccountForm` n'émet pas de HTML (vérifié). Les gabarits LinkedIn des actions `li-humanize` / `li-audit` (`app.js:~1315-1328`) sont des cartes de post, pas le formulaire de compte : hors lot, ils restent à rattacher à un lot voisin. `esc(` : 302 → 305 (+1 sur `data-p` de `providerCards`, +1 sur `<option value>` des fournisseurs de `accountForm`, +1 sur `data-primary`).
+- Classes réutilisées : `.mt-0`, `.mt-12`, `.mt-14`, `.mt-18`, `.txt-bad`. Nouvelles (bloc « lot 8 » en fin d'`app.css`) : `.mt-16`, `.mt-20`, `label.l.l-m0`, `.row.g-18`.
+- Règle `brand.css`, par élément : `brand.css` pose `label.l{margin-top:17px}` (0,1,1) : le `margin:0` du libellé « Voix » devient `label.l.l-m0` (0,2,1). `.row{gap}` (0,1,0) est battu par `.row.g-18` (0,2,0). `h3`, `label.toggle`, `details.tune`, `p.small.muted` : marges seules, aucune règle concurrente plus spécifique. Contrôlé par comparaison de `getComputedStyle` et de rectangles, pas seulement par lecture.
+- Échappement : `<option value="${p.id}">` (fournisseur d'IA du compte) et `data-primary="${w.id}"` étaient bruts ; un id de fournisseur simulé `x" data-evil="1" class="pwn" onmouseover=…` produisait 2 attributs injectés avant correction, 0 après. `esc()` appliqué aussi à `data-p` de `providerCards`.
+- `scripts/csp-rejeu.js` : la fixture du compte `demo` est enrichie (sources, veille, objectifs, exemples) et l'état `compte` ajouté (clic sur « Modifier » de chaque carte de compte, puis ouverture des blocs repliables) : 2 paires (clair, sombre) comparent des formulaires de compte X et LinkedIn ouverts.
 
 Remarques du lot 6 :
 

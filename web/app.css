@@ -366,3 +366,8 @@ a.rm-x{margin-left:4px}
 .w-1pc{width:1%}
 .lbl-flex{display:flex;align-items:center;gap:6px}
 .card.log-box{padding:6px 8px;max-height:320px;overflow:auto}
+/* lot 8 : formulaires de comptes (accountForm, linkedinAccountForm, sourcesBox, sourcesCommon). h3 (0,0,1) n'a que margin:0 0 4px ; label.l de brand.css (0,1,1) pose margin-top:17px : label.l.l-m0 (0,2,1) l'emporte pour le margin:0 d'origine. .row.g-18 (0,2,0) l'emporte sur .row{gap} (0,1,0). */
+.mt-16{margin-top:16px}
+.mt-20{margin-top:20px}
+label.l.l-m0{margin:0}
+.row.g-18{gap:18px}
