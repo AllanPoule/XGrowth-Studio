@@ -41,10 +41,20 @@ function writeFixture(dir) {
     post("p13", "demo", { kind: "reply", text: "Réponse X envoyée fictive.", status: "published", publishedAt: at(-1), targetText: "Post cible fictif.", campaignId: "c1", tweetId: "10013" }),
     post("p14", "demo", { kind: "reply", text: "Réponse X rejetée fictive.", status: "rejected", targetText: "Post cible fictif.", campaignId: "c1" }),
     post("p15", "demo", { kind: "reddit_reply", text: "Brouillon Reddit fictif.", targetText: "Titre du fil fictif", targetUrl: "https://reddit.test/r/demosub/1", reddit: { sub: "demosub", warmup: true }, rationale: "Raison fictive.", warnings: ["Avertissement fictif"] }),
+    // Post figé sur l'Accueil (.qtile.fixed : validé, ni glissable ni campagne) + réponse de campagne planifiée (figée aussi).
+    post("p16", "demo", { text: "Post validé fictif, figé dans la file.", status: "validated", scheduledAt: at(2), validatedBy: "Allan" }),
+    post("p17", "demo", { kind: "reply", text: "Réponse de campagne planifiée fictive.", status: "scheduled", scheduledAt: at(3), targetText: "Post cible fictif.", replyTo: "2001", campaignId: "c1" }),
+    // Contrôle : envoi incertain, retard X (compte actif), retard LinkedIn à publier à la main, retard sur compte en pause.
+    post("p18", "demo", { text: "Post fictif à l'envoi incertain.", status: "uncertain", updatedAt: at(-1), error: "Envoi interrompu fictif : vérifiez sur le compte." }),
+    post("p19", "demo", { text: "Post planifié fictif en retard.", status: "scheduled", scheduledAt: at(-1), error: "Erreur fictive d'envoi" }),
+    post("p20", "demoli", { text: "Post LinkedIn fictif à publier à la main, en retard.", line: "perso", status: "manual", scheduledAt: at(-1) }),
+    post("p21", "demopause", { text: "Post fictif en retard sur un compte en pause.", status: "scheduled", scheduledAt: at(-1) }),
   ];
+  const idea = (id, status, n) => Object.assign({ id, account: "demo", title: "Idée fictive " + n, angle: "Angle fictif " + n + ".", why: "Intérêt fictif " + n + ".", status, createdAt: at(-n) }, status === "proposed" ? {} : { decidedAt: at(-n + 1) }, status === "drafted" ? { postId: "p1" } : {});
+  const ideas = [idea("i1", "proposed", 5), idea("i2", "proposed", 4), idea("i3", "kept", 3), idea("i4", "drafted", 2), idea("i5", "dismissed", 1)];
   const data = { version: 3, settings: { effort: "medium", minGapMinutes: 60, triageMinScore: 6, maxItemsPerRun: 40, onboarded: true },
-    accounts: [acc("demo", { sources: { reddit: { subs: ["demosub"] } } }), acc("demoli", { platform: "linkedin", line: "perso", displayName: "Démo LinkedIn", weeklyCap: 3 })],
-    posts, items: [], campaigns: [{ id: "c1", account: "demo", name: "Campagne fictive", active: true, repliesPerDay: 10, gapMinutes: 15, authorCooldown: 7, searchesPerDay: 12, pains: [{ id: "pa1", text: "Douleur fictive", searches: ["requête fictive"], solution: "Solution fictive", verifiedOn: "démo" }], createdAt: at(-4), searchesDone: 0 }],
+    accounts: [acc("demo", { sources: { reddit: { subs: ["demosub"] } }, ideas: { enabled: true, perRequest: 3, themes: ["thème fictif"] } }), acc("demoli", { platform: "linkedin", line: "perso", displayName: "Démo LinkedIn", weeklyCap: 3 }), acc("demopause", { paused: true, pausedAt: at(-2) })],
+    posts, ideas, items: [], campaigns: [{ id: "c1", account: "demo", name: "Campagne fictive", active: true, repliesPerDay: 10, gapMinutes: 15, authorCooldown: 7, searchesPerDay: 12, pains: [{ id: "pa1", text: "Douleur fictive", searches: ["requête fictive"], solution: "Solution fictive", verifiedOn: "démo" }], createdAt: at(-4), searchesDone: 0 }],
     candidates: [], inbox: [], learnings: [], log: [], auth: {}, inboxState: {} };
   fs.mkdirSync(path.join(dir, "media"), { recursive: true, mode: 0o700 });
   fs.writeFileSync(path.join(dir, "data.json"), JSON.stringify(data), { mode: 0o600 });
