@@ -326,6 +326,8 @@ svg.ico-14-va2{width:14px;height:14px;vertical-align:-2px}
 .pre-wrap{white-space:pre-wrap}
 .tics{margin:6px 0 0 18px}
 .row.media-row{align-items:flex-start;gap:12px}
+/* a11y C-1 : icône du libellé « Visuel (facultatif) » de la vue Créer (sans classe, svg sans width/height = géante). Spécificité 0,2,2 ; brand.css n'a aucune règle sur ce libellé ni sur cette icône */
+.row > label.fx-1 > svg{width:16px;height:16px;vertical-align:-3px}
 .media-thumb{max-width:160px;max-height:160px;border-radius:8px;object-fit:cover}
 .fx-1{flex:1}
 .fx-1-min0{flex:1;min-width:0}
