@@ -43,7 +43,13 @@ func backupKeep() int {
 
 // writeFileDurable écrit path de façon atomique et durable : fichier
 // temporaire (0600), fsync du fichier, renommage, puis fsync du dossier.
-func writeFileDurable(path string, b []byte) error {
+func writeFileDurable(path string, b []byte) error { return writeFileAtomic(path, b, true) }
+
+// writeFileAtomic est writeFileDurable avec un fsync optionnel. Le chemin
+// d'erreur est identique ; seul le fsync (fichier et dossier) est sauté quand
+// sync est faux. Seul un Store dont noFsync a été posé par du code de test
+// passe false : aucun réglage de production n'y mène.
+func writeFileAtomic(path string, b []byte, sync bool) error {
 	tmp := path + ".tmp"
 	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
 	if err != nil {
@@ -59,10 +65,12 @@ func writeFileDurable(path string, b []byte) error {
 		os.Remove(tmp)
 		return err
 	}
-	if err := f.Sync(); err != nil {
-		f.Close()
-		os.Remove(tmp)
-		return err
+	if sync {
+		if err := f.Sync(); err != nil {
+			f.Close()
+			os.Remove(tmp)
+			return err
+		}
 	}
 	if err := f.Close(); err != nil {
 		os.Remove(tmp)
@@ -71,6 +79,9 @@ func writeFileDurable(path string, b []byte) error {
 	if err := os.Rename(tmp, path); err != nil {
 		os.Remove(tmp)
 		return err
+	}
+	if !sync {
+		return nil
 	}
 	return syncDir(filepath.Dir(path))
 }

@@ -153,7 +153,7 @@ func (s *Studio) recordLoop(name string, at time.Time) {
 	loops[name] = loopPass{At: at.UTC(), EverySec: int(every / time.Second)}
 	b, err := json.Marshal(loopFile{Loops: loops})
 	if err == nil {
-		err = writeFileDurable(s.loopsPath(), b)
+		err = s.store.writeFile(s.loopsPath(), b)
 	}
 	if err != nil {
 		s.logf("dernier passage du planificateur : échec de l'enregistrement")

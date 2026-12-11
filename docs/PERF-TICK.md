@@ -46,3 +46,23 @@ Total 5 763 Tick (1 442 + 1 441 + 2 880). Ces durées dépendent de la machine e
 **B. Grouper les 2 écritures scheduler.json de `recordLoop`** (en une seule, ou différées). Gain : 1 écriture durable de moins sur 3, ~3,7 ms (**~−19 %**) ; en y ajoutant 10 `Snapshot` ramenés à 1, ~4,5 ms de plus (**~−23 %**). Risque : fenêtre de perte plus large pour l'heure des passages ; l'envoi sur X doit rester écrit avant tout nouvel envoi. Invariant à préserver dans `Store.Update` : **la mémoire est conservée si l'écriture échoue** (`store.go:527-528`, `s.data = work; return s.save()` : permutation puis écriture, comportement A5 voulu ; ce n'est pas un write-then-swap). Toute sonde de panne disque (`SaveFailing` de la règle d'équipe, absente du code actuel) ne doit pas être affaiblie ; partager un `Snapshot` impose une copie profonde.
 
 Recommandation : A seule atteint l'essentiel du gain sans toucher à la durabilité ; B est un chantier de production à relire séparément.
+
+## 4. Piste A implémentée : `Store.noFsync` (résultat mesuré)
+
+Réglage **non exporté** `Store.noFsync` (faux par défaut = durable). Il n'existe ni variable d'environnement ni drapeau : seuls les trois tests 24 h le positionnent (`e.st.store.noFsync = true`). `Store.save` et `recordLoop` passent par `Store.writeFile` → `writeFileAtomic(path, b, sync)` ; `writeFileDurable` reste le wrapper `sync=true` (sauvegardes quotidiennes, tests de `backup_durable_test.go` inchangés). Le chemin d'erreur est identique (ouverture, écriture, chmod, rename) : seuls `f.Sync()` et `syncDir` sont sautés. L'invariant « mémoire conservée si l'écriture échoue » (`Store.Update`) n'est pas touché. Tests : `TestStoreFsyncActiveByDefault`, `TestStoreNoFsyncWritesAndFailsLikeDurable`.
+
+Mesures, machine à 4 cœurs **très chargée par d'autres missions** (load 7 à 18 pendant les passages : bruit fort). Binaires de test compilés une fois (`go test -c`), exécutés l'un après l'autre :
+
+| Test (seul, `-test.run`) | Avant | Après |
+|---|---|---|
+| `TestPerfPermanentFailureBackoffOver24h` | 40,1 s (passage dédié) ; 48,4 / 48,9 / 88,1 s (en parallèle) | 10,6 s ; 30,6 / 25,3 / 52,1 s |
+| `TestPerfDiskFailureDoesNotRecallAIEveryHour` (2 sous-tests) | 30,8 s et 32,3 s | 16,0 s et 17,5 s |
+| `TestPerfTransientAIFailureRetriedWithinHours` | 29,3 s | 30,7 s (**aucun gain**) |
+
+`Transient` ne gagne rien : son profil CPU (après) montre 58 % dans `Store.Snapshot` (`json.Unmarshal`), seulement ~18 % en `writeFile` ; elle est bornée par le CPU, pas par le fsync. Le gain de la piste A est donc réel pour 2 tests sur 3 ; la piste B (réduire les `Snapshot`) serait nécessaire pour le troisième.
+
+`go test -count=1 ./...` (3 passages, médiane, load 12 à 18 : non concluant) :
+- avant : 115,2 s ; 83,7 s ; 73,7 s → médiane 83,7 s
+- après : 84,5 s ; 104,8 s ; 107,5 s → médiane 104,8 s
+
+La variation de charge (5 à 6 fois les cœurs) dépasse l'écart attendu : **aucun gain mesurable de la suite complète n'est démontré** ; la suite est bornée par le test `Transient` (CPU) en parallèle. Couverture : 85,0 % avant et après. `go vet ./...` propre, `go test -race .` vert (349,8 s).
