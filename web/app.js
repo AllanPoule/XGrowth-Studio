@@ -379,7 +379,7 @@ function render() {
         <span class="dot ${pinfo && !pinfo.available ? "off" : ""}"></span>
         <span><b>${esc(providerName(prov))}</b><small>${S.ai?.model ? esc(S.ai.model) : "IA du studio"}</small></span>
       </button>
-      <div class="sidefoot"><button class="btn ghost sm" data-act="theme" title="Thème : ${THEME_LABEL[themePref()]}" aria-label="Thème : ${THEME_LABEL[themePref()]}">${themeIcon()}</button><a class="btn ghost sm" href="${SOURCE_URL}" target="_blank" rel="noopener" title="Code source (AGPL-3.0)">Code source</a><span class="spacer"></span><button class="btn ghost sm" data-act="logout" title="Se déconnecter">${I.out}</button></div>
+      <div class="sidefoot"><button class="btn ghost sm" data-act="theme" title="Thème : ${THEME_LABEL[themePref()]}" aria-label="Thème : ${THEME_LABEL[themePref()]}">${themeIcon()}</button><a class="btn ghost sm" href="${SOURCE_URL}" target="_blank" rel="noopener" title="Code source (AGPL-3.0)">Code source</a><span class="spacer"></span><button class="btn ghost sm" data-act="logout" title="Se déconnecter" aria-label="Se déconnecter">${I.out}</button></div>
     </aside>
     <div>
       <div class="mtop"><span class="mark">${I.logo}</span><span class="brandword">XGrowth<span class="brand-sub">STUDIO</span></span><span class="spacer"></span>${S.accounts.length > 1 ? ctxSelect(true, "ctx-acc-m") : ""}<button class="btn ghost sm" data-go="settings">${esc(providerName(prov))}</button></div>
@@ -1670,7 +1670,7 @@ const wizard = {
   },
   s2(v) {
     const w = this.w;
-    const m = (id, t, d, badge) => `<button class="pcard ${w.method === id ? "on" : ""}" data-act="ob-method" data-m="${id}"><span class="check">${I.check}</span><h3>${t} ${badge || ""}</h3><p class="small muted m-6-b0">${d}</p></button>`;
+    const m = (id, t, d, badge) => `<button class="pcard ${w.method === id ? "on" : ""}" data-act="ob-method" data-m="${id}"><span class="check">${I.check}</span><h2 class="h-sub">${t} ${badge || ""}</h2><p class="small muted m-6-b0">${d}</p></button>`;
     v.innerHTML = `<h1>Connectez votre compte X</h1><p class="lead">Choisissez comment XGrowth publie pour vous.</p>
       <div class="prov">${m("agentx", "Session X (AgentX)", "Le plus complet : publication, visuels, veille, signets. Utilise les cookies de votre navigateur.", '<span class="pill accent">Recommandé</span>')}
         ${m("xapi", "API X officielle", "Jeton OAuth 2.0. Lecture et recherche payantes côté X, pas de visuels.")}
@@ -1678,7 +1678,7 @@ const wizard = {
       <div id="obx" class="mt-18"></div>${this.nav("Continuer", { disabled: !w.profile && w.method !== "dryrun" && w.method !== "xapi" })}`;
     const x = $("#obx");
     if (w.method === "agentx") {
-      x.innerHTML = w.profile ? this.profileCard() : `<div class="card"><h3>Récupérer vos cookies X</h3>
+      x.innerHTML = w.profile ? this.profileCard() : `<div class="card"><h2 class="h-sub">Récupérer vos cookies X</h2>
         <ol class="how"><li>Ouvrez <a href="https://x.com" target="_blank" rel="noopener">x.com</a>, connecté au compte à utiliser.</li><li>Outils de développement (⌥⌘I ou F12) → <b>Application</b> → <b>Cookies</b> → <code>https://x.com</code>.</li><li>Copiez les valeurs de <code>auth_token</code> et <code>ct0</code> ci-dessous.</li></ol>
         <div class="grid"><div><label class="l">auth_token</label><input aria-label="auth_token" id="oat" type="password" autocomplete="off" spellcheck="false"></div><div><label class="l">ct0</label><input aria-label="ct0" id="oct" type="password" autocomplete="off" spellcheck="false"></div></div>
         <div class="notice mt-14">${I.alert}<div>Ces cookies donnent un accès complet à votre compte : ils restent sur ce serveur (fichier lisible par lui seul) et ne sont jamais renvoyés au navigateur. L'automatisation par session web n'est pas autorisée par les conditions de X : un risque de suspension existe.</div></div>
