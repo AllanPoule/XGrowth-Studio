@@ -1752,6 +1752,10 @@ func TestPerfAutoAnalysisSkipsAccountWithoutNewPosts(t *testing.T) {
 // Défaut A3 de l'audit : après une panne passagère, l'analyse automatique est
 // retentée une heure plus tard, sans rappeler l'IA à chaque passage.
 func TestPerfTransientAIFailureRetriedWithinHours(t *testing.T) {
+	// Parallèle : ce test simule 24 h minute par minute (1440 passages, chacun
+	// écrit le fichier d'état avec fsync) ; il est borné par les E/S, pas par le
+	// CPU, et n'utilise ni variable d'environnement ni état global.
+	t.Parallel()
 	ctx := context.Background()
 	e := newEnv(t)
 	perfFixture(t, e, "main")
@@ -1972,6 +1976,10 @@ func TestPerfNewAccountAnalyzedOnItsOwnConditions(t *testing.T) {
 // l'attente croissante : à 0, 1, 3, 7 et 15 h, soit 5 appels (le suivant
 // tomberait à 31 h). « second » est analysé une fois et son état ne bouge plus.
 func TestPerfPermanentFailureBackoffOver24h(t *testing.T) {
+	// Parallèle : ce test simule 24 h minute par minute (1440 passages, chacun
+	// écrit le fichier d'état avec fsync) ; il est borné par les E/S, pas par le
+	// CPU, et n'utilise ni variable d'environnement ni état global.
+	t.Parallel()
 	ctx := context.Background()
 	e := newEnv(t)
 	addPerfAccount(t, e, "second")
@@ -2378,6 +2386,10 @@ func tickEveryMinute(e *env, d time.Duration) {
 //   - IA en panne : l'attente croissante (perfRetryDelay) tient, au plus 5
 //     appels par compte en 24 h (critère 3).
 func TestPerfDiskFailureDoesNotRecallAIEveryHour(t *testing.T) {
+	// Parallèle : ce test simule 24 h minute par minute (1440 passages, chacun
+	// écrit le fichier d'état avec fsync) ; il est borné par les E/S, pas par le
+	// CPU, et n'utilise ni variable d'environnement ni état global.
+	t.Parallel()
 	for _, c := range []struct {
 		name string
 		fail error
@@ -2387,6 +2399,7 @@ func TestPerfDiskFailureDoesNotRecallAIEveryHour(t *testing.T) {
 		{"IA en panne (429)", errors.New("HTTP 429 (fictif)"), 5},
 	} {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			e := perfThreeAccounts(t)
 			calls := perfCallsByAccount(e, c.fail)
 			restore := breakSave(t, e.st.store.path)
