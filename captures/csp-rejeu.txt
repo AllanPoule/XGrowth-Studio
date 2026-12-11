@@ -1,0 +1,83 @@
+état | thème | captures A/B (sha256) | violations CSP stricte A → B | console A/B (mode normal)
+home | light | 5452af7b34ce4663/5452af7b34ce4663 IDENTIQUE | 0 → 0 (style="" DOM 0 → 0) | 0/0 | light/rgb(243, 245, 241)/cartes=3/h1=Bonsoir 👋
+home | dark | e7446123bf3420b0/e7446123bf3420b0 IDENTIQUE | 0 → 0 (style="" DOM 0 → 0) | 0/0 | dark/rgb(11, 16, 21)/cartes=3/h1=Bonsoir 👋
+queue | light | 80e1c5924b40a799/80e1c5924b40a799 IDENTIQUE | 0 → 0 (style="" DOM 5 → 5) | 0/0 | light/rgb(243, 245, 241)/cartes=5/h1=À valider
+queue | dark | df2154fe0898600b/df2154fe0898600b IDENTIQUE | 0 → 0 (style="" DOM 5 → 5) | 0/0 | dark/rgb(11, 16, 21)/cartes=5/h1=À valider
+queue-details | light | b8145fcbfb5901a7/b8145fcbfb5901a7 IDENTIQUE | 0 → 0 (style="" DOM 5 → 5) | 0/0 | light/rgb(243, 245, 241)/cartes=5/h1=À valider
+queue-details | dark | eed444ac6ff24ff8/eed444ac6ff24ff8 IDENTIQUE | 0 → 0 (style="" DOM 5 → 5) | 0/0 | dark/rgb(11, 16, 21)/cartes=5/h1=À valider
+queue-validate-at | light | 3564c9fb2b5b4e1e/3564c9fb2b5b4e1e IDENTIQUE | 0 → 0 (style="" DOM 5 → 5) | 0/0 | light/rgb(243, 245, 241)/cartes=5/h1=À valider
+queue-validate-at | dark | 0bd4d1b48673dbef/0bd4d1b48673dbef IDENTIQUE | 0 → 0 (style="" DOM 5 → 5) | 0/0 | dark/rgb(11, 16, 21)/cartes=5/h1=À valider
+queue-demoli | light | 8fd2bc909d141cc2/8fd2bc909d141cc2 IDENTIQUE | 0 → 0 (style="" DOM 2 → 2) | 0/0 | light/rgb(243, 245, 241)/cartes=2/h1=À valider
+queue-demoli | dark | c6ce99379c994d48/c6ce99379c994d48 IDENTIQUE | 0 → 0 (style="" DOM 2 → 2) | 0/0 | dark/rgb(11, 16, 21)/cartes=2/h1=À valider
+calendar | light | 1dc008cc2030de6a/1dc008cc2030de6a IDENTIQUE | 0 → 0 (style="" DOM 0 → 0) | 0/0 | light/rgb(243, 245, 241)/cartes=4/h1=Calendrier
+calendar | dark | 915e25ec97efd9ee/915e25ec97efd9ee IDENTIQUE | 0 → 0 (style="" DOM 0 → 0) | 0/0 | dark/rgb(11, 16, 21)/cartes=4/h1=Calendrier
+published | light | d33f6d25ff2b9e51/d33f6d25ff2b9e51 IDENTIQUE | 0 → 0 (style="" DOM 0 → 0) | 0/0 | light/rgb(243, 245, 241)/cartes=1/h1=Performances
+published | dark | 80d5cdd0077cebcd/80d5cdd0077cebcd IDENTIQUE | 0 → 0 (style="" DOM 0 → 0) | 0/0 | dark/rgb(11, 16, 21)/cartes=1/h1=Performances
+watch | light | 46c481351dc653f1/46c481351dc653f1 IDENTIQUE | 0 → 0 (style="" DOM 0 → 0) | 0/0 | light/rgb(243, 245, 241)/cartes=0/h1=Veille 2 nouveaux
+watch | dark | 23c5a2c8c0f87280/23c5a2c8c0f87280 IDENTIQUE | 0 → 0 (style="" DOM 0 → 0) | 0/0 | dark/rgb(11, 16, 21)/cartes=0/h1=Veille
+comments-todo | light | 3c1a348aea1d6b8d/3c1a348aea1d6b8d IDENTIQUE | 0 → 0 (style="" DOM 1 → 1) | 0/0 | light/rgb(243, 245, 241)/cartes=1/h1=Commentaires
+comments-todo | dark | 129d6149d65e6fa4/129d6149d65e6fa4 IDENTIQUE | 0 → 0 (style="" DOM 1 → 1) | 0/0 | dark/rgb(11, 16, 21)/cartes=1/h1=Commentaires
+comments-sent | light | 9b8dd059fe40b6a4/9b8dd059fe40b6a4 IDENTIQUE | 0 → 0 (style="" DOM 0 → 0) | 0/0 | light/rgb(243, 245, 241)/cartes=2/h1=Commentaires
+comments-sent | dark | 649fff27a8b5aa44/649fff27a8b5aa44 IDENTIQUE | 0 → 0 (style="" DOM 0 → 0) | 0/0 | dark/rgb(11, 16, 21)/cartes=2/h1=Commentaires
+comments-out | light | 99a59bbea4bd01dd/99a59bbea4bd01dd IDENTIQUE | 0 → 0 (style="" DOM 0 → 0) | 0/0 | light/rgb(243, 245, 241)/cartes=1/h1=Commentaires
+comments-out | dark | f179c45aded594ac/f179c45aded594ac IDENTIQUE | 0 → 0 (style="" DOM 0 → 0) | 0/0 | dark/rgb(11, 16, 21)/cartes=1/h1=Commentaires
+replies-reply-todo | light | 46d487afa3d3f6c5/46d487afa3d3f6c5 IDENTIQUE | 0 → 0 (style="" DOM 2 → 2) | 0/0 | light/rgb(243, 245, 241)/cartes=2/h1=Réponses LinkedIn
+replies-reply-todo | dark | 95ece0fa31805ee2/95ece0fa31805ee2 IDENTIQUE | 0 → 0 (style="" DOM 2 → 2) | 0/0 | dark/rgb(11, 16, 21)/cartes=2/h1=Réponses LinkedIn
+replies-comment-todo | light | 00695cd2ebb6ff81/00695cd2ebb6ff81 IDENTIQUE | 0 → 0 (style="" DOM 2 → 2) | 0/0 | light/rgb(243, 245, 241)/cartes=2/h1=Réponses LinkedIn
+replies-comment-todo | dark | 020d27dd542f7f43/020d27dd542f7f43 IDENTIQUE | 0 → 0 (style="" DOM 2 → 2) | 0/0 | dark/rgb(11, 16, 21)/cartes=2/h1=Réponses LinkedIn
+replies-done | light | 6a70d8dab6cf78c6/6a70d8dab6cf78c6 IDENTIQUE | 0 → 0 (style="" DOM 0 → 0) | 0/0 | light/rgb(243, 245, 241)/cartes=1/h1=Réponses LinkedIn
+replies-done | dark | 40b16f58072f77e2/40b16f58072f77e2 IDENTIQUE | 0 → 0 (style="" DOM 0 → 0) | 0/0 | dark/rgb(11, 16, 21)/cartes=1/h1=Réponses LinkedIn
+replies-out | light | 77d4270e8c1b2d17/77d4270e8c1b2d17 IDENTIQUE | 0 → 0 (style="" DOM 0 → 0) | 0/0 | light/rgb(243, 245, 241)/cartes=1/h1=Réponses LinkedIn
+replies-out | dark | bb525b9698495f23/bb525b9698495f23 IDENTIQUE | 0 → 0 (style="" DOM 0 → 0) | 0/0 | dark/rgb(11, 16, 21)/cartes=1/h1=Réponses LinkedIn
+compose | light | 4b44a6ac395bd496/4b44a6ac395bd496 IDENTIQUE | 0 → 0 (style="" DOM 0 → 0) | 0/0 | light/rgb(243, 245, 241)/cartes=0/h1=Créer
+compose | dark | ef64444863b559c1/ef64444863b559c1 IDENTIQUE | 0 → 0 (style="" DOM 0 → 0) | 0/0 | dark/rgb(11, 16, 21)/cartes=0/h1=Créer
+compose-demoli | light | 4c395fd9e5893bf6/4c395fd9e5893bf6 IDENTIQUE | 0 → 0 (style="" DOM 0 → 0) | 0/0 | light/rgb(243, 245, 241)/cartes=0/h1=Créer
+compose-demoli | dark | 29303c2e15aa547d/29303c2e15aa547d IDENTIQUE | 0 → 0 (style="" DOM 0 → 0) | 0/0 | dark/rgb(11, 16, 21)/cartes=0/h1=Créer
+control | light | cc9f8310104175b1/cc9f8310104175b1 IDENTIQUE | 0 → 0 (style="" DOM 0 → 0) | 0/0 | light/rgb(243, 245, 241)/cartes=0/h1=5 points demandent votre attention
+control | dark | d5f1eb19f6d807b5/d5f1eb19f6d807b5 IDENTIQUE | 0 → 0 (style="" DOM 0 → 0) | 0/0 | dark/rgb(11, 16, 21)/cartes=0/h1=5 points demandent votre attention
+settings | light | f758a3f00b7e77f2/f758a3f00b7e77f2 IDENTIQUE | 0 → 0 (style="" DOM 0 → 0) | 0/0 | light/rgb(243, 245, 241)/cartes=0/h1=Réglages
+settings | dark | e69bdb4063863e51/e69bdb4063863e51 IDENTIQUE | 0 → 0 (style="" DOM 0 → 0) | 0/0 | dark/rgb(11, 16, 21)/cartes=0/h1=Réglages
+compte | light | 39349a344832af2f/7d4bf948118416a0 DIFFÉRENT | 0 → 0 (style="" DOM 0 → 0) | 0/0 | light/rgb(243, 245, 241)/cartes=0/h1=Réglages
+compte | dark | f2d3c933fefcdfb0/0c4c3963d76f4e83 DIFFÉRENT | 0 → 0 (style="" DOM 0 → 0) | 0/0 | dark/rgb(11, 16, 21)/cartes=0/h1=Réglages
+assistant-1 | light | 4f1a7fddccc668d5/4f1a7fddccc668d5 IDENTIQUE | 0 → 0 (style="" DOM 0 → 0) | 0/0 | light/rgb(243, 245, 241)/cartes=0/h1=Quelle IA écrit pour vous ?
+assistant-1 | dark | cde8bbc5f36e45b0/cde8bbc5f36e45b0 IDENTIQUE | 0 → 0 (style="" DOM 0 → 0) | 0/0 | dark/rgb(11, 16, 21)/cartes=0/h1=Quelle IA écrit pour vous ?
+assistant-1-test-ok | light | 846bca7172f2116b/846bca7172f2116b IDENTIQUE | 0 → 0 (style="" DOM 0 → 0) | 0/0 | light/rgb(243, 245, 241)/cartes=0/h1=Quelle IA écrit pour vous ?
+assistant-1-test-ok | dark | 0aba75f3c2fe3a61/0aba75f3c2fe3a61 IDENTIQUE | 0 → 0 (style="" DOM 0 → 0) | 0/0 | dark/rgb(11, 16, 21)/cartes=0/h1=Quelle IA écrit pour vous ?
+assistant-1-test-err | light | d46b66117dfcfdb9/d46b66117dfcfdb9 IDENTIQUE | 0 → 0 (style="" DOM 0 → 0) | 0/0 | light/rgb(243, 245, 241)/cartes=0/h1=Quelle IA écrit pour vous ?
+assistant-1-test-err | dark | 0416409f255ec981/0416409f255ec981 IDENTIQUE | 0 → 0 (style="" DOM 0 → 0) | 0/0 | dark/rgb(11, 16, 21)/cartes=0/h1=Quelle IA écrit pour vous ?
+assistant-2-agentx | light | a318ce43fb7d59f5/f1e1d20ffd6766ae DIFFÉRENT | 0 → 0 (style="" DOM 0 → 0) | 2/2 | light/rgb(243, 245, 241)/cartes=0/h1=Connectez votre compte X
+assistant-2-agentx | dark | 9b4a3a4396fa0501/11dbb636c7abb5f9 DIFFÉRENT | 0 → 0 (style="" DOM 0 → 0) | 2/2 | dark/rgb(11, 16, 21)/cartes=0/h1=Connectez votre compte X
+assistant-2-profil | light | f5ab02d5a1c3abfa/f5ab02d5a1c3abfa IDENTIQUE | 0 → 0 (style="" DOM 0 → 0) | 0/0 | light/rgb(243, 245, 241)/cartes=0/h1=Connectez votre compte X
+assistant-2-profil | dark | c32a1dd14673304a/c32a1dd14673304a IDENTIQUE | 0 → 0 (style="" DOM 0 → 0) | 0/0 | dark/rgb(11, 16, 21)/cartes=0/h1=Connectez votre compte X
+assistant-2-xapi | light | 22859c786cacd636/22859c786cacd636 IDENTIQUE | 0 → 0 (style="" DOM 0 → 0) | 0/0 | light/rgb(243, 245, 241)/cartes=0/h1=Connectez votre compte X
+assistant-2-xapi | dark | 93e496820a0ef8a1/93e496820a0ef8a1 IDENTIQUE | 0 → 0 (style="" DOM 0 → 0) | 0/0 | dark/rgb(11, 16, 21)/cartes=0/h1=Connectez votre compte X
+assistant-2-simulation | light | 7de9f62961b80f91/7de9f62961b80f91 IDENTIQUE | 0 → 0 (style="" DOM 0 → 0) | 0/0 | light/rgb(243, 245, 241)/cartes=0/h1=Connectez votre compte X
+assistant-2-simulation | dark | a5fbc3533ad08e97/a5fbc3533ad08e97 IDENTIQUE | 0 → 0 (style="" DOM 0 → 0) | 0/0 | dark/rgb(11, 16, 21)/cartes=0/h1=Connectez votre compte X
+assistant-3 | light | b7793c91c3d720f9/b7793c91c3d720f9 IDENTIQUE | 0 → 0 (style="" DOM 0 → 0) | 0/0 | light/rgb(243, 245, 241)/cartes=0/h1=Comment voulez-vous sonner ?
+assistant-3 | dark | 08800eb29d46bd0b/08800eb29d46bd0b IDENTIQUE | 0 → 0 (style="" DOM 0 → 0) | 0/0 | dark/rgb(11, 16, 21)/cartes=0/h1=Comment voulez-vous sonner ?
+assistant-4 | light | 4a700ddb51c3b9e3/4a700ddb51c3b9e3 IDENTIQUE | 0 → 0 (style="" DOM 0 → 0) | 0/0 | light/rgb(243, 245, 241)/cartes=0/h1=Votre rythme et vos garde-fous
+assistant-4 | dark | f9a230c3cf8c9018/f9a230c3cf8c9018 IDENTIQUE | 0 → 0 (style="" DOM 0 → 0) | 0/0 | dark/rgb(11, 16, 21)/cartes=0/h1=Votre rythme et vos garde-fous
+assistant-5 | light | c0ada6f9fb0e6267/c0ada6f9fb0e6267 IDENTIQUE | 0 → 0 (style="" DOM 0 → 0) | 0/0 | light/rgb(243, 245, 241)/cartes=0/h1=Que voulez-vous surveiller ?
+assistant-5 | dark | bf6076f689fc1a1f/bf6076f689fc1a1f IDENTIQUE | 0 → 0 (style="" DOM 0 → 0) | 0/0 | dark/rgb(11, 16, 21)/cartes=0/h1=Que voulez-vous surveiller ?
+assistant-6 | light | e362958dade3276e/e362958dade3276e IDENTIQUE | 0 → 0 (style="" DOM 0 → 0) | 0/0 | light/rgb(243, 245, 241)/cartes=1/h1=Votre premier post en direct
+assistant-6 | dark | 89afd935584ab13e/89afd935584ab13e IDENTIQUE | 0 → 0 (style="" DOM 0 → 0) | 0/0 | dark/rgb(11, 16, 21)/cartes=1/h1=Votre premier post en direct
+entree-connexion | light | 274af5f612b35cb1/274af5f612b35cb1 IDENTIQUE | 0 → 0 (style="" DOM 0 → 0) | 1/1 | light/rgb(243, 245, 241)/cartes=0/h1=undefined
+entree-connexion | dark | f0af6d64894f9648/f0af6d64894f9648 IDENTIQUE | 0 → 0 (style="" DOM 0 → 0) | 1/1 | dark/rgb(11, 16, 21)/cartes=0/h1=undefined
+entree-creation | light | 9113cf30812f4520/9113cf30812f4520 IDENTIQUE | 0 → 0 (style="" DOM 0 → 0) | 0/0 | light/rgb(243, 245, 241)/cartes=0/h1=undefined
+entree-creation | dark | 4154d2f8f6c71cc3/4154d2f8f6c71cc3 IDENTIQUE | 0 → 0 (style="" DOM 0 → 0) | 0/0 | dark/rgb(11, 16, 21)/cartes=0/h1=undefined
+li-bandeau-deconnecte | light | 5ec11d74d97397e2/5ec11d74d97397e2 IDENTIQUE | 0 → 0 (style="" DOM 0 → 0) | 0/0 | light/rgb(243, 245, 241)/cartes=3/h1=Bonsoir 👋
+li-bandeau-deconnecte | dark | 247d30cbac8ddfee/247d30cbac8ddfee IDENTIQUE | 0 → 0 (style="" DOM 0 → 0) | 0/0 | dark/rgb(11, 16, 21)/cartes=3/h1=Bonsoir 👋
+li-bandeau-expire | light | dc047804e68e9f2f/dc047804e68e9f2f IDENTIQUE | 0 → 0 (style="" DOM 0 → 0) | 0/0 | light/rgb(243, 245, 241)/cartes=3/h1=Bonsoir 👋
+li-bandeau-expire | dark | 86c158efe4b61cf9/86c158efe4b61cf9 IDENTIQUE | 0 → 0 (style="" DOM 0 → 0) | 0/0 | dark/rgb(11, 16, 21)/cartes=3/h1=Bonsoir 👋
+li-bandeau-expire-bientot | light | 385fcebf0ce4c829/385fcebf0ce4c829 IDENTIQUE | 0 → 0 (style="" DOM 0 → 0) | 0/0 | light/rgb(243, 245, 241)/cartes=3/h1=Bonsoir 👋
+li-bandeau-expire-bientot | dark | 5fcc745f72a5f998/5fcc745f72a5f998 IDENTIQUE | 0 → 0 (style="" DOM 0 → 0) | 0/0 | dark/rgb(11, 16, 21)/cartes=3/h1=Bonsoir 👋
+campagne-ouverte | light | ce0d321f76d5a42c/ce0d321f76d5a42c IDENTIQUE | 0 → 0 (style="" DOM 1 → 1) | 0/0 | light/rgb(243, 245, 241)/cartes=1/h1=Commentaires
+campagne-ouverte | dark | 27b1deaef479d234/27b1deaef479d234 IDENTIQUE | 0 → 0 (style="" DOM 1 → 1) | 0/0 | dark/rgb(11, 16, 21)/cartes=1/h1=Commentaires
+campagne-nouvelle | light | 52be0023c0f3eaec/52be0023c0f3eaec IDENTIQUE | 0 → 0 (style="" DOM 1 → 1) | 0/0 | light/rgb(243, 245, 241)/cartes=1/h1=Commentaires
+campagne-nouvelle | dark | be07d10f6f82ad1f/be07d10f6f82ad1f IDENTIQUE | 0 → 0 (style="" DOM 1 → 1) | 0/0 | dark/rgb(11, 16, 21)/cartes=1/h1=Commentaires
+types-reglages | light | f758a3f00b7e77f2/f758a3f00b7e77f2 IDENTIQUE | 0 → 0 (style="" DOM 0 → 0) | 0/0 | light/rgb(243, 245, 241)/cartes=0/h1=Réglages
+types-reglages | dark | e69bdb4063863e51/e69bdb4063863e51 IDENTIQUE | 0 → 0 (style="" DOM 0 → 0) | 0/0 | dark/rgb(11, 16, 21)/cartes=0/h1=Réglages
+types-compte | light | eaec1ffa0f92d70c/eaec1ffa0f92d70c IDENTIQUE | 0 → 0 (style="" DOM 0 → 0) | 0/0 | light/rgb(243, 245, 241)/cartes=0/h1=Réglages
+types-compte | dark | e4c95cd78770a9fd/e4c95cd78770a9fd IDENTIQUE | 0 → 0 (style="" DOM 0 → 0) | 0/0 | dark/rgb(11, 16, 21)/cartes=0/h1=Réglages
+types-reglages-remplis | light | 315ef31cd6549434/315ef31cd6549434 IDENTIQUE | 0 → 0 (style="" DOM 0 → 0) | 0/0 | light/rgb(243, 245, 241)/cartes=0/h1=Réglages
+types-reglages-remplis | dark | 922ad3108fdce56b/922ad3108fdce56b IDENTIQUE | 0 → 0 (style="" DOM 0 → 0) | 0/0 | dark/rgb(11, 16, 21)/cartes=0/h1=Réglages
