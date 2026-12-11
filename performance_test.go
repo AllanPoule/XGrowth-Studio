@@ -1122,7 +1122,6 @@ func TestPerfAnalysisDueInTick(t *testing.T) {
 func TestPerfAnalysisFailingAIOnlyOnceInTick(t *testing.T) {
 	ctx := context.Background()
 	e := newEnv(t)
-	e.st.store.noFsync = true // simulation 24 h : le fsync n'est pas ce qu'on mesure
 	perfFixture(t, e, "main")
 	recentPerf(t, e, e.now.Add(-8*24*time.Hour))
 	e.tune(t, nil, func(s *Settings) { s.AutoPerfAnalysis = true })
@@ -1759,6 +1758,7 @@ func TestPerfTransientAIFailureRetriedWithinHours(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	e := newEnv(t)
+	e.st.store.noFsync = true // simulation 24 h : le fsync n'est pas ce qu'on mesure
 	perfFixture(t, e, "main")
 	recentPerf(t, e, e.now.Add(-8*24*time.Hour))
 	e.tune(t, nil, func(s *Settings) { s.AutoPerfAnalysis = true })

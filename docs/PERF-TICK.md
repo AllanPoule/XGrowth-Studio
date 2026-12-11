@@ -57,12 +57,12 @@ Mesures, machine à 4 cœurs **très chargée par d'autres missions** (load 7 à
 |---|---|---|
 | `TestPerfPermanentFailureBackoffOver24h` | 40,1 s (passage dédié) ; 48,4 / 48,9 / 88,1 s (en parallèle) | 10,6 s ; 30,6 / 25,3 / 52,1 s |
 | `TestPerfDiskFailureDoesNotRecallAIEveryHour` (2 sous-tests) | 30,8 s et 32,3 s | 16,0 s et 17,5 s |
-| `TestPerfTransientAIFailureRetriedWithinHours` | 29,3 s | 30,7 s (**aucun gain**) |
+| `TestPerfTransientAIFailureRetriedWithinHours` (3 passages, load 6 à 9) | 29,2 / 23,0 / 23,1 s (médiane 23,1 s) | 9,1 / 6,5 / 7,5 s (médiane 7,5 s) |
 
-`Transient` ne gagne rien : son profil CPU (après) montre 58 % dans `Store.Snapshot` (`json.Unmarshal`), seulement ~18 % en `writeFile` ; elle est bornée par le CPU, pas par le fsync. Le gain de la piste A est donc réel pour 2 tests sur 3 ; la piste B (réduire les `Snapshot`) serait nécessaire pour le troisième.
+Les trois tests 24 h gagnent donc (Transient : environ −68 % en médiane). Une mesure « après » antérieure (30,7 s, « aucun gain ») était erronée : le test ne positionnait pas encore `noFsync` ; corrigé, remesuré avec binaires `go test -c` avant/après.
 
 `go test -count=1 ./...` (3 passages, médiane, load 12 à 18 : non concluant) :
 - avant : 115,2 s ; 83,7 s ; 73,7 s → médiane 83,7 s
 - après : 84,5 s ; 104,8 s ; 107,5 s → médiane 104,8 s
 
-La variation de charge (5 à 6 fois les cœurs) dépasse l'écart attendu : **aucun gain mesurable de la suite complète n'est démontré** ; la suite est bornée par le test `Transient` (CPU) en parallèle. Couverture : 85,0 % avant et après. `go vet ./...` propre, `go test -race .` vert (349,8 s).
+La variation de charge (5 à 6 fois les cœurs) dépasse l'écart attendu : **aucun gain mesurable de la suite complète n'est démontré** ; la suite complète n'a pas été remesurée après la correction du test `Transient` (l'ancienne médiane « après » ci-dessus incluait un test qui fsyncait encore). Couverture : 85,0 % avant et après. `go vet ./...` propre, `go test -race .` vert (349,8 s).
