@@ -209,7 +209,7 @@ function liBanner() {
     const msg = c.state === "expired" ? "a expiré : les posts programmés attendent la reconnexion (ou publiez à la main)"
       : c.state === "expiring" ? `expire dans ${c.daysLeft} jour(s) : reconnectez-le avant l'échéance`
         : "n'est pas connecté : rien ne partira avant la connexion";
-    return `<div class="card" role="alert" style="border-color:var(--warn)"><div class="row"><span class="pill warn">LinkedIn</span><div><b>${esc(a.displayName || a.name)}</b> ${msg}.</div><span class="spacer"></span><button class="btn sm primary" data-act="li-connect" data-name="${esc(a.name)}">${c.state === "disconnected" ? "Se connecter" : "Reconnecter"}</button></div></div>`;
+    return `<div class="card bd-warn" role="alert"><div class="row"><span class="pill warn">LinkedIn</span><div><b>${esc(a.displayName || a.name)}</b> ${msg}.</div><span class="spacer"></span><button class="btn sm primary" data-act="li-connect" data-name="${esc(a.name)}">${c.state === "disconnected" ? "Se connecter" : "Reconnecter"}</button></div></div>`;
   }).join("");
 }
 // affiner l'IA : types de posts et consignes effectifs d'un compte (compte → commun → défaut)
@@ -278,9 +278,9 @@ systemLight?.addEventListener?.("change", () => { if (themePref() === "auto") ap
 // ------------------------------------------------------------------ écrans d'accès
 function authShell(inner) {
   $("#root").innerHTML = `<div class="overlay"><div class="authbox">
-    <div class="brand" style="justify-content:center;padding-bottom:22px"><span class="mark">${I.logo}</span><span class="brandword">XGrowth<span class="brand-sub">STUDIO</span></span></div>
+    <div class="brand brand-auth"><span class="mark">${I.logo}</span><span class="brandword">XGrowth<span class="brand-sub">STUDIO</span></span></div>
     <div class="card">${inner}</div>
-    <p class="small faint" style="text-align:center;margin-top:16px">Logiciel libre sous AGPL-3.0 · <a href="${SOURCE_URL}" target="_blank" rel="noopener">code source</a></p></div></div>`;
+    <p class="small faint ta-c mt-16">Logiciel libre sous AGPL-3.0 · <a href="${SOURCE_URL}" target="_blank" rel="noopener">code source</a></p></div></div>`;
 }
 
 function renderSetup() {
@@ -288,7 +288,7 @@ function renderSetup() {
     <form id="f"><label class="l">Code d'installation</label><input aria-label="Code d'installation" name="code" placeholder="XXXXX-XXXXX" autocomplete="one-time-code" required>
     <label class="l">Mot de passe (10 caractères min.)</label><input aria-label="Mot de passe" name="pw" type="password" autocomplete="new-password" minlength="10" required>
     <label class="l">Confirmez</label><input aria-label="Confirmez" name="pw2" type="password" autocomplete="new-password" required>
-    <div class="row" style="margin-top:18px"><button class="btn primary" style="width:100%">Créer le mot de passe</button></div></form>`);
+    <div class="row mt-18"><button class="btn primary w-100">Créer le mot de passe</button></div></form>`);
   $("#f").onsubmit = async e => {
     e.preventDefault();
     const f = e.target;
@@ -300,7 +300,7 @@ function renderSetup() {
 function renderLogin() {
   authShell(`<h3>Connexion</h3><p class="muted small">Votre studio est protégé par mot de passe.</p>
     <form id="f"><label class="l">Mot de passe</label><input aria-label="Mot de passe" name="pw" type="password" autocomplete="current-password" autofocus required>
-    <div class="row" style="margin-top:18px"><button class="btn primary" style="width:100%">Entrer</button></div></form>`);
+    <div class="row mt-18"><button class="btn primary w-100">Entrer</button></div></form>`);
   $("#f").onsubmit = async e => {
     e.preventDefault();
     await run(e.target.querySelector("button"), () => api("/api/auth/login", { password: e.target.pw.value }), null, { noReload: true }).then(boot).catch(() => {});
@@ -533,7 +533,7 @@ function empty(icon, title, sub, cta) {
 
 function accountSelect(id = "acc") {
   const cur = curAcc();
-  return `<select aria-label="Compte" id="${id}" style="width:auto">${S.accounts.map(a => `<option value="${esc(a.name)}" ${a.name === cur ? "selected" : ""}>@${esc(a.handle || a.name)}</option>`).join("")}</select>`;
+  return `<select aria-label="Compte" id="${id}" class="w-auto">${S.accounts.map(a => `<option value="${esc(a.name)}" ${a.name === cur ? "selected" : ""}>@${esc(a.handle || a.name)}</option>`).join("")}</select>`;
 }
 
 // ------------------------------------------------------------------ vues
@@ -700,7 +700,7 @@ function composerBox(ctx) {
   if (!S.accounts.length) return empty(I.gear, "Aucun compte", "Ajoutez un compte X dans les réglages.", `<a class="btn primary" href="#/settings">Réglages</a>`);
   return `<div class="composer glow"><textarea aria-label="De quoi voulez-vous parler ? Un sujet, une anecdote, une idée en vrac… (vide = idées originales)" id="brief-${ctx}" placeholder="De quoi voulez-vous parler ? Un sujet, une anecdote, une idée en vrac… (vide = idées originales)">${esc(store.get("brief", ""))}</textarea>
     <div class="bar">${accountSelect("acc-" + ctx)}
-      <select id="type-${ctx}" style="width:auto" class="${typesFor(acct(curAcc())).length ? "" : "hidden"}" title="Type de post">${typeOptions(curAcc())}</select>
+      <select id="type-${ctx}" class="w-auto${typesFor(acct(curAcc())).length ? "" : " hidden"}" title="Type de post">${typeOptions(curAcc())}</select>
       <div class="seg" id="n-${ctx}">${[1, 3, 5].map(n => `<button data-n="${n}" class="${n === +store.get("n", 3) ? "on" : ""}">${n}</button>`).join("")}</div>
       <span class="small muted">brouillon(s) par ${esc(providerName(S.ai?.provider))}</span><span class="spacer"></span>
       <button class="btn primary" data-act="generate" data-ctx="${ctx}">${I.spark} Générer</button></div></div>
@@ -732,7 +732,7 @@ function typeOptions(accName) {
 function lineFilter() {
   if (!(S.accounts || []).some(a => a.platform === "linkedin")) return "";
   const cur = store.get("lineFilter", "");
-  return `<select data-line-filter style="width:auto" aria-label="Filtrer par ligne"><option value="">Toutes les lignes</option>${LINES.map(l => `<option ${cur === l ? "selected" : ""}>${l}</option>`).join("")}</select>`;
+  return `<select data-line-filter class="w-auto" aria-label="Filtrer par ligne"><option value="">Toutes les lignes</option>${LINES.map(l => `<option ${cur === l ? "selected" : ""}>${l}</option>`).join("")}</select>`;
 }
 
 function vQueue(v) {
@@ -805,7 +805,7 @@ function vCalendar(v) {
     <div class="row">${S.accounts.length > 1 ? ctxSelect(false, "cal-acc") : ""}${lineFilter()}<button class="btn sm" data-act="week" data-d="-1" aria-label="Semaine précédente">${I.arrowL}</button><button class="btn sm" data-act="week" data-d="0">Cette semaine</button><button class="btn sm" data-act="week" data-d="1" aria-label="Semaine suivante">${I.arrowR}</button><button class="btn sm" data-act="publish-due">${I.send} Publier ce qui est dû</button></div></div>
     <div class="week">${days.map(k => `<div class="day ${k === today ? "today" : ""}" data-dropday="${k}"><div class="d">${TZ.dayLabel(k)}<b>${TZ.dayNum(k)}</b></div>
       ${evs.filter(e => e.day === k).sort((x, y) => x.t - y.t).map(ev).join("")}</div>`).join("")}</div>
-    <h2>File de publication</h2>${planned.length ? `<p class="hint" style="margin-top:-6px">Glissez un post sur un jour pour le caler au premier créneau libre de ce jour, ou dans la file pour changer l'ordre. Au clavier ou sur mobile : les boutons ‹ › d'un post changent son jour, ↑ ↓ changent son rang dans la file.</p>
+    <h2>File de publication</h2>${planned.length ? `<p class="hint mt-n6">Glissez un post sur un jour pour le caler au premier créneau libre de ce jour, ou dans la file pour changer l'ordre. Au clavier ou sur mobile : les boutons ‹ › d'un post changent son jour, ↑ ↓ changent son rang dans la file.</p>
       <div data-dropqueue>${planned.map(q).join("")}</div>` : empty(I.cal, "Rien de planifié", "Les posts validés apparaissent ici.")}`;
   bindDnD(v);
 }
@@ -998,7 +998,7 @@ function typeRow(t = {}) {
 function typesEditor(types, empty) {
   return `<div class="ptypes" data-types>${(types || []).map(typeRow).join("")}</div>
     <p class="hint ptypes-empty">${empty}</p>
-    <div class="row" style="margin-top:8px"><button class="btn sm" data-act="pt-add">Ajouter un type</button><button class="btn ghost sm" data-act="pt-defaults">Partir des 4 types par défaut</button></div>`;
+    <div class="row mt-8"><button class="btn sm" data-act="pt-add">Ajouter un type</button><button class="btn ghost sm" data-act="pt-defaults">Partir des 4 types par défaut</button></div>`;
 }
 const readTypes = box => $$(".ptype", $("[data-types]", box)).map(r => ({
   key: r.dataset.key, label: $("[data-f=label]", r).value.trim(), goal: $("[data-f=goal]", r).value.trim(),
@@ -1304,16 +1304,16 @@ const actions = {
     const id = b.dataset.id, out = $(`[data-li-out="${id}"]`);
     await pushEdit(id);
     const r = await run(b, () => api(`/api/posts/${id}/hooks`, {}), null, { wait: "Accroches…", noReload: true });
-    out.innerHTML = r.hooks.length ? `<div class="small muted">Choisissez une première ligne, ou aucune (rien ne change sans « Appliquer ») :</div>${r.hooks.map(h => `<div class="row" style="margin-top:4px"><span style="flex:1">${esc(h)}</span><button class="btn sm" data-act="li-hook-apply" data-id="${id}" data-hook="${esc(h)}">Appliquer</button></div>`).join("")}` : `<div class="small muted">Aucune accroche proposée.</div>`;
+    out.innerHTML = r.hooks.length ? `<div class="small muted">Choisissez une première ligne, ou aucune (rien ne change sans « Appliquer ») :</div>${r.hooks.map(h => `<div class="row mt-4"><span class="fx-1">${esc(h)}</span><button class="btn sm" data-act="li-hook-apply" data-id="${esc(id)}" data-hook="${esc(h)}">Appliquer</button></div>`).join("")}` : `<div class="small muted">Aucune accroche proposée.</div>`;
   },
   async "li-hook-apply"(b) { await run(b, () => api(`/api/posts/${b.dataset.id}/hooks/apply`, { hook: b.dataset.hook }), "Accroche appliquée : contrôle anti-tics à relancer") },
   async "li-humanize"(b) {
     const id = b.dataset.id, out = $(`[data-li-out="${id}"]`);
     await pushEdit(id);
     const r = await run(b, () => api(`/api/posts/${id}/humanize`, {}), null, { wait: "Humanizer…", noReload: true });
-    out.innerHTML = `<div class="small muted">Version proposée (rien n'est appliqué sans clic) :</div><div class="sample" style="white-space:pre-wrap">${esc(r.text)}</div>
-      ${r.changes.length ? `<ul class="small" style="margin:6px 0 0 18px">${r.changes.map(c => `<li>${esc(c)}</li>`).join("")}</ul>` : `<div class="small muted">Aucun changement proposé.</div>`}
-      <div class="row" style="margin-top:6px"><span class="spacer"></span><button class="btn sm primary" data-act="li-humanize-apply" data-id="${id}">Appliquer cette version</button></div>`;
+    out.innerHTML = `<div class="small muted">Version proposée (rien n'est appliqué sans clic) :</div><div class="sample pre-wrap">${esc(r.text)}</div>
+      ${r.changes.length ? `<ul class="small tics">${r.changes.map(c => `<li>${esc(c)}</li>`).join("")}</ul>` : `<div class="small muted">Aucun changement proposé.</div>`}
+      <div class="row mt-6"><span class="spacer"></span><button class="btn sm primary" data-act="li-humanize-apply" data-id="${esc(id)}">Appliquer cette version</button></div>`;
     out.dataset.text = r.text;
   },
   async "li-humanize-apply"(b) {
@@ -1325,7 +1325,7 @@ const actions = {
     await pushEdit(id);
     const r = await run(b, () => api(`/api/posts/${id}/audit`, {}), null, { wait: "Audit…", noReload: true });
     out.innerHTML = `<div class="small muted">Audit (informatif, ne bloque rien) · ${r.chars} caractères, accroche de ${r.hookChars}</div>${ticsHTML(r.tics)}
-      ${r.suggestions.length ? `<ul class="small" style="margin:6px 0 0 18px">${r.suggestions.map(x => `<li><b>${esc(x.area)}</b> : ${esc(x.advice)}</li>`).join("")}</ul>` : `<div class="small muted">Pas de suggestion.</div>`}`;
+      ${r.suggestions.length ? `<ul class="small tics">${r.suggestions.map(x => `<li><b>${esc(x.area)}</b> : ${esc(x.advice)}</li>`).join("")}</ul>` : `<div class="small muted">Pas de suggestion.</div>`}`;
   },
   async "li-tics"(b) {
     const id = b.dataset.id, out = $(`[data-li-out="${id}"]`);
@@ -2020,11 +2020,11 @@ function campaignForm(c) {
       <div><label class="l">Fenêtre horaire</label><input aria-label="Fenêtre horaire" data-cf="hours" value="${esc(c.hours || "")}" placeholder="08-22"></div>
       ${num("maxFollowers", "Plafond d'abonnés de l'auteur", "Vide ou 0 : pas de plafond.")}</div>
     <label class="l">Notes</label><textarea aria-label="Notes" data-cf="notes" rows="2" placeholder="Contexte pour l'IA : produit, public, ce qu'il faut éviter">${esc(c.notes || "")}</textarea>
-    <h3 style="margin-top:18px">Douleurs</h3><div class="pains">${(c.pains || []).map(painRow).join("")}</div>
-    <div class="row" style="margin-top:10px"><button class="btn sm" data-act="pain-add">Ajouter une douleur</button></div>
-    <div class="row" style="margin-top:16px"><label class="toggle"><input type="checkbox" data-cf="active" ${c.active ? "checked" : ""}><span class="sw"></span>Campagne active</label><span class="spacer"></span>
-      ${c.id ? `<button class="btn ghost danger sm" data-act="camp-del" data-id="${c.id}">Supprimer</button>` : ""}<button class="btn primary" data-act="camp-save" data-id="${c.id || ""}">Enregistrer</button></div>`;
-  return c.id ? `<div class="card camp" data-camp="${c.id}"><details class="tune"><summary>${esc(c.name)} <span class="small muted">· @${esc(handleOf(c.account))} · ${(c.pains || []).filter(p => p.active).length} douleur(s) active(s)</span></summary>${inner}</details></div>`
+    <h3 class="mt-18">Douleurs</h3><div class="pains">${(c.pains || []).map(painRow).join("")}</div>
+    <div class="row mt-10"><button class="btn sm" data-act="pain-add">Ajouter une douleur</button></div>
+    <div class="row mt-16"><label class="toggle"><input type="checkbox" data-cf="active" ${c.active ? "checked" : ""}><span class="sw"></span>Campagne active</label><span class="spacer"></span>
+      ${c.id ? `<button class="btn ghost danger sm" data-act="camp-del" data-id="${esc(c.id)}">Supprimer</button>` : ""}<button class="btn primary" data-act="camp-save" data-id="${esc(c.id || "")}">Enregistrer</button></div>`;
+  return c.id ? `<div class="card camp" data-camp="${esc(c.id)}"><details class="tune"><summary>${esc(c.name)} <span class="small muted">· @${esc(handleOf(c.account))} · ${(c.pains || []).filter(p => p.active).length} douleur(s) active(s)</span></summary>${inner}</details></div>`
     : `<div class="camp" data-camp="">${inner}</div>`;
 }
 
