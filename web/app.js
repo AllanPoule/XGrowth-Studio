@@ -1827,33 +1827,33 @@ function redditItemCard(i) {
   return `<article class="card icard">
     <div class="ic-head"><div class="av sm">r/</div><div class="ic-who"><b>r/${esc(sub)}</b><span class="small muted">${i.postedAt ? rel(i.postedAt) : rel(i.fetchedAt)}${i.author ? ` · u/${esc(i.author)}` : ""}</span></div></div>
     ${st ? `<div class="ic-pills">${st}</div>` : ""}
-    <div class="ic-text"><b>${esc(title)}</b>${rest ? `<div class="small" style="margin-top:6px;white-space:pre-wrap">${esc(rest.length > 400 ? rest.slice(0, 400) + "…" : rest)}</div>` : ""}</div>
+    <div class="ic-text"><b>${esc(title)}</b>${rest ? `<div class="small mt-6 pre-wrap">${esc(rest.length > 400 ? rest.slice(0, 400) + "…" : rest)}</div>` : ""}</div>
     <div class="small muted"><a href="${esc(i.url)}" target="_blank" rel="noopener noreferrer">Ouvrir le fil dans votre navigateur</a></div>
     <div class="ic-actions">
-      <button class="btn primary sm" data-act="reddit-draft" data-id="${i.id}" data-acc="${esc(i.account)}">${I.spark} Rédiger une réponse</button>
+      <button class="btn primary sm" data-act="reddit-draft" data-id="${esc(i.id)}" data-acc="${esc(i.account)}">${I.spark} Rédiger une réponse</button>
       <div class="ic-row"><span class="spacer"></span>
-        ${i.status !== "ignored" ? `<button class="btn sm ghost" data-act="item-st" data-st="ignored" data-id="${i.id}">Ignorer</button>` : `<button class="btn sm ghost" data-act="item-st" data-st="pending" data-id="${i.id}">Remettre à trier</button>`}
+        ${i.status !== "ignored" ? `<button class="btn sm ghost" data-act="item-st" data-st="ignored" data-id="${esc(i.id)}">Ignorer</button>` : `<button class="btn sm ghost" data-act="item-st" data-st="pending" data-id="${esc(i.id)}">Remettre à trier</button>`}
       </div></div></article>`;
 }
 
 function redditDraftCard(p) {
   const g = p.reddit || {}, done = p.status === "handled", text = edits[p.id] ?? p.text, daddit = String(g.sub || "").toLowerCase() === "daddit";
-  const alertIc = I.alert.replace("<svg", '<svg style="width:14px;height:14px;vertical-align:-2px"');
-  return `<article class="card" data-id="${p.id}">
+  const alertIc = I.alert.replace("<svg", '<svg class="ico-14-va2"');
+  return `<article class="card" data-id="${esc(p.id)}">
     <div class="row"><b>r/${esc(g.sub || "")}</b>${g.warmup ? `<span class="pill accent" title="Aucune mention de KinFlux ni aucun lien">Réchauffement</span>` : ""}
       ${daddit ? `<span class="pill bad" title="Relecture protection des mineurs par Allan avant toute publication">r/daddit : relecture protection des mineurs</span>` : ""}
       <span class="spacer"></span><span class="small muted">${done ? `publiée ${rel(p.handledAt)}` : `créé ${rel(p.createdAt)}`}</span>${statusPill(p.status)}</div>
     ${p.targetText ? `<div class="tw-target"><div class="who">Fil</div>${esc(p.targetText)}</div>` : ""}
-    ${done ? `<div class="tw-text" style="white-space:pre-wrap">${esc(p.text)}</div>` : `<textarea aria-label="Texte de la réponse" class="tw-edit" data-edit="${p.id}" rows="8">${esc(text)}</textarea>`}
+    ${done ? `<div class="tw-text pre-wrap">${esc(p.text)}</div>` : `<textarea aria-label="Texte de la réponse" class="tw-edit" data-edit="${esc(p.id)}" rows="8">${esc(text)}</textarea>`}
     ${(p.warnings || []).map(w => `<div class="tw-why">${alertIc}<span>${esc(w)}</span></div>`).join("")}
     ${p.rationale && !done ? `<div class="tw-why">${I.bulb}<span>${esc(p.rationale)}</span></div>` : ""}
-    <div class="small muted" style="margin-top:6px">${p.targetUrl ? `<a href="${esc(p.targetUrl)}" target="_blank" rel="noopener noreferrer">Ouvrir le fil dans votre navigateur</a>` : ""}${p.postUrn && /^https?:\/\//.test(p.postUrn) ? ` · <a href="${esc(p.postUrn)}" target="_blank" rel="noopener noreferrer">Votre réponse</a>` : ""}</div>
+    <div class="small muted mt-6">${p.targetUrl ? `<a href="${esc(p.targetUrl)}" target="_blank" rel="noopener noreferrer">Ouvrir le fil dans votre navigateur</a>` : ""}${p.postUrn && /^https?:\/\//.test(p.postUrn) ? ` · <a href="${esc(p.postUrn)}" target="_blank" rel="noopener noreferrer">Votre réponse</a>` : ""}</div>
     ${done ? "" : `<div class="tw-actions">
-      <button class="btn primary sm" data-act="hand-copy" data-id="${p.id}">Copier</button>
-      <input aria-label="Lien de votre réponse (facultatif)" data-rurl="${p.id}" placeholder="Lien de votre réponse (facultatif)" style="flex:1;min-width:160px;width:auto">
-      <button class="btn sm" data-act="reddit-published" data-id="${p.id}">${I.check} Marquer publié</button>
-      <button class="btn sm ghost" data-act="save" data-id="${p.id}">Enregistrer</button>
-      <button class="btn sm ghost danger" data-act="reddit-reject" data-id="${p.id}">Rejeter</button></div>`}
+      <button class="btn primary sm" data-act="hand-copy" data-id="${esc(p.id)}">Copier</button>
+      <input aria-label="Lien de votre réponse (facultatif)" data-rurl="${esc(p.id)}" placeholder="Lien de votre réponse (facultatif)" class="fx-1 w-auto minw-160">
+      <button class="btn sm" data-act="reddit-published" data-id="${esc(p.id)}">${I.check} Marquer publié</button>
+      <button class="btn sm ghost" data-act="save" data-id="${esc(p.id)}">Enregistrer</button>
+      <button class="btn sm ghost danger" data-act="reddit-reject" data-id="${esc(p.id)}">Rejeter</button></div>`}
   </article>`;
 }
 
@@ -1869,12 +1869,12 @@ function vReddit(v) {
   const tabs = [["items", "Fils à traiter", items.length], ["drafts", "Brouillons", drafts.length], ["done", "Publiées", done.length]];
   const a = acct(cur), stats = (RDT?.accounts || []).find(x => x.account === cur)?.stats;
   v.innerHTML = `<div class="head"><div><h1>Reddit</h1><p>Les fils de vos subs arrivent dans la veille, lus via l'archive publique Arctic Shift : le studio n'appelle jamais Reddit et ne publie rien. L'IA rédige un brouillon ; vous le copiez, le publiez vous-même sur Reddit, puis vous cliquez « Marquer publié ».</p></div></div>
-    <div class="card"><div class="row"><select aria-label="Compte" id="rd-acc" style="width:auto">${accs.map(x => `<option value="${esc(x.name)}" ${x.name === cur ? "selected" : ""}>${esc(x.displayName || x.name)}</option>`).join("")}</select>
-      <input aria-label="Ajouter un fil par son lien (secours si le relevé l'a raté)" id="rd-url" placeholder="Ajouter un fil par son lien (secours si le relevé l'a raté)" style="flex:1;width:auto;min-width:200px"><button class="btn primary sm" data-act="reddit-add-url">${I.spark} Ajouter et rédiger</button></div>
-      <p class="hint" style="margin-bottom:0">Le lien n'est jamais ouvert par le studio : le fil est lu dans Arctic Shift par son identifiant.
+    <div class="card"><div class="row"><select aria-label="Compte" id="rd-acc" class="w-auto">${accs.map(x => `<option value="${esc(x.name)}" ${x.name === cur ? "selected" : ""}>${esc(x.displayName || x.name)}</option>`).join("")}</select>
+      <input aria-label="Ajouter un fil par son lien (secours si le relevé l'a raté)" id="rd-url" placeholder="Ajouter un fil par son lien (secours si le relevé l'a raté)" class="fx-1 w-auto minw-200"><button class="btn primary sm" data-act="reddit-add-url">${I.spark} Ajouter et rédiger</button></div>
+      <p class="hint mb-0">Le lien n'est jamais ouvert par le studio : le fil est lu dans Arctic Shift par son identifiant.
         ${stats ? ` Réponses publiées : ${stats.published} · mentions de KinFlux : ${stats.mentions} · ${a?.sources?.reddit?.warmup === false ? (stats.mentionOk ? "une mention est permise" : `prochaine mention possible dans ${stats.nextMentionIn} réponse(s)`) : "réchauffement actif : aucune mention"}.` : ""}
         <span data-src-status="${esc(cur || "")}"></span></p></div>
-    <div class="seg" id="rdf" style="margin:18px 0 12px">${tabs.map(([k, l, n]) => `<button data-act="reddit-tab" data-f="${k}" class="${k === f ? "on" : ""}">${l} (${n})</button>`).join("")}</div>
+    <div class="seg my-seg" id="rdf">${tabs.map(([k, l, n]) => `<button data-act="reddit-tab" data-f="${k}" class="${k === f ? "on" : ""}">${l} (${n})</button>`).join("")}</div>
     ${lists[f][0].length ? `<div class="${f === "items" ? "items-grid" : ""}">${lists[f][0].slice(0, 120).map(lists[f][1]).join("")}</div>` : empty(I.radar, "Rien ici", f === "items" ? "Réglez vos subs ci-dessous puis lancez « Relever maintenant », ou ajoutez un fil par son lien." : f === "drafts" ? "Rédigez une réponse depuis un fil." : "Les réponses que vous avez marquées publiées apparaissent ici.")}
     ${a ? `<h2>Réglages Reddit</h2>${sourcesBox(a)}` : ""}`;
   const sel = $("#rd-acc", v);
