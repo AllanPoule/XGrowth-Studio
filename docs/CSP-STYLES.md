@@ -73,7 +73,7 @@ Une vue par lot, chacune dans une PR légère (relecture + tests, Lighthouse acc
 | 9 | Assistant (`wizard`, `1625-1790`) et restitution du test d'IA (`aiTestResult`) — **fait** (11/12/2026) | 12 (15) | 4 règles (`.mb-6`, `svg.ico-14-ok`, `a.x-muted`) |
 | 10 | Reddit : `redditItemCard`, `redditDraftCard`, `vReddit` (`1824-1912`) — **fait** (11/12/2026) | 9 (9) | 3 règles (`.mb-0`, `.minw-160`, `.minw-200`) |
 | 11 | Entrée et coque : `liBanner`, `authShell`, `renderSetup`, `renderLogin`, `accountSelect`, sélecteurs de type et de ligne, indice de la file, `typesEditor`, gabarits `li-hooks` / `li-humanize` / `li-audit`, `campaignForm` — **fait** (11/12/2026) | 18 (21) | 5 règles (`.authbox .brand.brand-auth`, `.card.bd-warn`, `.ta-c`, `.w-100`, `.mt-n6`) |
-| 12 (final) | Retirer `'unsafe-inline'` de `server.go`, test d'en-tête | 1 + test | 0 |
+| 12 (final) — **fait** (11/12/2026) | Retirer `'unsafe-inline'` de `server.go`, test d'en-tête | 1 + test | 0 |
 
 Les plages des lots 1 à 11 couvrent l'essentiel des 162 lignes (la somme des estimations ci-dessus en donne ~156, l'écart venant de lignes isolées hors plage, à rattacher au lot voisin au moment du lot) ; vérification de chaque lot : `grep -c 'style="'` sur la plage descend à 0, et le total de `app.js` décroît d'autant.
 
@@ -106,7 +106,8 @@ Décision de Louis : **A**, le 10/12/2026 (lot 1 = `vInbox`, avec création du b
 | 8 formulaires de comptes (`accountForm`, `linkedinAccountForm`, `sourcesBox`, `sourcesCommon`) | fait (11/12/2026) | 59 → 39 lignes, 68 → 45 attributs (0 dans le périmètre ; 20 lignes, 23 attributs retirés) | 39 lignes (45 attributs), lots 9 à 12 |
 | 9 assistant (`wizard`) + `aiTestResult` | fait (11/12/2026) | 39 → 27 lignes, 45 → 30 attributs (0 dans le périmètre ; 12 lignes, 15 attributs retirés) | 27 lignes (30 attributs), lots 10 à 12 |
 | 10 Reddit (`redditItemCard`, `redditDraftCard`, `vReddit`) | fait (11/12/2026) | 27 → 18 lignes, 30 → 21 attributs (0 dans les 3 fonctions ; 9 lignes, 9 attributs retirés) | 18 lignes (21 attributs), lots 11 et 12 |
-| 11 entrée, coque, sélecteurs, gabarits `li-*`, campagne | fait (11/12/2026) | 18 → 0 lignes, 21 → 0 attributs (18 lignes, 21 attributs retirés) | **0 ligne, 0 attribut : reste uniquement le lot 12** |
+| 11 entrée, coque, sélecteurs, gabarits `li-*`, campagne | fait (11/12/2026) | 18 → 0 lignes, 21 → 0 attributs (18 lignes, 21 attributs retirés) | 0 ligne, 0 attribut ; reste le lot 12 |
+| 12 `server.go` + test d'en-tête | fait (11/12/2026) | 0 → 0 | **plan 12/12 terminé** : `style-src 'self'` sans `'unsafe-inline'` |
 
 Deux décomptes, à ne pas confondre (valeurs sur `main` après le lot 7 ; après le lot 8 : 39 et 45 ; après le lot 9 : 27 et 30 ; après le lot 10 : 18 et 21 ; après le lot 11 : 0 et 0) :
 
@@ -202,13 +203,17 @@ Remarques du lot 11 (dernier lot de conversion) :
 - `scripts/csp-rejeu.js` : 19 états ajoutés, 2 paires chacun (clair, sombre), soit 38 paires. Écran d'entrée (`entree-connexion`, `entree-creation`) : le serveur de rejeu tourne en `--no-auth`, les écrans sont rendus par appel direct de `renderLogin()` / `renderSetup()`, pas par un vrai 401. `li-bandeau-deconnecte`, `-expire`, `-expire-bientot` (3 paires de la bannière, état posé dans `S.linkedin`). `campagne-ouverte` (formulaire avec une douleur) et `campagne-nouvelle` (formulaire vide). `types-reglages`, `types-compte`, `types-reglages-remplis` (types communs peuplés), `compose-types-remplis` et `compose-types-vides` (sélecteur de type visible / `hidden`). `queue-filtre-ligne` et `calendar-filtre-ligne` (filtre de ligne ; l'indice de la file est rendu par `queue` et `calendar` existants, la file ayant des posts planifiés). `li-accroches`, `li-humanizer`, `li-audit`, `li-humanizer-sans-changement`, `li-audit-sans-suggestion` : `api()` simulée dans la page puis clic réel sur le bouton. Les fixtures n'ont aucun type de post : le rendu « liste vide » est celui des états par défaut.
 - Limites : les écrans d'entrée sont rendus mais pas atteints par la vraie authentification ; la console y affiche 1 message identique sur `main` et la tête (avertissement « Chrome verbose » sur un formulaire de mot de passe sans champ identifiant), seul état à console non nulle. Les 2 attributs `style` du DOM restants sur les états à zones de texte ouvertes sont la hauteur posée en JS (identique sur `main`).
 
-## 9. Lot 12 (reste à faire, NON LÉGER)
+## 9. Lot 12 (fait, NON LÉGER)
 
-Retirer `'unsafe-inline'` de `style-src` dans `server.go` et ajouter un test d'en-tête (le test Go lit l'en-tête `Content-Security-Policy` et refuse `unsafe-inline`). Aucun autre changement.
+Fait : `'unsafe-inline'` est retiré de `style-src` dans `server.go` (ligne du gestionnaire `GET /`, une ligne modifiée ; ni nonce, ni `style-src-attr`, ni `style-src-elem`, autres directives et ordre identiques). Le test d'en-tête (`security_headers_test.go`) lit `Content-Security-Policy` sur `/`, `/app.js`, `/app.css` et `/brand.css`, exige `style-src 'self';` et refuse `unsafe-inline` ; un second test vérifie que la CSP des médias (`default-src 'none'; sandbox`, `server.go`, gestionnaire `GET /api/posts/{id}/media-file`) reste inchangée.
+
+Retour arrière : remettre `'unsafe-inline'` dans `style-src` (`server.go`, une ligne : `style-src 'self' 'unsafe-inline'`), adapter le test d'en-tête, puis `xgrowth-deploy`.
+
+Portée de la CSP : elle n'est posée que par le gestionnaire statique (`GET /` : pages, scripts, feuilles, SVG, URL inconnue sans point qui renvoie `index.html`, fichier inconnu avec point qui renvoie le 404 du serveur de fichiers) et, avec sa propre valeur, par la réponse de l'aperçu de média. Les réponses des routes d'API (JSON, 401 sans session) ne portent pas de CSP : elles n'affichent rien.
 
 Contrôles à faire pour le lot 12 :
 
-- En-têtes : `curl -sI` sur `/`, `/app.js`, `/app.css`, `/brand.css` et une route d'API : `Content-Security-Policy` sans `'unsafe-inline'` dans `style-src`, valeur identique sur toutes les réponses.
+- En-têtes : `curl -sI` sur `/`, `/app.js`, `/app.css`, `/brand.css` et une route d'API : `Content-Security-Policy` sans `'unsafe-inline'` dans `style-src`, valeur identique sur toutes les réponses du gestionnaire statique ; les routes d'API ne portent pas de CSP et l'aperçu de média garde `default-src 'none'; sandbox`.
 - `go vet ./...` et `go test ./...`, dont le nouveau test d'en-tête.
 - Console sans erreur ni violation CSP (`Refused to apply inline style`) sur TOUTES les vues, clair et sombre : Accueil, File, Calendrier, Publiées, Veille, Commentaires, Réponses, Créer, Contrôle, Réglages (comptes ouverts, types), assistant (6 étapes), Reddit (3 onglets), écran d'entrée (connexion et création du mot de passe, avec une vraie authentification), bannière LinkedIn, gabarits `li-*` déclenchés.
 - `node scripts/csp-rejeu.js` : toutes les paires identiques, colonne « violations CSP stricte » à 0 → 0 (la CSP stricte y est déjà forcée par interception).
