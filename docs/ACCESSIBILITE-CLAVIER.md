@@ -84,7 +84,7 @@ Lecture : l'anneau `outline` dépasse 3 : 1 sur les quatre fonds dans les deux t
 | N° | Constat | Preuve / étapes pour reproduire | Gravité | Correctif minimal proposé |
 |---|---|---|---|---|
 | KB-1 | **Corrigé le 11/12/2026** (voir « KB-1 corrigé »). Pas de lien d'évitement : 17 arrêts Tab (bureau) avant le contenu de chaque vue | Charger `#/queue`, appuyer 18 fois sur Tab : le 18ᵉ arrêt est le premier élément de la vue (mesuré : « 1er arrêt dans la vue : #18 » sur les 12 vues). `document.querySelector("a[href^='#main'],.skip")` → `null`. | gênant (WCAG 2.4.1) | Ajouter en première position un lien « Aller au contenu » vers `#view` (avec `tabindex="-1"` sur la cible), visible au focus. |
-| KB-2 | Le focus est perdu (retombe sur `<body>`) après chaque re-rendu complet : Entrée sur un lien de navigation, changement de compte, segments de Commentaires / Réponses reçues / Réponses LinkedIn / Reddit, chaque étape de l'assistant | Accueil : Tab jusqu'à « À valider », Entrée → `location.hash = "#/queue"`, `document.activeElement` = `body` (le titre d'onglet change bien en « À valider · XGrowth Studio »). Reddit : focaliser « Brouillons (1) », Entrée → l'onglet bascule, `activeElement` = `body`. Assistant : Entrée sur « Commencer » → étape 2, `activeElement` = `body` (même retour à `<body>` constaté à chaque transition suivante, jusqu'à l'étape 8). `render()` remplace tout `#root` (`web/app.js`, fonction `render`). Conservé en revanche dans Créer et Veille (segments qui ne re-rendent pas). | gênant (WCAG 2.4.3) | Après `render()`, restaurer le focus sur l'élément équivalent (même `id` / `data-act` + `data-f`), et, sur changement de route, placer le focus sur le `<h1>` (`tabindex="-1"`). |
+| KB-2 | **Corrigé le 11/12/2026** (voir « KB-2 corrigé »). Le focus est perdu (retombe sur `<body>`) après chaque re-rendu complet : Entrée sur un lien de navigation, changement de compte, segments de Commentaires / Réponses reçues / Réponses LinkedIn / Reddit, chaque étape de l'assistant | Accueil : Tab jusqu'à « À valider », Entrée → `location.hash = "#/queue"`, `document.activeElement` = `body` (le titre d'onglet change bien en « À valider · XGrowth Studio »). Reddit : focaliser « Brouillons (1) », Entrée → l'onglet bascule, `activeElement` = `body`. Assistant : Entrée sur « Commencer » → étape 2, `activeElement` = `body` (même retour à `<body>` constaté à chaque transition suivante, jusqu'à l'étape 8). `render()` remplace tout `#root` (`web/app.js`, fonction `render`). Conservé en revanche dans Créer et Veille (segments qui ne re-rendent pas). | gênant (WCAG 2.4.3) | Après `render()`, restaurer le focus sur l'élément équivalent (même `id` / `data-act` + `data-f`), et, sur changement de route, placer le focus sur le `<h1>` (`tabindex="-1"`). |
 | KB-3 | Les toasts ne sont pas atteignables au clavier : `tabIndex = -1`, donc hors de l'ordre de tabulation ; la pause du minuteur « au focus » (`web/toast.js`) ne peut jamais être déclenchée au clavier ; un message d'erreur de 12 s ne peut être ni relu ni fermé au clavier | Dans la console : `toast("Test", true)`, puis Tab depuis le début : 60 Tab sans jamais atteindre `#toasts` (« atteint par Tab = false »). | mineur (le message est annoncé par `role="alert"` / `role="status"`) | Rendre le toast focalisable (`tabindex="0"`) ou ajouter un bouton de fermeture, et fermer à Échap. À traiter après HP-1. |
 
 ## Constats par vue
@@ -204,7 +204,7 @@ Preuve, parcours Tab dans Chrome headless (script indépendant hors dépôt, don
 2. Cliquer dans la page hors d'un contrôle (ou recharger), puis appuyer sur Tab et noter chaque arrêt ; compter les arrêts jusqu'à la sortie de la page ; refaire avec Maj+Tab.
 3. Pour un arrêt donné, vérifier l'indicateur depuis la console : `getComputedStyle(document.activeElement)` → `outlineStyle`, `outlineWidth`, `outlineColor` (à comparer avec le même élément une fois le focus passé au suivant).
 4. Q-1 : File → `document.querySelector("input[type=file]")` : `getComputedStyle(...).display` = `none` ; Tab jusqu'à la fin de la première carte : la zone « Ajouter une image » n'est jamais atteinte.
-5. KB-2 : Accueil → Tab jusqu'au lien « À valider », Entrée : `document.activeElement` = `<body>`.
+5. KB-2 (avant correctif) : Accueil → Tab jusqu’au lien « À valider », Entrée : `document.activeElement` = `<body>` ; après correctif : le `<h1>` « À valider ».
 6. W-1 : réglage `onboarded: false` dans les données fictives (`data.json`), recharger, Entrée sur « Commencer », inspecter le bouton d'icône de l'étape 2 (volet Accessibilité de DevTools : nom vide).
 
 ## Ce qui n'a pas été mesuré
@@ -225,3 +225,27 @@ Preuve (Chrome headless, vraies touches, script hors dépôt, données fictives,
 | Réponses LinkedIn, clair / sombre | idem | idem | 5,90 / 15,31 : 1 | 15,91 / 15,88 : 1 | `#view`, hash `#/replies` inchangé | sélecteur de compte de la vue | identique (40 → 41) |
 
 Seuil 3 : 1 respecté. `document.querySelector(".skip")` n'est plus `null`. `scripts/csp-rejeu.js` (`main` contre branche) : 36 paires, 0 différente, console 0/0. Lighthouse accessibilité (mobile) : File 100, Accueil 100, Commentaires 100. `go vet` et `go test ./...` OK. KB-2 (perte du focus au re-rendu) n'est pas traité : après Entrée, un re-rendu ramène encore le focus sur `<body>`.
+
+## KB-2 corrigé (11/12/2026)
+
+Correctif : `web/app.js` — `render()` et `wizard.render()` (qui remplacent tout `#root`) prennent avant le rendu une empreinte de l'élément focalisé (`focusSnap` : `id`, sinon balise + attributs `data-act` / `data-f` / `data-id` / `href`… et rang parmi les éléments équivalents), puis la restaurent après (`focusRestore`, `focus({preventScroll:true})`). Sur changement de route, le focus va au `<h1>` de la vue (`tabindex="-1"`). Jamais de restauration sur `textarea` ni `input` de saisie (curseur et sélection intacts) ; si l'élément a disparu, le focus va sur `#view` (ou le `<h1>` de l'assistant). `web/app.css` : une règle, `h1:focus{outline:none}` (le `<h1>` n'est pas un contrôle ; `brand.css` ne pose aucun `outline`).
+
+Sondage d'arrière-plan (`setInterval`, ~25 s) : même défaut de fond, corrigé par le même mécanisme et non en sautant le rendu. Choix : on garde le re-rendu (l'état serveur change : compteurs, statuts) et on restaure l'élément équivalent, sans déplacer le focus vers le `<h1>` (réservé au changement de route) et sans le prendre si le focus n'était pas dans l'application (`activeElement` = `body` reste `body`). Ne pas re-rendre « quand rien n'a changé » demanderait de comparer l'état ; plus de code et plus risqué.
+
+Preuve (Chrome headless, vraies touches, données fictives, avant = `main`, après = branche ; clair et sombre identiques) :
+
+| Parcours | Avant | Après |
+|---|---|---|
+| Accueil → Tab jusqu'à « À valider », Entrée | `body` | `h1` « À valider » |
+| Commentaires, segment « Envoyés », Entrée | `body` | `button` « Envoyés (1) » |
+| Réponses reçues, segment « Répondu », Espace | `body` | `button` « Répondu (0) » |
+| Réponses LinkedIn, segment « Traités », Entrée | `body` | `button` « Traités (1) » |
+| Reddit, segment « Brouillons », Espace | `body` | `button` « Brouillons (1) » |
+| Sélecteur de compte, flèche bas | `body` | `select#ctx-acc` |
+| Assistant : ouverture / choix de méthode (Entrée) | `body` | `h1` de l'étape / `button` du choix |
+| Sondage > 30 s, focus sur un lien de navigation | `body` | même lien |
+| Sondage > 30 s, focus sur un bouton de la vue | `body` | même bouton |
+| Sondage > 30 s, focus sur `#view` | `body` | `#view` |
+| Sondage > 30 s, aucun focus dans l'application | `body` | `body` (non volé) |
+
+Chaque cas du sondage a été observé avec un re-rendu réel de `#root` (compteur de mutations ≥ 1). `scripts/csp-rejeu.js` (`main` contre branche) : 36 paires, 0 différente, console 0/0. Lighthouse accessibilité : Accueil, File, Commentaires 100. `go vet` et `go test ./...` OK.
