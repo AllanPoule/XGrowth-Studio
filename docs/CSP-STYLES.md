@@ -219,3 +219,11 @@ Contrôles à faire pour le lot 12 :
 - `node scripts/csp-rejeu.js` : toutes les paires identiques, colonne « violations CSP stricte » à 0 → 0 (la CSP stricte y est déjà forcée par interception).
 - Lighthouse accessibilité de chaque vue inchangé par rapport à `main`.
 - Les `style` posés en JS (hauteur des zones de texte, `element.style.*`) ne sont pas bloqués par `style-src` (CSSOM) ; à vérifier qu'aucun code n'utilise `setAttribute("style", …)` ni `cssText`.
+
+## 10. Défense en profondeur : `esc()` sur les `data-*` d'identifiants (fait, LÉGER)
+
+- Constat : 59 attributs `data-*="${x.id}"` sur 44 lignes de `web/app.js` (`data-id`, `data-cnt`, `data-edit`, `data-media-drop`, `data-media-file`, `data-alt`, `data-line`, `data-li-out`, `data-fb`, `data-fb-cat`, `data-at`) interpolaient l'identifiant brut. Origine : `newID` du studio (`store.go`, préfixe + 5 octets hex) pour les posts, idées, retours, brouillons ; identifiants venus de X ou de Reddit (éléments de veille, réponses reçues) non maîtrisés. Aucune faille démontrée.
+- Correctif : `esc()` sur ces 59 occurrences, sans double échappement ; les identifiants hex ne changent pas, donc `dataset.id` et les sélecteurs restent valides.
+- Restent bruts, volontairement : clés fixes du code (`data-act`, `data-f`, `data-m`, `data-cf`, `data-pf`, `data-src`, `data-srcg`, `data-prompt`, `data-ctx`, `data-dropday`), index numériques (`data-i`, `data-n`, `data-idx`, `data-d`) et les sélecteurs `$(`[data-…="${id}"]`)` (ce sont des requêtes, pas du HTML).
+- Décompte : `grep -c 'esc(' web/app.js` 226 → 264 lignes ; `grep -o 'esc(' web/app.js | wc -l` 320 → 379 occurrences.
+- Test : `scripts/csp-rejeu.js` rend les vues File (`tweetCard` ×4 modes, `queueTile`), Idées, Retours, Réponses, Reddit et Veille avec des identifiants `"><img id=x src=x onerror=…>` et `" style="x`. Sur le binaire `main` : ÉCHEC (File, Retours, Veille : 1 à 15 éléments ou attributs injectés par rendu) ; sur la tête : 0.

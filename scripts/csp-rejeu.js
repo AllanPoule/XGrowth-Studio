@@ -243,6 +243,39 @@ async function launch(bin, port) { // serveur local sur données fictives jetabl
     console.log(`lot 11 piégé (campagne, types, bannière LinkedIn, li-accroches/humanizer/audit) | éléments/attributs injectés=${res} | ${res ? "ÉCHEC" : "OK"}`);
     await p.close();
   }
+  // Défense en profondeur : identifiants (posts, idées, retours, réponses, éléments Reddit/X) piégés dans les attributs data-* des vues File, Idées, Retours, Réponses, Reddit et Veille. Rien ne doit devenir élément ni attribut.
+  {
+    const p = await br.newPage(); await p.goto(`http://${B}/`);
+    await p.evaluate(() => { localStorage.clear(); location.hash = "#/queue" }); await p.reload({ waitUntil: "networkidle0" }); await sleep(400);
+    const res = await p.evaluate(() => {
+      const T1 = '"><img id=x src=x onerror="window.__x=1"> \'data-evil=\'1\' x=\'', T2 = '" style="x', out = [];
+      const count = () => document.querySelectorAll("#x, [onerror], [data-evil], [style='x']").length + (window.__x ? 1 : 0);
+      const zone = html => { document.body.insertAdjacentHTML("beforeend", "<div id=zone>" + html + "</div>"); const c = count(); document.getElementById("zone").remove(); return c };
+      const view = (name, fn) => { const v = document.createElement("div"); document.body.append(v); try { fn(v); const c = count(); out.push([name, c]) } catch (e) { out.push([name + " (erreur " + e.message + ")", 1]) } v.remove() };
+      for (const T of [T1, T2]) {
+        const acc = S.accounts[0]?.name || "demo";
+        const post = { id: T, account: acc, kind: "post", status: "draft", text: "Texte fictif", mediaAlt: "", history: [{ at: Date.now(), text: "v1", feedback: "x" }], created: Date.now() };
+        for (const mode of ["edit", "hand", "planned", "view"]) out.push(["File tweetCard " + mode, zone(tweetCard({ ...post, status: mode === "planned" ? "scheduled" : "draft", scheduledAt: Date.now() + 36e5, kind: mode === "hand" ? "reply" : "post" }, mode))]);
+        out.push(["File queueTile", zone(queueTile({ ...post, status: "scheduled", scheduledAt: Date.now() + 36e5 }))]);
+        out.push(["Reddit brouillon", zone(redditDraftCard({ ...post, kind: "reddit_reply", reddit: { sub: "demosub" }, targetUrl: "https://reddit.test/r/x/1" }))]);
+        out.push(["Reddit fil", zone(redditItemCard({ id: T, account: acc, source: "reddit:demosub", tweetId: "r1", url: "https://reddit.test/r/x/1", author: "a", text: "Titre", status: "pending" }))]);
+        const save = { ideas: S.ideas, items: S.items, learnings: S.learnings, inboxState: S.inboxState, posts: S.posts };
+        S.ideas = [{ id: T, account: acc, title: "Idée", status: "proposed", createdAt: Date.now() }, { id: T, account: acc, title: "Idée", status: "kept", createdAt: Date.now() }];
+        view("Idées", vQueue);
+        S.learnings = [{ id: T, account: acc, source: "reject", text: "Retour", category: "tone", createdAt: Date.now() }];
+        out.push(["Retours", zone(feedbackList())]);
+        S.items = [{ id: T, account: acc, source: "x:watch", tweetId: "123", author: "a", text: "Texte", status: "pending", fetchedAt: Date.now(), postedAt: Date.now() }, { id: T, account: acc, source: "x:watch", tweetId: "124", author: "a", text: "Texte", status: "kept", fetchedAt: Date.now(), postedAt: Date.now() }];
+        view("Veille", vWatch);
+        S.inboxState = [{ account: acc, entries: [{ id: T, author: "a", text: "Texte", postText: "Post", status: "todo", createdAt: Date.now() }] }];
+        view("Réponses", vInbox);
+        Object.assign(S, save);
+      }
+      return out;
+    });
+    const bad = res.filter(r => r[1]); if (bad.length) trap++;
+    console.log(`id piégés dans les attributs data-* (File, Idées, Retours, Réponses, Reddit, Veille) : ${res.length} rendus | éléments/attributs injectés=${bad.map(r => r[0] + ":" + r[1]).join(", ") || 0} | ${bad.length ? "ÉCHEC" : "OK"}`);
+    await p.close();
+  }
   await br.close(); keepOut = true; cleanup();
   console.log(`paires : ${n}, différentes : ${diff}, consoles non vides : ${dirty} ; captures dans ${out}`);
   process.exit(diff || dirty || trap ? 1 : 0);
