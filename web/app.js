@@ -491,7 +491,7 @@ function mediaBox(p) {
 }
 function liTools(p) {
   return `<div class="tw-why blk">
-    <div class="row"><label class="small muted">Ligne</label><select aria-label="Ligne" data-line="${esc(p.id)}" class="w-auto">${LINES.map(l => `<option ${p.line === l ? "selected" : ""}>${l}</option>`).join("")}</select>
+    <div class="row"><label class="small muted" for="li-line-${esc(p.id)}">Ligne</label><select id="li-line-${esc(p.id)}" aria-label="Ligne" data-line="${esc(p.id)}" class="w-auto">${LINES.map(l => `<option ${p.line === l ? "selected" : ""}>${l}</option>`).join("")}</select>
       <span class="spacer"></span><span class="small muted">Aides (sur demande)</span>
       <button class="btn sm ghost" data-act="li-hooks" data-id="${esc(p.id)}">Accroches</button>
       <button class="btn sm ghost" data-act="li-humanize" data-id="${esc(p.id)}">Humanizer</button>
