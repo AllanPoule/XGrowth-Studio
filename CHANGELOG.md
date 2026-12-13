@@ -16,6 +16,7 @@ dernière version.
   arguments, l'environnement et la configuration, dont un contenu de veille malveillant. README aligné sur la
   protection réelle et ses limites (Gemini non exécuté pour valider la politique). Les identifiants copiés ne sont
   recopiés que si la source n'a pas changé pendant l'appel ; les variables Vertex AI de Gemini (hors chemin de clés) sont transmises.
+- **Go 1.26.12** : `go.mod` passe de 1.26.11 à 1.26.12, qui corrige trois alertes de la bibliothèque standard atteintes par le téléchargement des sources de veille (`net/http`) : GO-2026-7049, GO-2026-7051 et GO-2026-7052.
 
 ### Corrigé
 - **Reddit (lot 2), relecture** : (1) le ratio 1 mention / 9 réponses n'est plus contournable : la mention n'est permise que
