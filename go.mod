@@ -1,6 +1,6 @@
 module github.com/AllanPoule/XGrowth-Studio
 
-go 1.26.12
+go 1.27.5
 
 require github.com/anthropics/anthropic-sdk-go/v2 v2.11.0
 
