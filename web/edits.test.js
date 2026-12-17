@@ -169,22 +169,101 @@ test("une édition en session conserve la version initiale même si S.posts avan
   assert.equal(app.calls[1].body.version, 7);
 });
 
-test("en cas d'échec (ex. conflit 409), le brouillon et sa version de base restent conservés", async () => {
+test("en cas d'échec HTTP 400 hors ErrStale, le brouillon et sa version de base restent conservés", async () => {
   const app = loadApp({
     initialStorage: {
-      "xg.edit.p1": JSON.stringify({ text: "brouillon en conflit", base: 2 }),
+      "xg.edit.p1": JSON.stringify({ text: "brouillon en erreur", base: 2 }),
     },
     posts: [{ id: "p1", text: "texte serveur v5", version: 5 }],
-    fetchHandler: async () => ({
-      status: 409,
-      json: async () => ({ ok: false, error: { message: "conflit de version" } }),
-    }),
+    fetchHandler: async (url) => {
+      if (url === "/api/state") {
+        return {
+          status: 200,
+          json: async () => ({ ok: true, data: { posts: [{ id: "p1", text: "texte serveur v5", version: 5 }] } }),
+        };
+      }
+      return {
+        status: 400,
+        json: async () => ({ ok: false, error: { code: "error", message: "erreur de validation" } }),
+      };
+    },
   });
 
   app.restoreEdits();
-  await assert.rejects(() => app.pushEdit("p1"), /conflit de version/);
+  await assert.rejects(() => app.pushEdit("p1"), /erreur de validation/);
 
+  assert.equal(app.calls.length, 1);
   assert.equal(app.calls[0].body.version, 2);
-  assert.equal(app.edits.p1, "brouillon en conflit");
-  assert.deepEqual(JSON.parse(app.localStorage.getItem("xg.edit.p1")), { text: "brouillon en conflit", base: 2 });
+  assert.equal(app.edits.p1, "brouillon en erreur");
+  assert.deepEqual(JSON.parse(app.localStorage.getItem("xg.edit.p1")), { text: "brouillon en erreur", base: 2 });
+});
+
+test("après un conflit ErrStale (HTTP 400), la base est recalée sur /api/state et le second pushEdit réussit", async () => {
+  let editAttempts = 0;
+  let renderCalls = 0;
+  const app = loadApp({
+    initialStorage: {
+      "xg.edit.p1": JSON.stringify({ text: "brouillon local", base: 2 }),
+    },
+    posts: [{ id: "p1", text: "texte initial v2", version: 2 }],
+    fetchHandler: async (url, opt) => {
+      if (url === "/api/posts/p1/edit") {
+        editAttempts++;
+        const body = JSON.parse(opt.body);
+        if (editAttempts === 1) {
+          assert.equal(body.version, 2);
+          return {
+            status: 400,
+            json: async () => ({
+              ok: false,
+              error: { code: "error", message: "le texte a changé entre-temps : rechargez le brouillon avant d'enregistrer" },
+            }),
+          };
+        }
+        assert.equal(body.version, 5);
+        return {
+          status: 200,
+          json: async () => ({ ok: true, data: { id: "p1", text: body.text, version: 6 } }),
+        };
+      }
+      if (url === "/api/state") {
+        return {
+          status: 200,
+          json: async () => ({
+            ok: true,
+            data: { posts: [{ id: "p1", text: "texte serveur v5", version: 5 }] },
+          }),
+        };
+      }
+      throw new Error("URL inattendue : " + url);
+    },
+  });
+
+  app.setRender(() => { renderCalls++; });
+  app.restoreEdits();
+  renderCalls = 0;
+
+  // 1er enregistrement : bloqué sur ErrStale, état serveur relu, base recalée à 5, texte conservé.
+  await assert.rejects(
+    () => app.pushEdit("p1"),
+    /Le brouillon a changé sur le serveur.*enregistrez à nouveau/i,
+  );
+
+  assert.equal(app.calls.length, 2);
+  assert.equal(app.calls[0].url, "/api/posts/p1/edit");
+  assert.equal(app.calls[0].body.version, 2);
+  assert.equal(app.calls[1].url, "/api/state");
+  assert.equal(renderCalls, 1);
+  assert.equal(app.edits.p1, "brouillon local");
+  assert.deepEqual(JSON.parse(app.localStorage.getItem("xg.edit.p1")), { text: "brouillon local", base: 5 });
+
+  // 2e enregistrement : envoie la nouvelle version de base (5) et réussit.
+  const res = await app.pushEdit("p1");
+
+  assert.equal(res.version, 6);
+  assert.equal(app.calls.length, 3);
+  assert.equal(app.calls[2].url, "/api/posts/p1/edit");
+  assert.deepEqual(app.calls[2].body, { text: "brouillon local", version: 5, clear: false });
+  assert.equal(app.edits.p1, undefined);
+  assert.equal(app.localStorage.getItem("xg.edit.p1"), null);
 });

@@ -102,14 +102,33 @@ function restoreEdits() {
   } catch {}
   if (changed) render();
 }
+// préfixe du message ErrStale renvoyé par le serveur (studio.go / server.go:628, HTTP 400)
+const STALE_ERR_MSG = "le texte a changé entre-temps";
 // enregistre le texte modifié d'un brouillon ; sans modification réelle, n'envoie rien
 async function pushEdit(id) {
   const t = edits[id], p = S.posts.find(x => x.id === id);
   if (t === undefined || (p && t === p.text)) { delete edits[id]; return null }
   const version = id in editBases ? editBases[id] : (p?.version || 0);
-  const r = await api(`/api/posts/${id}/edit`, { text: t, version, clear: t.trim() === "" });
-  delete edits[id];
-  return r;
+  try {
+    const r = await api(`/api/posts/${id}/edit`, { text: t, version, clear: t.trim() === "" });
+    delete edits[id];
+    return r;
+  } catch (err) {
+    if (typeof err?.message === "string" && err.message.includes(STALE_ERR_MSG)) {
+      let fresh;
+      try {
+        S = await api("/api/state");
+        fresh = S?.posts?.find(x => x.id === id);
+      } catch {}
+      if (fresh) {
+        editBases[id] = fresh.version || 0;
+        edits[id] = t;
+        render();
+        throw new Error("Le brouillon a changé sur le serveur : votre texte local est conservé, vérifiez-le puis enregistrez à nouveau pour remplacer la version du serveur.");
+      }
+    }
+    throw err;
+  }
 }
 let busy = false;
 let dirty = false;       // formulaire modifié et pas encore enregistré : pas de rafraîchissement automatique
