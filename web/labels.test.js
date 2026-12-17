@@ -30,3 +30,48 @@ test("linkLabels() est branché sur #root", () => {
   assert.match(s, /function linkLabels\(root\)/);
   assert.match(s, /new MutationObserver\(\(\) => linkLabels\(root\)\)/);
 });
+
+test("multi-comptes : IDs voice-field et src-primary-lbl préfixés par compte (KIN-1168)", () => {
+  const s = fs.readFileSync("web/app.js", "utf8");
+  assert.doesNotMatch(s, /\b(?:id|for)="voice-field"/);
+  assert.match(s, /for="voice-field-\$\{esc\(a\.name\)\}"/);
+  assert.match(s, /id="voice-field-\$\{esc\(a\.name\)\}"/);
+  assert.doesNotMatch(s, /\b(?:id|aria-labelledby)="src-primary-lbl"/);
+  assert.match(s, /id="src-primary-lbl-\$\{esc\(a\.name\)\}"/);
+  assert.match(s, /aria-labelledby="src-primary-lbl-\$\{esc\(a\.name\)\}"/);
+});
+
+test("liens icône ✕ : nom accessible présent y compris sur ob-unwatch (KIN-1168)", () => {
+  const s = fs.readFileSync("web/app.js", "utf8");
+  assert.match(s, /data-act="ob-unwatch"[^>]*title="Retirer"[^>]*aria-label="Retirer \$\{esc\(t\.value\)\}"/);
+  const bad = [...s.matchAll(/<a\b([^>]*)>✕<\/a>/g)].filter(m => !/\baria-label=/.test(m[1]));
+  assert.deepEqual(bad, []);
+});
+
+test("tableaux de données : en-têtes <thead>/<th> sur Règles apprises et Journal, et <th> sur chaque <table> (KIN-1168)", () => {
+  const s = fs.readFileSync("web/app.js", "utf8");
+  const rulesThead = s.match(/<thead><tr><th>Portée<\/th><th>Règle<\/th><th>Actions<\/th><\/tr><\/thead><tbody>/g) || [];
+  assert.equal(rulesThead.length, 2);
+  assert.match(s, /<thead><tr><th>Date<\/th><th>Niveau<\/th><th>Message<\/th><\/tr><\/thead><tbody>/);
+  const tablesWithoutTh = [...s.matchAll(/<table\b[^>]*>([\s\S]*?)<\/table>/g)].filter(m => !/<th\b/.test(m[1]));
+  assert.deepEqual(tablesWithoutTh, []);
+});
+
+test("baseline-ui CSS : 100dvh, #toasts safe-area + mobile, tabular-nums sur .kpi .v (KIN-1168)", () => {
+  const appCss = fs.readFileSync("web/app.css", "utf8");
+  const brandCss = fs.readFileSync("web/brand.css", "utf8");
+  assert.match(appCss, /\.app\{[^}]*min-height:100dvh/);
+  assert.match(appCss, /\.side\{[^}]*height:100dvh/);
+  assert.doesNotMatch(appCss, /\b100vh\b/);
+  assert.match(appCss, /#toasts\{[^}]*bottom:calc\(20px \+ env\(safe-area-inset-bottom\)\)/);
+  assert.match(appCss, /@media \(max-width:900px\)\{[\s\S]*#toasts\{bottom:calc\(76px \+ env\(safe-area-inset-bottom\)\)\}/);
+  assert.match(appCss, /\.kpi \.v\{[^}]*font-variant-numeric:tabular-nums/);
+  assert.match(brandCss, /\.kpi \.v\s*\{[^}]*font-variant-numeric:tabular-nums/);
+});
+
+test("CSP : aucun attribut style= en ligne dans web/app.js ni web/index.html (KIN-1168)", () => {
+  for (const f of ["web/app.js", "web/index.html"]) {
+    const s = fs.readFileSync(f, "utf8");
+    assert.doesNotMatch(s, /\bstyle\s*=/);
+  }
+});
