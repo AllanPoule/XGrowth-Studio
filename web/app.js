@@ -5,6 +5,7 @@
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const safeURL = u => { const s = String(u ?? "").trim(); return /^https?:\/\//i.test(s) ? s : "" };
 const store = {
   get(k, d) { try { const v = localStorage.getItem("xg." + k); return v === null ? d : v } catch { return d } },
   set(k, v) { try { localStorage.setItem("xg." + k, v) } catch {} },
@@ -216,7 +217,7 @@ function liBanner() {
 const typesFor = a => (a?.postTypes?.length ? a.postTypes : S.settings.postTypes) || [];
 const typeLabel = (accName, key) => typesFor(acct(accName)).find(t => t.key === key)?.label || key;
 const inheritedPrompt = k => S.settings.prompts?.[k] || S.defaults?.prompts?.[k] || "";
-const tweetURL = p => p.postUrn && /^https?:\/\//.test(p.postUrn) ? p.postUrn : p.tweetId && !String(p.tweetId).startsWith("dry-") ? `https://x.com/${handleOf(p.account)}/status/${p.tweetId}` : null;
+const tweetURL = p => safeURL(p.postUrn) || (p.tweetId && !String(p.tweetId).startsWith("dry-") ? `https://x.com/${handleOf(p.account)}/status/${p.tweetId}` : null);
 const who = () => store.get("who", "");
 const providerName = id => (P || []).find(p => p.id === id)?.name || ({ "claude-code": "Claude Code", codex: "Codex (ChatGPT)", gemini: "Gemini CLI", anthropic: "API Claude" }[id] || id);
 
@@ -858,11 +859,12 @@ function itemCard(i) {
   const sugg = i.suggestion === "keep" ? `<span class="pill ok" title="Suggestion de l'IA">${I.spark.replace("<svg", '<svg class="ico-12"')} Suggéré · ${i.score}/10</span>`
     : i.suggestion === "skip" ? `<span class="pill" title="Suggestion de l'IA : rien n'est ignoré sans vous">Peu pertinent · ${i.score}/10</span>` : "";
   const st = { kept: '<span class="pill accent">Gardé</span>', drafted: '<span class="pill ok">Rédigé</span>', ignored: '<span class="pill bad">Ignoré</span>' }[i.status] || "";
+  const url = safeURL(i.url);
   return `<article class="card icard ${i.suggestion === "skip" && i.status === "pending" ? "dim" : ""}">
     <div class="ic-head"><div class="av sm">${esc((i.author || "?")[0])}</div><div class="ic-who"><b>@${esc(i.author)}</b><span class="small muted">${rel(i.fetchedAt)} · ${esc(src)}</span></div>${isNew(i) ? `<span class="pill new" title="Récupéré depuis votre dernière visite">New</span>` : ""}</div>
     ${sugg || st ? `<div class="ic-pills">${sugg}${st}</div>` : ""}
     <div class="ic-text">${esc(i.text)}</div>
-    <div class="small muted">♥ ${nf(i.likes)} · 👁 ${nf(i.views)} · <a href="${esc(i.url)}" target="_blank" rel="noopener">Ouvrir sur X</a></div>
+    <div class="small muted">♥ ${nf(i.likes)} · 👁 ${nf(i.views)}${url ? ` · <a href="${esc(url)}" target="_blank" rel="noopener">Ouvrir sur X</a>` : ""}</div>
     ${i.reason ? `<div class="tw-why ic-why">${I.bulb}<span>${esc(i.reason)}${i.angle ? ` — <b>angle :</b> ${esc(i.angle)}` : ""}</span></div>` : ""}
     <div class="ic-actions">
       <button class="btn primary sm" data-act="item-draft" data-id="${esc(i.id)}" data-acc="${esc(i.account)}">${I.spark} En faire un post</button>
@@ -1824,11 +1826,12 @@ let RDT = null; // GET /api/reddit : compteur des mentions par compte
 function redditItemCard(i) {
   const sub = String(i.source).slice(7), lines = String(i.text || "").split("\n"), title = lines[0], rest = lines.slice(1).join("\n").trim();
   const st = { kept: '<span class="pill accent">Gardé</span>', drafted: '<span class="pill ok">Brouillon rédigé</span>', ignored: '<span class="pill bad">Ignoré</span>' }[i.status] || "";
+  const url = safeURL(i.url);
   return `<article class="card icard">
     <div class="ic-head"><div class="av sm">r/</div><div class="ic-who"><b>r/${esc(sub)}</b><span class="small muted">${i.postedAt ? rel(i.postedAt) : rel(i.fetchedAt)}${i.author ? ` · u/${esc(i.author)}` : ""}</span></div></div>
     ${st ? `<div class="ic-pills">${st}</div>` : ""}
     <div class="ic-text"><b>${esc(title)}</b>${rest ? `<div class="small mt-6 pre-wrap">${esc(rest.length > 400 ? rest.slice(0, 400) + "…" : rest)}</div>` : ""}</div>
-    <div class="small muted"><a href="${esc(i.url)}" target="_blank" rel="noopener noreferrer">Ouvrir le fil dans votre navigateur</a></div>
+    ${url ? `<div class="small muted"><a href="${esc(url)}" target="_blank" rel="noopener noreferrer">Ouvrir le fil dans votre navigateur</a></div>` : ""}
     <div class="ic-actions">
       <button class="btn primary sm" data-act="reddit-draft" data-id="${esc(i.id)}" data-acc="${esc(i.account)}">${I.spark} Rédiger une réponse</button>
       <div class="ic-row"><span class="spacer"></span>
@@ -1839,6 +1842,11 @@ function redditItemCard(i) {
 function redditDraftCard(p) {
   const g = p.reddit || {}, done = p.status === "handled", text = edits[p.id] ?? p.text, daddit = String(g.sub || "").toLowerCase() === "daddit";
   const alertIc = I.alert.replace("<svg", '<svg class="ico-14-va2"');
+  const targetUrl = safeURL(p.targetUrl), postUrl = safeURL(p.postUrn);
+  const links = [
+    targetUrl ? `<a href="${esc(targetUrl)}" target="_blank" rel="noopener noreferrer">Ouvrir le fil dans votre navigateur</a>` : "",
+    postUrl ? `<a href="${esc(postUrl)}" target="_blank" rel="noopener noreferrer">Votre réponse</a>` : "",
+  ].filter(Boolean).join(" · ");
   return `<article class="card" data-id="${esc(p.id)}">
     <div class="row"><b>r/${esc(g.sub || "")}</b>${g.warmup ? `<span class="pill accent" title="Aucune mention de KinFlux ni aucun lien">Réchauffement</span>` : ""}
       ${daddit ? `<span class="pill bad" title="Relecture protection des mineurs par Allan avant toute publication">r/daddit : relecture protection des mineurs</span>` : ""}
@@ -1847,7 +1855,7 @@ function redditDraftCard(p) {
     ${done ? `<div class="tw-text pre-wrap">${esc(p.text)}</div>` : `<textarea aria-label="Texte de la réponse" class="tw-edit" data-edit="${esc(p.id)}" rows="8">${esc(text)}</textarea>`}
     ${(p.warnings || []).map(w => `<div class="tw-why">${alertIc}<span>${esc(w)}</span></div>`).join("")}
     ${p.rationale && !done ? `<div class="tw-why">${I.bulb}<span>${esc(p.rationale)}</span></div>` : ""}
-    <div class="small muted mt-6">${p.targetUrl ? `<a href="${esc(p.targetUrl)}" target="_blank" rel="noopener noreferrer">Ouvrir le fil dans votre navigateur</a>` : ""}${p.postUrn && /^https?:\/\//.test(p.postUrn) ? ` · <a href="${esc(p.postUrn)}" target="_blank" rel="noopener noreferrer">Votre réponse</a>` : ""}</div>
+    ${links ? `<div class="small muted mt-6">${links}</div>` : ""}
     ${done ? "" : `<div class="tw-actions">
       <button class="btn primary sm" data-act="hand-copy" data-id="${esc(p.id)}">Copier</button>
       <input aria-label="Lien de votre réponse (facultatif)" data-rurl="${esc(p.id)}" placeholder="Lien de votre réponse (facultatif)" class="fx-1 w-auto minw-160">
@@ -1971,8 +1979,8 @@ function vComments(v) {
   const campName = id => camps.find(c => c.id === id)?.name || "campagne supprimée";
   const body = f === "out"
     ? (lists.out.length || dismissed.length ? `${lists.out.map(p => tweetCard(p, "view")).join("")}
-        ${dismissed.length ? `<h3 class="mt-18">Écartés par l'IA</h3>${dismissed.slice(0, 60).map(c => `<div class="card cand"><div class="row"><b>@${esc(c.author)}</b>${c.followers ? `<span class="small muted">${nf(c.followers)} abonnés</span>` : ""}<span class="spacer"></span><span class="pill">${esc(campName(c.campaignId))}</span>${c.score ? `<span class="pill">${c.score}/5</span>` : ""}</div>
-          <div class="tw-text small">${esc(c.text)}</div>${c.reason ? `<div class="hint">${esc(c.reason)}</div>` : ""}<a class="small" href="${esc(c.url)}" target="_blank" rel="noopener">Voir sur X</a></div>`).join("")}` : ""}`
+        ${dismissed.length ? `<h3 class="mt-18">Écartés par l'IA</h3>${dismissed.slice(0, 60).map(c => { const url = safeURL(c.url); return `<div class="card cand"><div class="row"><b>@${esc(c.author)}</b>${c.followers ? `<span class="small muted">${nf(c.followers)} abonnés</span>` : ""}<span class="spacer"></span><span class="pill">${esc(campName(c.campaignId))}</span>${c.score ? `<span class="pill">${c.score}/5</span>` : ""}</div>
+          <div class="tw-text small">${esc(c.text)}</div>${c.reason ? `<div class="hint">${esc(c.reason)}</div>` : ""}${url ? `<a class="small" href="${esc(url)}" target="_blank" rel="noopener">Voir sur X</a>` : ""}</div>`; }).join("")}` : ""}`
       : empty(I.x, "Rien d'écarté", "Les posts écartés par l'IA et les réponses rejetées apparaîtront ici."))
     : lists[f].length ? lists[f].map(p => tweetCard(p, f === "todo" ? "edit" : p.status === "published" ? "view" : "planned")).join("")
       : f === "todo" ? empty(I.reply, "Aucune réponse à valider", camps.length ? "Les campagnes actives cherchent des posts dans leur fenêtre horaire, au plus une fois par heure." : "Créez une campagne ci-dessous pour trouver des posts qui expriment une douleur que vous savez résoudre.")
