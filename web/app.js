@@ -65,13 +65,21 @@ let S = null;            // état serveur
 let P = null;            // fournisseurs d'IA détectés
 // textes modifiés non enregistrés, gardés dans le navigateur (un par brouillon) jusqu'à l'enregistrement
 const EDIT_KEY = "xg.edit.";
+const editBases = Object.create(null);
 const edits = new Proxy({}, {
   set(o, id, v) {
+    if (v === undefined) {
+      delete o[id];
+      delete editBases[id];
+      try { localStorage.removeItem(EDIT_KEY + id) } catch {}
+      return true;
+    }
     o[id] = v;
-    try { if (v === undefined) localStorage.removeItem(EDIT_KEY + id); else localStorage.setItem(EDIT_KEY + id, JSON.stringify({ text: v, base: S?.posts.find(x => x.id === id)?.version || 0 })) } catch {}
+    if (!(id in editBases)) editBases[id] = S?.posts.find(x => x.id === id)?.version || 0;
+    try { localStorage.setItem(EDIT_KEY + id, JSON.stringify({ text: v, base: editBases[id] })) } catch {}
     return true;
   },
-  deleteProperty(o, id) { delete o[id]; try { localStorage.removeItem(EDIT_KEY + id) } catch {} return true },
+  deleteProperty(o, id) { delete o[id]; delete editBases[id]; try { localStorage.removeItem(EDIT_KEY + id) } catch {} return true },
 });
 let editsRestored = false;
 function restoreEdits() {
@@ -85,9 +93,11 @@ function restoreEdits() {
       const id = k.slice(EDIT_KEY.length), p = S.posts.find(x => x.id === id);
       let v; try { v = JSON.parse(localStorage.getItem(k)) } catch {}
       if (!p || !v || typeof v.text !== "string" || v.text === p.text) { localStorage.removeItem(k); continue }
+      const base = Number.isFinite(v.base) ? v.base : 0;
+      editBases[id] = base;
       edits[id] = v.text;
       changed = true;
-      if ((p.version || 0) !== (v.base || 0)) setTimeout(() => toast("Un brouillon a changé sur le serveur depuis votre dernière modification : votre texte non enregistré est conservé, vérifiez-le avant d'enregistrer", true), 300);
+      if ((p.version || 0) !== base) setTimeout(() => toast("Un brouillon a changé sur le serveur depuis votre dernière modification : votre texte non enregistré est conservé, vérifiez-le avant d'enregistrer", true), 300);
     }
   } catch {}
   if (changed) render();
@@ -96,7 +106,8 @@ function restoreEdits() {
 async function pushEdit(id) {
   const t = edits[id], p = S.posts.find(x => x.id === id);
   if (t === undefined || (p && t === p.text)) { delete edits[id]; return null }
-  const r = await api(`/api/posts/${id}/edit`, { text: t, version: p?.version || 0, clear: t.trim() === "" });
+  const version = id in editBases ? editBases[id] : (p?.version || 0);
+  const r = await api(`/api/posts/${id}/edit`, { text: t, version, clear: t.trim() === "" });
   delete edits[id];
   return r;
 }
