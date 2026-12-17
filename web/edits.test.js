@@ -267,3 +267,79 @@ test("après un conflit ErrStale (HTTP 400), la base est recalée sur /api/state
   assert.equal(app.edits.p1, undefined);
   assert.equal(app.localStorage.getItem("xg.edit.p1"), null);
 });
+
+test("une frappe survenue pendant l'aller-retour ErrStale est conservée après recalage et envoyée au second pushEdit (KIN-1176)", async () => {
+  let editAttempts = 0;
+  let app;
+  app = loadApp({
+    initialStorage: {
+      "xg.edit.p1": JSON.stringify({ text: "brouillon initial", base: 2 }),
+    },
+    posts: [{ id: "p1", text: "texte initial v2", version: 2 }],
+    fetchHandler: async (url, opt) => {
+      if (url === "/api/posts/p1/edit") {
+        editAttempts++;
+        const body = JSON.parse(opt.body);
+        if (editAttempts === 1) {
+          assert.equal(body.version, 2);
+          assert.equal(body.text, "brouillon initial");
+          // L'utilisateur continue de taper pendant le POST /edit.
+          app.edits.p1 = "brouillon initial + frappe pendant edit";
+          return {
+            status: 400,
+            json: async () => ({
+              ok: false,
+              error: { code: "error", message: "le texte a changé entre-temps : rechargez le brouillon avant d'enregistrer" },
+            }),
+          };
+        }
+        assert.equal(body.version, 5);
+        assert.equal(body.text, "brouillon initial + frappe pendant edit et state");
+        return {
+          status: 200,
+          json: async () => ({ ok: true, data: { id: "p1", text: body.text, version: 6 } }),
+        };
+      }
+      if (url === "/api/state") {
+        // L'utilisateur continue de taper pendant le GET /api/state.
+        app.edits.p1 = "brouillon initial + frappe pendant edit et state";
+        return {
+          status: 200,
+          json: async () => ({
+            ok: true,
+            data: { posts: [{ id: "p1", text: "texte serveur v5", version: 5 }] },
+          }),
+        };
+      }
+      throw new Error("URL inattendue : " + url);
+    },
+  });
+
+  app.restoreEdits();
+
+  // 1er pushEdit : ErrStale, base recalée à 5, frappes survenues pendant l'aller-retour conservées.
+  await assert.rejects(
+    () => app.pushEdit("p1"),
+    /Le brouillon a changé sur le serveur.*enregistrez à nouveau/i,
+  );
+
+  assert.equal(app.edits.p1, "brouillon initial + frappe pendant edit et state");
+  assert.deepEqual(
+    JSON.parse(app.localStorage.getItem("xg.edit.p1")),
+    { text: "brouillon initial + frappe pendant edit et state", base: 5 },
+  );
+
+  // 2e pushEdit : envoie le texte le plus récent avec la nouvelle base (5).
+  const res = await app.pushEdit("p1");
+
+  assert.equal(res.version, 6);
+  assert.equal(app.calls.length, 3);
+  assert.equal(app.calls[2].url, "/api/posts/p1/edit");
+  assert.deepEqual(app.calls[2].body, {
+    text: "brouillon initial + frappe pendant edit et state",
+    version: 5,
+    clear: false,
+  });
+  assert.equal(app.edits.p1, undefined);
+  assert.equal(app.localStorage.getItem("xg.edit.p1"), null);
+});
