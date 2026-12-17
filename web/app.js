@@ -1072,8 +1072,8 @@ function rulesBlock() {
     <div class="row mt-8"><label class="toggle"><input type="checkbox" data-setting="autoPerfAnalysis" ${S.settings.autoPerfAnalysis ? "checked" : ""}><span class="sw"></span>Analyse hebdomadaire des performances</label>
       <span class="spacer"></span><span class="small muted">Les règles de performance restent à valider.</span>
       <button class="btn sm" data-act="perf-analyze">${I.spark} Analyser les performances</button></div>
-    ${live.length ? `<table class="mt-12">${live.map(row).join("")}</table>` : `<p class="hint">Aucune règle apprise pour l'instant.</p>`}
-    ${old.length ? `<details class="tune mt-10"><summary>Règles refusées ou retirées (${old.length})</summary><table>${old.map(row).join("")}</table></details>` : ""}`;
+    ${live.length ? `<table class="mt-12"><thead><tr><th>Portée</th><th>Règle</th><th>Actions</th></tr></thead><tbody>${live.map(row).join("")}</tbody></table>` : `<p class="hint">Aucune règle apprise pour l'instant.</p>`}
+    ${old.length ? `<details class="tune mt-10"><summary>Règles refusées ou retirées (${old.length})</summary><table><thead><tr><th>Portée</th><th>Règle</th><th>Actions</th></tr></thead><tbody>${old.map(row).join("")}</tbody></table></details>` : ""}`;
 }
 
 // bilan de POST /api/rules/analyze : nombre de règles proposées, suivi de
@@ -1124,7 +1124,7 @@ function vSettings(v) {
       ${feedbackList()}
       ${rulesBlock()}</div>
     <h2>Journal</h2>
-    <div class="card log-box"><table>${(S.log || []).slice().reverse().map(e => `<tr><td class="small muted nowrap">${fmtDate(e.at, { dateStyle: "short", timeStyle: "short" })}</td><td><span class="pill ${e.level === "error" ? "bad" : ""}">${e.level}</span></td><td class="small">${esc(e.message)}</td></tr>`).join("") || `<tr><td class="muted">Rien pour l'instant.</td></tr>`}</table></div>`;
+    <div class="card log-box"><table><thead><tr><th>Date</th><th>Niveau</th><th>Message</th></tr></thead><tbody>${(S.log || []).slice().reverse().map(e => `<tr><td class="small muted nowrap">${fmtDate(e.at, { dateStyle: "short", timeStyle: "short" })}</td><td><span class="pill ${e.level === "error" ? "bad" : ""}">${e.level}</span></td><td class="small">${esc(e.message)}</td></tr>`).join("") || `<tr><td colspan="3" class="muted">Rien pour l'instant.</td></tr>`}</tbody></table></div>`;
   $$("[data-setting]", v).forEach(i => i.onchange = () => run(null, () => api("/api/settings", { [i.dataset.setting]: i.type === "number" ? Number(i.value) : i.checked }), "Réglage enregistré"));
   $$("[data-fb-cat]", v).forEach(sel => sel.onchange = () => run(null, () => api(`/api/learnings/${sel.dataset.fbCat}`, { category: sel.value }), "Catégorie enregistrée"));
   $$("[data-timing-mode]", v).forEach(sel => sel.onchange = () => {
@@ -1169,8 +1169,8 @@ function accountForm(a) {
         <div><label class="l">Écart maximum (min)</label><input name="timing.gapMax" type="number" min="1" value="${a.timing?.gapMax || 60}"></div>
         <div><label class="l">Aléa du premier post (± min)</label><input name="timing.jitter" type="number" min="0" max="120" value="${a.timing?.jitter ?? 15}"></div></div>
         <div class="hint">Un post validé sans date se cale après le dernier post du jour, avec un écart tiré au hasard ; s'il n'y en a pas encore, il part tout de suite si l'on est dans la plage.</div></div>
-      <div class="row between mt-14"><label class="l l-m0" for="voice-field">Voix</label><button class="btn ghost sm" data-act="voice-template">Insérer le modèle structuré</button></div>
-      <textarea id="voice-field" name="voice" rows="8" placeholder="Ton, phrases types, ce qu'on ne dit jamais, exemples… (texte long accepté)">${esc(a.voice)}</textarea>
+      <div class="row between mt-14"><label class="l l-m0" for="voice-field-${esc(a.name)}">Voix</label><button class="btn ghost sm" data-act="voice-template">Insérer le modèle structuré</button></div>
+      <textarea id="voice-field-${esc(a.name)}" name="voice" rows="8" placeholder="Ton, phrases types, ce qu'on ne dit jamais, exemples… (texte long accepté)">${esc(a.voice)}</textarea>
       <label class="l">Consignes</label><textarea name="instructions">${esc(a.instructions)}</textarea>
       <label class="l">Sujets</label><input name="topics" value="${esc((a.topics || []).join(", "))}">
       <label class="l">Critères de tri de la veille</label><textarea name="triageRules">${esc(a.triageRules)}</textarea>
@@ -1472,8 +1472,8 @@ function sourcesBox(a) {
     <label class="l">Dépôts GitHub étoilés</label><input aria-label="Dépôts GitHub étoilés" data-src="githubUser" value="${esc(src.githubUser || "")}" placeholder="Votre identifiant GitHub">
     <div class="hint">Chaque nouveau dépôt étoilé devient un contenu de veille.</div>
     <label class="toggle mt-14"><input type="checkbox" data-src="news" ${src.news ? "checked" : ""}><span class="sw"></span>Rédiger les actualités des sources primaires</label>
-    <div class="l" id="src-primary-lbl">Sources primaires (comptes suivis)</div>
-    ${users.length ? `<div class="chips" role="group" aria-labelledby="src-primary-lbl">${users.map(w => `<label class="chip ${w.primary ? "on" : ""}"><input type="checkbox" data-primary="${esc(w.id)}" ${w.primary ? "checked" : ""}>@${esc(w.value)}</label>`).join("")}</div>
+    <div class="l" id="src-primary-lbl-${esc(a.name)}">Sources primaires (comptes suivis)</div>
+    ${users.length ? `<div class="chips" role="group" aria-labelledby="src-primary-lbl-${esc(a.name)}">${users.map(w => `<label class="chip ${w.primary ? "on" : ""}"><input type="checkbox" data-primary="${esc(w.id)}" ${w.primary ? "checked" : ""}>@${esc(w.value)}</label>`).join("")}</div>
       <div class="hint">Un nouveau post d'une source primaire est rédigé en actualité une fois son fil calmé.</div>` : `<div class="hint">Suivez d'abord des comptes dans la Veille.</div>`}
     <label class="l">Consigne des brouillons de news</label><textarea aria-label="Consigne des brouillons de news" data-src="newsPrompt" rows="3" placeholder="${esc(S.settings.newsPrompt || SRC?.defaults?.newsPrompt || "Vide : la consigne commune")}">${esc(src.newsPrompt || "")}</textarea>
     <label class="l">Reddit : subs à relever (un par ligne)</label><textarea aria-label="Reddit : subs à relever" data-src="redditSubs" rows="4" placeholder="${esc((SRC?.defaults?.redditSubs || []).join("\n") || "vibecoding\nClaudeCode")}">${esc((rd.subs || []).join("\n"))}</textarea>
@@ -1718,7 +1718,7 @@ const wizard = {
     v.innerHTML = `<h1>Que voulez-vous surveiller ?</h1><p class="lead">Des comptes qui vous inspirent, des concurrents, une recherche. L'IA vous signale ce qui mérite un post. Facultatif.</p>
       <div class="card"><div class="row"><div class="seg" id="owk"><button data-k="user" class="on">Compte</button><button data-k="search">Recherche</button></div>
         <input aria-label="Handle ou requête à suivre" id="owv" placeholder="@handle" class="fx-1 w-auto"><button class="btn" data-act="ob-watch">Ajouter</button></div>
-        <div class="chips mt-12">${w.watch.map((t, i) => `<span class="chip on">${t.kind === "user" ? "@" : "🔎 "}${esc(t.value)} <a href="#" data-act="ob-unwatch" data-i="${i}" class="x-muted">✕</a></span>`).join("") || `<span class="small muted">Aucune cible pour l'instant.</span>`}</div></div>
+        <div class="chips mt-12">${w.watch.map((t, i) => `<span class="chip on">${t.kind === "user" ? "@" : "🔎 "}${esc(t.value)} <a href="#" data-act="ob-unwatch" data-i="${i}" class="x-muted" title="Retirer" aria-label="Retirer ${esc(t.value)}">✕</a></span>`).join("") || `<span class="small muted">Aucune cible pour l'instant.</span>`}</div></div>
       ${this.nav(w.addOnly ? "Créer le compte" : "Continuer", { skip: w.watch.length ? "" : "Passer" })}`;
     $$("#owk button").forEach(b => b.onclick = () => { $$("#owk button").forEach(x => x.classList.toggle("on", x === b)); $("#owv").placeholder = b.dataset.k === "user" ? "@handle" : "agents IA lang:fr -is:retweet" });
   },
