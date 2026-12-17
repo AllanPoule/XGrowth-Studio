@@ -123,7 +123,7 @@ async function pushEdit(id) {
       } catch {}
       if (fresh) {
         editBases[id] = fresh.version || 0;
-        edits[id] = t;
+        edits[id] = edits[id] ?? t;
         render();
         throw new Error("Le brouillon a changé sur le serveur : votre texte local est conservé, vérifiez-le puis enregistrez à nouveau pour remplacer la version du serveur.");
       }
