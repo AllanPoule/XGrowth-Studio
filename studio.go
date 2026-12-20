@@ -9,6 +9,7 @@ import (
 	"fmt"
 	neturl "net/url"
 	"os"
+	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
@@ -33,6 +34,36 @@ type Studio struct {
 	loopSt loopState
 	// aiCallTimeout : délai d'un appel IA du planificateur (0 = défaut)
 	aiCallTimeout time.Duration
+	// changelogDir : dossier racine autorisé pour les changelogs locaux (vide = fichiers locaux désactivés)
+	changelogDir string
+}
+
+// SetChangelogDir configure le dossier racine autorisé pour les fichiers de
+// changelog locaux. Une chaîne vide désactive les fichiers locaux (seules les
+// URL http(s) restent permises).
+func (s *Studio) SetChangelogDir(dir string) error {
+	dir = strings.TrimSpace(dir)
+	if dir == "" {
+		s.changelogDir = ""
+		return nil
+	}
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return fmt.Errorf("dossier des changelogs invalide : %w", err)
+	}
+	resolved, err := filepath.EvalSymlinks(abs)
+	if err != nil {
+		return fmt.Errorf("dossier des changelogs inaccessible : %w", err)
+	}
+	fi, err := os.Stat(resolved)
+	if err != nil {
+		return fmt.Errorf("dossier des changelogs inaccessible : %w", err)
+	}
+	if !fi.IsDir() {
+		return fmt.Errorf("dossier des changelogs %q : pas un répertoire", dir)
+	}
+	s.changelogDir = filepath.Clean(resolved)
+	return nil
 }
 
 func NewStudio(store *Store) *Studio {
@@ -142,7 +173,7 @@ func (s *Studio) SaveAccount(a *Account) error {
 	if err := normalizeTuning(a); err != nil {
 		return err
 	}
-	if err := normalizeSources(&a.Sources); err != nil {
+	if err := normalizeSources(&a.Sources, s.changelogDir); err != nil {
 		return err
 	}
 	return s.store.Update(func(d *Data) error {

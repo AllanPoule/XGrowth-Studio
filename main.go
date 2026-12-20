@@ -192,6 +192,11 @@ func main() {
 		fail("store", err)
 	}
 	st := NewStudio(store)
+	changelogDir := a.str("changelog-dir")
+	if changelogDir == "" {
+		changelogDir = os.Getenv("XGROWTH_CHANGELOG_DIR")
+	}
+	check(st.SetChangelogDir(changelogDir))
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
@@ -1204,6 +1209,7 @@ COMPTES
 SOURCES (changelog du produit, dépôts GitHub étoilés, actualités des sources primaires)
   account set <nom> [--changelog URL|/chemin] [--github-user login] [--news on|off] [--news-prompt "..."]
                     [--method "méthode de récupération (consignes libres)"]
+                    (les chemins locaux exigent --changelog-dir ou XGROWTH_CHANGELOG_DIR)
   watch primary <id> on|off              un compte suivi devient une source primaire (ses posts sont des actualités)
   sources [--account c]                  relève changelog et étoiles maintenant (les nouveautés vont dans la veille)
   sources news                           rédige les actualités dont le fil s'est calmé
@@ -1267,9 +1273,10 @@ VALIDATION ET PUBLICATION (rien ne part sans validation signée)
   hooks <id> [--apply N] | humanize <id> [--apply] | audit <id> | plan-week <compte>
                                          LinkedIn, méthode : aides sur demande, rien n'est modifié sans --apply
   metrics                                rafraîchit les statistiques des posts publiés
-  run [--every 60]                       planificateur : publication, veille, tri, statistiques
-  serve [--addr 127.0.0.1:8787] [--host studio.exemple.fr] [--no-auth] [--no-scheduler]
-                                         studio web + planificateur (mot de passe exigé)
+  run [--every 60] [--changelog-dir dossier]
+                                         planificateur : publication, veille, tri, statistiques
+  serve [--addr 127.0.0.1:8787] [--host studio.exemple.fr] [--changelog-dir dossier] [--no-auth] [--no-scheduler]
+                                         studio web + planificateur (mot de passe exigé ; XGROWTH_CHANGELOG_DIR pour les changelogs locaux)
   password                               change le mot de passe du studio (stdin ou XGROWTH_NEW_PASSWORD)
   log [-n 50] | version
 `

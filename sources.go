@@ -27,7 +27,7 @@ import (
 
 // SourceSettings : sources propres à un compte.
 type SourceSettings struct {
-	Changelog  string `json:"changelog,omitempty"`  // URL http(s) ou chemin absolu du changelog du produit
+	Changelog  string `json:"changelog,omitempty"`  // URL http(s) ou chemin absolu dans --changelog-dir
 	GitHubUser string `json:"githubUser,omitempty"` // dépôts étoilés de cet utilisateur GitHub
 	News       bool   `json:"news,omitempty"`       // rédiger les actualités des sources primaires
 	NewsPrompt string `json:"newsPrompt,omitempty"` // consigne des brouillons de news (vide = commune)
@@ -131,16 +131,83 @@ func keepLast(s []string, n int) []string {
 	return s
 }
 
+func isHTTPURL(loc string) bool {
+	u, err := url.Parse(loc)
+	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != ""
+}
+
+func hasDotDot(p string) bool {
+	for _, part := range strings.Split(filepath.ToSlash(p), "/") {
+		if part == ".." {
+			return true
+		}
+	}
+	return false
+}
+
+func localChangelogRel(loc, root string) (string, error) {
+	if root == "" {
+		if filepath.IsAbs(loc) {
+			return "", errors.New("changelog : les fichiers locaux sont désactivés ; utilisez une URL http(s) ou configurez --changelog-dir / XGROWTH_CHANGELOG_DIR")
+		}
+		return "", errors.New("changelog : une URL http(s) est attendue (pour un fichier local, configurez --changelog-dir / XGROWTH_CHANGELOG_DIR)")
+	}
+	if !filepath.IsAbs(loc) {
+		return "", errors.New("changelog : une URL http(s) ou un chemin absolu dans --changelog-dir")
+	}
+	if hasDotDot(loc) {
+		return "", errors.New("changelog : le chemin ne doit pas contenir « .. »")
+	}
+	cleanRoot := filepath.Clean(root)
+	cleanLoc := filepath.Clean(loc)
+	rel, err := filepath.Rel(cleanRoot, cleanLoc)
+	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+		// Cas où un répertoire parent système est un lien symbolique (ex. /var -> /private/var sur macOS)
+		if parent, perr := filepath.EvalSymlinks(filepath.Dir(cleanLoc)); perr == nil {
+			cand := filepath.Join(parent, filepath.Base(cleanLoc))
+			if r2, rerr := filepath.Rel(cleanRoot, cand); rerr == nil && r2 != "." && r2 != ".." && !strings.HasPrefix(r2, ".."+string(filepath.Separator)) && !filepath.IsAbs(r2) {
+				rel = r2
+				err = nil
+			}
+		}
+	}
+	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+		return "", errors.New("changelog : le chemin doit se trouver dans le dossier autorisé (--changelog-dir)")
+	}
+	return rel, nil
+}
+
+func openLocalChangelog(loc, root string) (*os.File, error) {
+	rel, err := localChangelogRel(loc, root)
+	if err != nil {
+		return nil, err
+	}
+	f, err := os.OpenInRoot(root, rel)
+	if err != nil {
+		return nil, fmt.Errorf("changelog : fichier inaccessible dans --changelog-dir : %w", err)
+	}
+	fi, err := f.Stat()
+	if err != nil {
+		f.Close()
+		return nil, err
+	}
+	if !fi.Mode().IsRegular() {
+		f.Close()
+		return nil, errors.New("changelog : le chemin doit désigner un fichier régulier")
+	}
+	return f, nil
+}
+
 // normalizeSources vérifie les sources d'un compte.
-func normalizeSources(s *SourceSettings) error {
+func normalizeSources(s *SourceSettings, changelogDir string) error {
 	s.Changelog, s.GitHubUser = strings.TrimSpace(s.Changelog), strings.TrimPrefix(strings.TrimSpace(s.GitHubUser), "@")
 	s.NewsPrompt, s.Method = strings.TrimSpace(s.NewsPrompt), strings.TrimSpace(s.Method)
-	if c := s.Changelog; c != "" {
-		u, err := url.Parse(c)
-		isURL := err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != ""
-		if !isURL && !filepath.IsAbs(c) {
-			return errors.New("changelog : une URL http(s) ou un chemin absolu sur le serveur")
+	if c := s.Changelog; c != "" && !isHTTPURL(c) {
+		f, err := openLocalChangelog(c, changelogDir)
+		if err != nil {
+			return err
 		}
+		_ = f.Close()
 	}
 	if err := normalizeReddit(&s.Reddit); err != nil {
 		return err
@@ -155,7 +222,7 @@ var githubUserRe = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$`)
 
 // SaveSources enregistre les sources d'un compte et ses sources primaires.
 func (s *Studio) SaveSources(account string, src SourceSettings, primary []string) (*Account, error) {
-	if err := normalizeSources(&src); err != nil {
+	if err := normalizeSources(&src, s.changelogDir); err != nil {
 		return nil, err
 	}
 	var out Account
@@ -191,9 +258,10 @@ var httpClient = &http.Client{Timeout: 20 * time.Second}
 // githubAPI est remplacé dans les tests.
 var githubAPI = "https://api.github.com"
 
-func fetchText(ctx context.Context, loc string) (string, error) {
-	if filepath.IsAbs(loc) {
-		f, err := os.Open(loc)
+func fetchText(ctx context.Context, loc, changelogDir string) (string, error) {
+	loc = strings.TrimSpace(loc)
+	if !isHTTPURL(loc) {
+		f, err := openLocalChangelog(loc, changelogDir)
 		if err != nil {
 			return "", err
 		}
@@ -283,9 +351,9 @@ func (s *Studio) PollSources(ctx context.Context, account string, force bool) []
 		var items []*Item
 		var errs []string
 		if c := a.Sources.Changelog; c != "" && (force || now.Sub(st.ChangelogAt) >= every) {
-			text, err := fetchText(ctx, c)
+			text, err := fetchText(ctx, c, s.changelogDir)
 			if err != nil {
-				errs = append(errs, "changelog : "+err.Error())
+				errs = append(errs, "changelog : "+strings.TrimPrefix(err.Error(), "changelog : "))
 			} else {
 				seen := map[string]bool{}
 				for _, h := range st.ChangelogSeen {
@@ -312,7 +380,7 @@ func (s *Studio) PollSources(ctx context.Context, account string, force bool) []
 						body = string([]rune(body)[:3000]) + "…"
 					}
 					link := ""
-					if !filepath.IsAbs(c) {
+					if isHTTPURL(c) {
 						link = c
 					}
 					items = append(items, &Item{ID: newID("i"), Account: a.Name, Source: "changelog", URL: link, Author: "changelog",
