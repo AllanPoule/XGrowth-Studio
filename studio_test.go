@@ -799,3 +799,45 @@ func TestPublishedPostRememberedAfterSaveFailure(t *testing.T) {
 		t.Errorf("limite d'un post par jour : %d posts envoyés sur X le même jour", len(e.x.posted))
 	}
 }
+
+func TestSaveAccountXAPITokenEnv(t *testing.T) {
+	e := newEnv(t)
+	valid := []struct {
+		in   string
+		want string
+	}{
+		{"", ""},
+		{"   ", ""},
+		{"X_USER_TOKEN", "X_USER_TOKEN"},
+		{"  X_USER_TOKEN_PERSO  ", "X_USER_TOKEN_PERSO"},
+		{"X_TOKEN_COMPTE_2", "X_TOKEN_COMPTE_2"},
+	}
+	for _, tc := range valid {
+		acc := &Account{Name: "xapi-ok", Handle: "@xapiok", Backend: "xapi", XAPITokenEnv: tc.in}
+		if err := e.st.SaveAccount(acc); err != nil {
+			t.Fatalf("SaveAccount(%q) : erreur inattendue : %v", tc.in, err)
+		}
+		if got := e.st.store.Snapshot().Account("xapi-ok").XAPITokenEnv; got != tc.want {
+			t.Fatalf("SaveAccount(%q) : XAPITokenEnv = %q, attendu %q", tc.in, got, tc.want)
+		}
+	}
+	invalid := []string{
+		"DUMMY_TEST_ENV",
+		"ANTHROPIC_API_KEY",
+		"MON_JETON",
+		"PATH",
+		"x_user_token",
+		"X_USER_TOKEN_",
+		"X_USER_TOKENFOO",
+		"X_TOKEN_",
+		"X_TOKEN_bad",
+	}
+	for _, bad := range invalid {
+		for _, backend := range []string{"xapi", "dryrun", "agentx"} {
+			acc := &Account{Name: "bad-" + backend, Handle: "@bad", Backend: backend, XAPITokenEnv: bad}
+			if err := e.st.SaveAccount(acc); err == nil {
+				t.Errorf("SaveAccount(backend=%s, env=%q) : erreur attendue", backend, bad)
+			}
+		}
+	}
+}
