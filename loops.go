@@ -80,9 +80,13 @@ type LoopStatus struct {
 }
 
 type loopState struct {
-	mu    sync.Mutex
-	loops map[string]*LoopStatus
-	sem   chan struct{}
+	mu        sync.Mutex
+	loops     map[string]*LoopStatus
+	sem       chan struct{}
+	inProcess bool
+
+	fileMu sync.Mutex
+	passes map[string]loopPass
 }
 
 // beginLoop note le début d'un passage ; false si le précédent tourne encore
@@ -109,23 +113,29 @@ func (s *Studio) beginLoop(name string) bool {
 
 func (s *Studio) endLoop(name string) {
 	s.loopSt.mu.Lock()
-	defer s.loopSt.mu.Unlock()
 	now := s.now().UTC()
 	if l := s.loopSt.loops[name]; l != nil {
 		l.Running, l.LastEnd = false, &now
 	}
-	// copie durable lue par le centre de contrôle (survit au redémarrage)
-	s.recordLoop(name, now)
+	every := s.every
+	s.loopSt.mu.Unlock()
+	// copie sur disque lue par le centre de contrôle (survit au redémarrage)
+	s.recordLoopEvery(name, now, every)
 }
 
-// SchedulerStatus : l'heure du dernier passage de chaque boucle.
-func (s *Studio) SchedulerStatus() map[string]LoopStatus {
+func (s *Studio) schedulerSnapshot() (map[string]LoopStatus, time.Duration, bool) {
 	s.loopSt.mu.Lock()
 	defer s.loopSt.mu.Unlock()
 	out := map[string]LoopStatus{schedulerLoopPublish: {}, schedulerLoopAI: {}}
 	for k, v := range s.loopSt.loops {
 		out[k] = *v
 	}
+	return out, s.every, s.loopSt.inProcess
+}
+
+// SchedulerStatus : l'heure du dernier passage de chaque boucle.
+func (s *Studio) SchedulerStatus() map[string]LoopStatus {
+	out, _, _ := s.schedulerSnapshot()
 	return out
 }
 
@@ -135,7 +145,15 @@ func runSchedulerLoops(ctx context.Context, st *Studio, every time.Duration, onR
 	if every < 10*time.Second {
 		every = 10 * time.Second
 	}
+	st.loopSt.mu.Lock()
 	st.every = every
+	st.loopSt.inProcess = true
+	st.loopSt.mu.Unlock()
+	defer func() {
+		st.loopSt.mu.Lock()
+		st.loopSt.inProcess = false
+		st.loopSt.mu.Unlock()
+	}()
 	var wg sync.WaitGroup
 	loop := func(name string, step func(context.Context) map[string]any) {
 		defer wg.Done()

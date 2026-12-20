@@ -238,3 +238,97 @@ func TestAIConcurrencyLimited(t *testing.T) {
 type aiFunc func(ctx context.Context) error
 
 func (f aiFunc) JSON(ctx context.Context, _, _ string, _ map[string]any, _ any) error { return f(ctx) }
+
+// endLoop relâche loopSt.mu avant l'écriture sur disque : SchedulerStatus,
+// beginLoop et aiSem ne bloquent pas pendant un accès disque lent.
+func TestEndLoopReleasesMutexBeforeDiskIO(t *testing.T) {
+	e := newEnv(t)
+	e.st.every = time.Minute
+	if !e.st.beginLoop(schedulerLoopPublish) {
+		t.Fatal("beginLoop(publish) a échoué")
+	}
+	// Simule une écriture scheduler.json en cours ou bloquée.
+	e.st.loopSt.fileMu.Lock()
+	done := make(chan struct{})
+	go func() {
+		e.st.endLoop(schedulerLoopPublish)
+		close(done)
+	}()
+
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		st := e.st.SchedulerStatus()
+		if !st[schedulerLoopPublish].Running && st[schedulerLoopPublish].LastEnd != nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			e.st.loopSt.fileMu.Unlock()
+			t.Fatal("SchedulerStatus a bloqué ou n'a pas vu la fin du passage pendant l'écriture disque")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+
+	if e.st.aiSem() == nil {
+		e.st.loopSt.fileMu.Unlock()
+		t.Fatal("aiSem nil")
+	}
+	if !e.st.beginLoop(schedulerLoopAI) {
+		e.st.loopSt.fileMu.Unlock()
+		t.Fatal("beginLoop(ai) a échoué pendant l'écriture disque")
+	}
+	select {
+	case <-done:
+		e.st.loopSt.fileMu.Unlock()
+		t.Fatal("endLoop s'est terminé sans attendre fileMu")
+	default:
+	}
+
+	e.st.loopSt.fileMu.Unlock()
+	waitFor(t, done, "endLoop ne s'est pas terminé après libération de fileMu")
+	if p := e.st.readLoops()[schedulerLoopPublish]; p.At.IsZero() {
+		t.Fatal("scheduler.json n'a pas été écrit")
+	}
+}
+
+// Vérifie l'absence de data race entre les boucles, SchedulerStatus, aiSem,
+// ControlReport et recordLoop.
+func TestSchedulerLoopConcurrencyRace(t *testing.T) {
+	e := newEnv(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	loopsDone := make(chan struct{})
+	go func() {
+		runSchedulerLoops(ctx, e.st, 10*time.Second, nil)
+		close(loopsDone)
+	}()
+
+	var wg sync.WaitGroup
+	for i := 0; i < 4; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for j := 0; j < 20; j++ {
+				_ = e.st.SchedulerStatus()
+				_ = e.st.aiSem()
+				_ = e.st.ControlReport(e.st.store.Snapshot())
+				e.st.recordLoop(schedulerLoopPublish, e.now)
+			}
+		}()
+	}
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		for j := 0; j < 10; j++ {
+			e.st.TickPublish(ctx)
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		for j := 0; j < 10; j++ {
+			e.st.TickAI(ctx)
+		}
+	}()
+
+	wg.Wait()
+	cancel()
+	waitFor(t, loopsDone, "runSchedulerLoops ne s'est pas arrêté")
+}

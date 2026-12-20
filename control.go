@@ -145,15 +145,25 @@ func (s *Studio) readLoops() map[string]loopPass {
 // processus du planificateur et celui du studio, sans réécrire data.json à
 // chaque passage. Un échec d'écriture ne bloque jamais le planificateur.
 func (s *Studio) recordLoop(name string, at time.Time) {
+	s.loopSt.mu.Lock()
 	every := s.every
+	s.loopSt.mu.Unlock()
+	s.recordLoopEvery(name, at, every)
+}
+
+func (s *Studio) recordLoopEvery(name string, at time.Time, every time.Duration) {
 	if every <= 0 {
 		every = defaultEvery
 	}
-	loops := s.readLoops()
-	loops[name] = loopPass{At: at.UTC(), EverySec: int(every / time.Second)}
-	b, err := json.Marshal(loopFile{Loops: loops})
+	s.loopSt.fileMu.Lock()
+	defer s.loopSt.fileMu.Unlock()
+	if s.loopSt.passes == nil {
+		s.loopSt.passes = s.readLoops()
+	}
+	s.loopSt.passes[name] = loopPass{At: at.UTC(), EverySec: int(every / time.Second)}
+	b, err := json.Marshal(loopFile{Loops: s.loopSt.passes})
 	if err == nil {
-		err = s.store.writeFile(s.loopsPath(), b)
+		err = writeFileAtomic(s.loopsPath(), b, false)
 	}
 	if err != nil {
 		s.logf("dernier passage du planificateur : échec de l'enregistrement")
@@ -256,14 +266,33 @@ func lateAfter(d *Data, now time.Time) []LatePost {
 }
 
 func (s *Studio) loopStatuses(now time.Time) []LoopHealth {
-	passes := s.readLoops()
-	// l'état en mémoire de loops.go (même processus) peut être plus récent
-	for name, ls := range s.SchedulerStatus() {
-		if ls.LastEnd == nil {
-			continue
+	status, every, inProcess := s.schedulerSnapshot()
+	everySec := int(every / time.Second)
+	allInMemory := inProcess
+	if allInMemory {
+		for _, name := range loopOrder {
+			if status[name].LastEnd == nil {
+				allInMemory = false
+				break
+			}
 		}
-		if p, ok := passes[name]; !ok || ls.LastEnd.After(p.At) {
-			passes[name] = loopPass{At: *ls.LastEnd, EverySec: int(s.every / time.Second)}
+	}
+	var passes map[string]loopPass
+	if allInMemory {
+		passes = make(map[string]loopPass, len(loopOrder))
+		for _, name := range loopOrder {
+			passes[name] = loopPass{At: *status[name].LastEnd, EverySec: everySec}
+		}
+	} else {
+		passes = s.readLoops()
+		// l'état en mémoire de loops.go (même processus) peut être plus récent
+		for name, ls := range status {
+			if ls.LastEnd == nil {
+				continue
+			}
+			if p, ok := passes[name]; !ok || ls.LastEnd.After(p.At) {
+				passes[name] = loopPass{At: *ls.LastEnd, EverySec: everySec}
+			}
 		}
 	}
 	out := make([]LoopHealth, 0, len(loopOrder))

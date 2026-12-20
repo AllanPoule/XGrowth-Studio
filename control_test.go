@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net"
 	"net/http"
@@ -321,5 +322,145 @@ func TestControlTickRecordsEachLoop(t *testing.T) {
 	}
 	if byName[schedulerLoopAI].LastAt != nil || !byName[schedulerLoopAI].Stale {
 		t.Fatalf("la boucle IA n'a pas tourné, elle doit être signalée : %+v", byName[schedulerLoopAI])
+	}
+}
+
+// Quand runSchedulerLoops tourne dans le même processus et que chaque boucle a
+// terminé au moins un passage, loopStatuses lit la mémoire sans relire scheduler.json.
+func TestLoopStatusesInProcessUsesMemory(t *testing.T) {
+	e := newEnv(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		runSchedulerLoops(ctx, e.st, time.Minute, nil)
+		close(done)
+	}()
+
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		st := e.st.SchedulerStatus()
+		if st[schedulerLoopPublish].LastEnd != nil && st[schedulerLoopAI].LastEnd != nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			cancel()
+			t.Fatal("les boucles n'ont pas terminé leur premier passage")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+
+	// Écrit un fichier scheduler.json avec des horodatages futurs et un intervalle
+	// distinct : si loopStatuses relisait le disque, la fusion garderait ces valeurs.
+	future := e.now.Add(10 * time.Minute)
+	b, err := json.Marshal(loopFile{Loops: map[string]loopPass{
+		schedulerLoopPublish: {At: future, EverySec: 999},
+		schedulerLoopAI:      {At: future, EverySec: 999},
+	}})
+	if err != nil {
+		cancel()
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(e.st.loopsPath(), b, 0o600); err != nil {
+		cancel()
+		t.Fatal(err)
+	}
+
+	for _, l := range e.st.loopStatuses(e.now) {
+		if l.Stale || l.LastAt == nil {
+			cancel()
+			t.Fatalf("boucle invalide en mémoire : %+v", l)
+		}
+		if l.EverySec != 60 || !l.LastAt.Equal(e.now.UTC()) {
+			cancel()
+			t.Fatalf("loopStatuses a relu le disque au lieu de la mémoire : %+v", l)
+		}
+	}
+
+	cancel()
+	waitFor(t, done, "runSchedulerLoops ne s'est pas arrêté")
+}
+
+// Si une boucle n'a pas encore fini son premier passage en mémoire, loopStatuses
+// se rabat sur scheduler.json pour compléter l'état (ex. juste après redémarrage).
+func TestLoopStatusesInProcessFallbackBeforeFirstPass(t *testing.T) {
+	e := newEnv(t)
+	diskAt := e.now.Add(-30 * time.Second).UTC()
+	b, err := json.Marshal(loopFile{Loops: map[string]loopPass{
+		schedulerLoopAI: {At: diskAt, EverySec: 60},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(e.st.loopsPath(), b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	e.st.loopSt.mu.Lock()
+	e.st.every = time.Minute
+	e.st.loopSt.inProcess = true
+	e.st.loopSt.mu.Unlock()
+	e.st.TickPublish(context.Background())
+
+	byName := map[string]LoopHealth{}
+	for _, l := range e.st.loopStatuses(e.now) {
+		byName[l.Name] = l
+	}
+	if byName[schedulerLoopPublish].LastAt == nil || !byName[schedulerLoopPublish].LastAt.Equal(e.now.UTC()) {
+		t.Fatalf("publish attendu depuis la mémoire : %+v", byName[schedulerLoopPublish])
+	}
+	if byName[schedulerLoopAI].LastAt == nil || !byName[schedulerLoopAI].LastAt.Equal(diskAt) || byName[schedulerLoopAI].Stale {
+		t.Fatalf("ai attendu depuis scheduler.json : %+v", byName[schedulerLoopAI])
+	}
+}
+
+// Hors processus (xgrowth run + xgrowth serve --no-scheduler), inProcess est faux :
+// loopStatuses lit scheduler.json écrit par l'autre processus.
+func TestLoopStatusesExternalFallback(t *testing.T) {
+	e := newEnv(t)
+	extAt := e.now.Add(-20 * time.Second).UTC()
+	b, err := json.Marshal(loopFile{Loops: map[string]loopPass{
+		schedulerLoopPublish: {At: extAt, EverySec: 60},
+		schedulerLoopAI:      {At: extAt, EverySec: 60},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(e.st.loopsPath(), b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, l := range e.st.loopStatuses(e.now) {
+		if l.Stale || l.LastAt == nil || !l.LastAt.Equal(extAt) {
+			t.Fatalf("état externe non lu : %+v", l)
+		}
+	}
+}
+
+// recordLoop écrit scheduler.json atomiquement sans fsync (contrairement à data.json)
+// et conserve les entrées existantes dans le cache en mémoire.
+func TestRecordLoopSkipsFsyncAndCachesReads(t *testing.T) {
+	e := newEnv(t)
+	orig := syncFile
+	t.Cleanup(func() { syncFile = orig })
+	var syncCalls int
+	syncFile = func(f *os.File) error {
+		syncCalls++
+		return f.Sync()
+	}
+
+	t1 := e.now.UTC()
+	t2 := e.now.Add(time.Second).UTC()
+	e.st.recordLoop(schedulerLoopPublish, t1)
+	e.st.recordLoop(schedulerLoopAI, t2)
+
+	if syncCalls != 0 {
+		t.Fatalf("recordLoop ne doit pas appeler fsync, obtenu %d appel(s)", syncCalls)
+	}
+	if _, err := os.Stat(e.st.loopsPath() + ".tmp"); !os.IsNotExist(err) {
+		t.Fatalf("fichier temporaire résiduel : %v", err)
+	}
+	got := e.st.readLoops()
+	if !got[schedulerLoopPublish].At.Equal(t1) || !got[schedulerLoopAI].At.Equal(t2) {
+		t.Fatalf("scheduler.json incomplet : %+v", got)
 	}
 }
