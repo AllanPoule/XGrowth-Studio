@@ -72,8 +72,8 @@ func orDefault(v, d int) int {
 }
 
 // L'état des sources vit dans sources.json, à côté de data.json : il n'alourdit
-// ni data.json ni l'état envoyé au navigateur. Il est lu et écrit sous le verrou
-// du studio (Store.View / Store.Update).
+// ni data.json ni l'état envoyé au navigateur. Il est protégé par son propre
+// verrou (Studio.sourcesMu) pour ne pas faire d'I/O disque sous Store.mu.
 type sourceStates map[string]*SourceState
 
 func (s *Studio) sourcesPath() string {
@@ -88,11 +88,11 @@ func (s *Studio) readSourceStates() sourceStates {
 	return out
 }
 
-// sourceStatesSnapshot lit l'état des sources sous verrou partagé.
+// sourceStatesSnapshot lit l'état des sources sous son propre verrou partagé.
 func (s *Studio) sourceStatesSnapshot() sourceStates {
-	var out sourceStates
-	s.store.View(func(*Data) { out = s.readSourceStates() })
-	return out
+	s.sourcesMu.RLock()
+	defer s.sourcesMu.RUnlock()
+	return s.readSourceStates()
 }
 
 func (m sourceStates) get(account string) SourceState {
@@ -103,25 +103,31 @@ func (m sourceStates) get(account string) SourceState {
 }
 
 // updateSources modifie l'état des sources d'un compte (et les données du
-// studio, par exemple pour ajouter des contenus de veille) sous le même verrou.
+// studio, par exemple pour ajouter des contenus de veille) sans faire d'I/O
+// sur sources.json sous Store.mu.
 func (s *Studio) updateSources(account string, fn func(d *Data, st *SourceState)) error {
-	return s.store.Update(func(d *Data) error {
-		all := s.readSourceStates()
-		k := strings.ToLower(account)
-		if all[k] == nil {
-			all[k] = &SourceState{}
-		}
+	s.sourcesMu.Lock()
+	defer s.sourcesMu.Unlock()
+	all := s.readSourceStates()
+	k := strings.ToLower(account)
+	if all[k] == nil {
+		all[k] = &SourceState{}
+	}
+	if err := s.store.Update(func(d *Data) error {
 		fn(d, all[k])
-		b, err := json.MarshalIndent(all, "", "  ")
-		if err != nil {
-			return err
-		}
-		tmp := s.sourcesPath() + ".tmp"
-		if err := os.WriteFile(tmp, b, 0o600); err != nil {
-			return err
-		}
-		return os.Rename(tmp, s.sourcesPath())
-	})
+		return nil
+	}); err != nil {
+		return err
+	}
+	b, err := json.MarshalIndent(all, "", "  ")
+	if err != nil {
+		return err
+	}
+	tmp := s.sourcesPath() + ".tmp"
+	if err := os.WriteFile(tmp, b, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, s.sourcesPath())
 }
 
 func keepLast(s []string, n int) []string {

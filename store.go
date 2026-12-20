@@ -348,9 +348,16 @@ func defaultSettings() Settings {
 type Store struct {
 	path    string
 	lock    *os.File
-	mu      sync.Mutex
-	data    *Data
-	modTime time.Time
+	mu      sync.RWMutex
+	writeMu sync.Mutex
+	// flockMu protège le comptage des lecteurs/écrivains partageant le
+	// descripteur s.lock afin qu'un lecteur ne relâche ni ne dégrade jamais
+	// le verrou flock d'un autre lecteur ou d'un écrivain en cours.
+	flockMu      sync.Mutex
+	flockReaders int
+	flockWriter  bool
+	data         *Data
+	modTime      time.Time
 	// noFsync saute le fsync des écritures de ce Store. Faux par défaut
 	// (durable) ; non exporté, aucune variable d'environnement ni drapeau :
 	// seuls des tests de simulation sur 24 h le posent.
@@ -383,12 +390,12 @@ func OpenStore(dir string) (*Store, error) {
 		return nil, err
 	}
 	s.lock = lf
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if err := s.flock(syscall.LOCK_EX); err != nil {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	if err := s.lockExclusive(); err != nil {
 		return nil, err
 	}
-	defer s.flock(syscall.LOCK_UN)
+	defer s.unlockExclusive()
 	if err := s.reload(); err != nil {
 		return nil, err
 	}
@@ -414,6 +421,72 @@ func OpenStore(dir string) (*Store, error) {
 func (s *Store) Dir() string { return filepath.Dir(s.path) }
 
 func (s *Store) flock(how int) error { return syscall.Flock(int(s.lock.Fd()), how) }
+
+func (s *Store) lockShared() error {
+	s.flockMu.Lock()
+	defer s.flockMu.Unlock()
+	if s.flockReaders == 0 && !s.flockWriter {
+		if err := s.flock(syscall.LOCK_SH); err != nil {
+			return err
+		}
+	}
+	s.flockReaders++
+	return nil
+}
+
+func (s *Store) unlockShared() {
+	s.flockMu.Lock()
+	defer s.flockMu.Unlock()
+	s.flockReaders--
+	if s.flockReaders == 0 && !s.flockWriter {
+		_ = s.flock(syscall.LOCK_UN)
+	}
+}
+
+func (s *Store) lockExclusive() error {
+	s.flockMu.Lock()
+	defer s.flockMu.Unlock()
+	if err := s.flock(syscall.LOCK_EX); err != nil {
+		return err
+	}
+	s.flockWriter = true
+	return nil
+}
+
+func (s *Store) unlockExclusive() {
+	s.flockMu.Lock()
+	defer s.flockMu.Unlock()
+	s.flockWriter = false
+	if s.flockReaders > 0 {
+		_ = s.flock(syscall.LOCK_SH)
+	} else {
+		_ = s.flock(syscall.LOCK_UN)
+	}
+}
+
+// needsReloadLocked indique si data.json a changé sur disque depuis s.modTime.
+// Doit être appelé sous s.mu.RLock ou s.mu.Lock.
+func (s *Store) needsReloadLocked() bool {
+	st, err := os.Stat(s.path)
+	if err != nil {
+		return false
+	}
+	return s.data == nil || !st.ModTime().Equal(s.modTime)
+}
+
+// ensureFreshRLock acquiert s.mu.RLock et ne passe en s.mu.Lock pour relire
+// data.json que si un autre processus a modifié le fichier sur disque.
+func (s *Store) ensureFreshRLock() {
+	s.mu.RLock()
+	if !s.needsReloadLocked() {
+		return
+	}
+	s.mu.RUnlock()
+	s.mu.Lock()
+	_ = s.reload()
+	s.mu.Unlock()
+	s.mu.RLock()
+}
 
 // reload relit data.json s'il a été modifié par un autre processus.
 func (s *Store) reload() error {
@@ -479,30 +552,37 @@ func migrate(d *Data) bool {
 }
 
 func (s *Store) save() error {
+	s.mu.RLock()
 	b, err := json.MarshalIndent(s.data, "", "  ")
+	s.mu.RUnlock()
 	if err != nil {
 		return err
 	}
+	return s.saveBytes(b)
+}
+
+func (s *Store) saveBytes(b []byte) error {
 	if err := s.writeFile(s.path, b); err != nil {
 		return err
 	}
 	if st, err := os.Stat(s.path); err == nil {
+		s.mu.Lock()
 		s.modTime = st.ModTime()
+		s.mu.Unlock()
 	}
 	// sauvegarde du jour : un échec n'invalide pas l'écriture principale
-	if err := backupIfDue(filepath.Dir(s.path), time.Now()); err != nil {
+	if err := backupBytesIfDue(filepath.Dir(s.path), time.Now(), b); err != nil {
 		fmt.Fprintln(os.Stderr, "xgrowth : sauvegarde impossible :", err)
 	}
 	return nil
 }
 
-// View donne un accès en lecture sous verrou.
+// View donne un accès en lecture sous verrou partagé.
 func (s *Store) View(fn func(d *Data)) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	_ = s.flock(syscall.LOCK_SH)
-	defer s.flock(syscall.LOCK_UN)
-	_ = s.reload()
+	_ = s.lockShared()
+	defer s.unlockShared()
+	s.ensureFreshRLock()
+	defer s.mu.RUnlock()
 	fn(s.data)
 }
 
@@ -517,37 +597,61 @@ func (s *Store) View(fn func(d *Data)) {
 // Ce qui n'est qu'en mémoire est perdu si le processus s'arrête avant une
 // écriture réussie.
 func (s *Store) Update(fn func(d *Data) error) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if err := s.flock(syscall.LOCK_EX); err != nil {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	if err := s.lockExclusive(); err != nil {
 		return err
 	}
-	defer s.flock(syscall.LOCK_UN)
-	if err := s.reload(); err != nil {
-		return err
+	defer s.unlockExclusive()
+
+	// copie l'état initial sous s.mu (relecture seulement si modifié par un autre processus)
+	var b []byte
+	s.mu.RLock()
+	if !s.needsReloadLocked() {
+		b, _ = json.Marshal(s.data)
+		s.mu.RUnlock()
+	} else {
+		s.mu.RUnlock()
+		s.mu.Lock()
+		if err := s.reload(); err != nil {
+			s.mu.Unlock()
+			return err
+		}
+		b, _ = json.Marshal(s.data)
+		s.mu.Unlock()
 	}
-	// travaille sur une copie : si fn échoue, rien n'est modifié en mémoire
-	b, _ := json.Marshal(s.data)
+
+	// travaille sur une copie hors s.mu : si fn échoue, rien n'est modifié en mémoire
 	work := &Data{}
 	_ = json.Unmarshal(b, work)
 	if err := fn(work); err != nil {
 		return err
 	}
+	out, err := json.MarshalIndent(work, "", "  ")
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
 	s.data = work
-	return s.save()
+	s.mu.Unlock()
+	return s.saveBytes(out)
 }
 
 // Snapshot renvoie une copie profonde (via JSON) pour la lire sans verrou.
 func (s *Store) Snapshot() *Data {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	_ = s.flock(syscall.LOCK_SH)
-	defer s.flock(syscall.LOCK_UN)
-	_ = s.reload()
-	b, _ := json.Marshal(s.data)
+	b := s.marshalSnapshot()
 	d := &Data{}
 	_ = json.Unmarshal(b, d)
 	return d
+}
+
+func (s *Store) marshalSnapshot() []byte {
+	_ = s.lockShared()
+	defer s.unlockShared()
+	s.ensureFreshRLock()
+	defer s.mu.RUnlock()
+	b, _ := json.Marshal(s.data)
+	return b
 }
 
 func newID(prefix string) string {

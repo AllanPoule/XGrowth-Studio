@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 )
@@ -33,6 +34,8 @@ type Studio struct {
 	loopSt loopState
 	// aiCallTimeout : délai d'un appel IA du planificateur (0 = défaut)
 	aiCallTimeout time.Duration
+	// sourcesMu protège les lectures et écritures de sources.json hors Store.mu
+	sourcesMu sync.RWMutex
 }
 
 func NewStudio(store *Store) *Studio {
@@ -558,38 +561,78 @@ func (s *Studio) RestorePost(id string, index int) (*Post, error) {
 // LinkedIn le fichier est vérifié à l'enregistrement : JPG, PNG ou GIF, 10 Mo
 // au plus, moins de 36 152 320 pixels. Le texte alternatif est gardé.
 func (s *Studio) SetMedia(id, path string) (*Post, error) {
+	validatedLI := false
+	if path != "" {
+		var checkLI bool
+		var preErr error
+		s.store.View(func(d *Data) {
+			p := d.Post(id)
+			if p == nil {
+				preErr = fmt.Errorf("post %q inconnu", id)
+				return
+			}
+			if err := editable(p); err != nil {
+				preErr = err
+				return
+			}
+			if handOnly(d.Account(p.Account), p) {
+				preErr = errors.New("une réponse ou un commentaire LinkedIn n'a pas de visuel")
+				return
+			}
+			checkLI = isLinkedIn(d.Account(p.Account))
+		})
+		if preErr != nil {
+			return nil, preErr
+		}
+		if checkLI {
+			if _, err := readLinkedInImage(path); err != nil {
+				return nil, err
+			}
+			validatedLI = true
+		}
+	}
+
 	var out *Post
 	var old string
-	err := s.store.Update(func(d *Data) error {
-		p := d.Post(id)
-		if p == nil {
-			return fmt.Errorf("post %q inconnu", id)
-		}
-		if err := editable(p); err != nil {
-			return err
-		}
-		if handOnly(d.Account(p.Account), p) {
-			return errors.New("une réponse ou un commentaire LinkedIn n'a pas de visuel")
-		}
-		if path != "" && isLinkedIn(d.Account(p.Account)) {
-			if _, err := readLinkedInImage(path); err != nil {
+	errRetryLI := errors.New("retry linkedin image validation")
+	for attempt := 0; attempt < 2; attempt++ {
+		err := s.store.Update(func(d *Data) error {
+			p := d.Post(id)
+			if p == nil {
+				return fmt.Errorf("post %q inconnu", id)
+			}
+			if err := editable(p); err != nil {
 				return err
 			}
+			if handOnly(d.Account(p.Account), p) {
+				return errors.New("une réponse ou un commentaire LinkedIn n'a pas de visuel")
+			}
+			if path != "" && !validatedLI && isLinkedIn(d.Account(p.Account)) {
+				return errRetryLI
+			}
+			old = p.MediaFile
+			p.MediaPath = path
+			p.MediaFile = "" // un chemin (ancien mode) ou le retrait remplace l'image déposée
+			if path == "" {
+				p.MediaAlt = ""
+			}
+			resetValidation(p)
+			out = p
+			return nil
+		})
+		if errors.Is(err, errRetryLI) {
+			if _, imgErr := readLinkedInImage(path); imgErr != nil {
+				return nil, imgErr
+			}
+			validatedLI = true
+			continue
 		}
-		old = p.MediaFile
-		p.MediaPath = path
-		p.MediaFile = "" // un chemin (ancien mode) ou le retrait remplace l'image déposée
-		if path == "" {
-			p.MediaAlt = ""
+		if err == nil {
+			s.dropMediaFile(old)
 		}
-		resetValidation(p)
-		out = p
-		return nil
-	})
-	if err == nil {
-		s.dropMediaFile(old)
+		return out, err
 	}
-	return out, err
+	return nil, errors.New("impossible de valider le visuel LinkedIn")
 }
 
 const maxMediaAlt = 4086 // limite LinkedIn du texte alternatif ; 120 caractères recommandés

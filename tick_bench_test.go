@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 )
@@ -128,4 +129,56 @@ func BenchmarkStoreReload(b *testing.B) {
 			b.Fatal(err)
 		}
 	}
+}
+
+// BenchmarkStoreConcurrentReadsDuringUpdate mesure la latence et le débit des
+// lectures concurrentes (View et Snapshot) pendant qu'une goroutine d'écriture
+// enchaîne des Store.Update durables (fsync actif).
+func BenchmarkStoreConcurrentReadsDuringUpdate(b *testing.B) {
+	run := func(b *testing.B, read func(*Store)) {
+		s, _ := benchStudio(b)
+		stop := make(chan struct{})
+		started := make(chan struct{})
+		var wg sync.WaitGroup
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			close(started)
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+					_ = s.store.Update(func(d *Data) error {
+						d.Settings.MinGapMinutes = 60
+						return nil
+					})
+				}
+			}
+		}()
+		<-started
+		b.ResetTimer()
+		b.RunParallel(func(pb *testing.PB) {
+			for pb.Next() {
+				read(s.store)
+			}
+		})
+		b.StopTimer()
+		close(stop)
+		wg.Wait()
+	}
+
+	b.Run("View", func(b *testing.B) {
+		run(b, func(st *Store) {
+			st.View(func(d *Data) {
+				_ = len(d.Posts)
+			})
+		})
+	})
+
+	b.Run("Snapshot", func(b *testing.B) {
+		run(b, func(st *Store) {
+			_ = st.Snapshot()
+		})
+	})
 }

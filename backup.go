@@ -121,6 +121,13 @@ func listBackups(dataDir string) []string {
 // backupIfDue crée la sauvegarde du jour si elle n'existe pas encore, puis
 // applique la rotation. L'état à sauvegarder est celui de data.json.
 func backupIfDue(dataDir string, now time.Time) error {
+	return backupBytesIfDue(dataDir, now, nil)
+}
+
+// backupBytesIfDue crée la sauvegarde du jour si elle n'existe pas encore,
+// puis applique la rotation. Quand data est fourni, il est écrit directement
+// sans relire data.json depuis le disque.
+func backupBytesIfDue(dataDir string, now time.Time, data []byte) error {
 	keep := backupKeep()
 	if keep == 0 {
 		return nil
@@ -131,9 +138,13 @@ func backupIfDue(dataDir string, now time.Time) error {
 			return nil
 		}
 	}
-	b, err := os.ReadFile(filepath.Join(dataDir, "data.json"))
-	if err != nil {
-		return err
+	b := data
+	if b == nil {
+		var err error
+		b, err = os.ReadFile(filepath.Join(dataDir, "data.json"))
+		if err != nil {
+			return err
+		}
 	}
 	if err := os.MkdirAll(backupDir(dataDir), 0o700); err != nil {
 		return err
