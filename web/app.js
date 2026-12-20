@@ -635,7 +635,7 @@ function sparkline(posts) {
   if (pts.length < 2) return "";
   const max = Math.max(...pts) || 1, w = 160, h = 40;
   const d = pts.map((y, i) => `${(i / (pts.length - 1)) * w},${h - (y / max) * (h - 4) - 2}`).join(" ");
-  return `<svg class="spark" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none"><defs><linearGradient id="sg" x1="0" x2="1"><stop offset="0" stop-color="#c7f586"/><stop offset="1" stop-color="#75dec1"/></linearGradient></defs><polyline points="${d}" fill="none" stroke="url(#sg)" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/></svg>`;
+  return `<svg class="spark" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none"><defs><linearGradient id="sg" x1="0" x2="1"><stop offset="0" stop-color="var(--chart-start)"/><stop offset="1" stop-color="var(--chart-end)"/></linearGradient></defs><polyline points="${d}" fill="none" stroke="url(#sg)" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/></svg>`;
 }
 
 // ------------------------------------------------------------------ glisser-déposer de la file
@@ -950,7 +950,7 @@ function vPublished(v) {
     <div class="kpis"><div class="kpi"><div class="k">Vues</div><div class="v">${nOrNA(t.views)}</div></div><div class="kpi"><div class="k">J'aime</div><div class="v">${nOrNA(t.likes)}</div></div>
       <div class="kpi"><div class="k">Reposts</div><div class="v">${nOrNA(t.retweets)}</div></div><div class="kpi"><div class="k">Réponses</div><div class="v">${nOrNA(t.replies)}</div></div></div>
     ${t.views != null && t.viewsPosts < t.measured ? `<p class="small muted">Les vues ne portent que sur ${t.viewsPosts} post${t.viewsPosts > 1 ? "s" : ""} sur ${t.measured} : pour les autres, le nombre de vues est indisponible.</p>` : ""}
-    ${last.length > 1 ? `<h2>Vues des derniers posts</h2><div class="card"><svg viewBox="0 0 ${last.length * 30} 120" class="chart-bars" preserveAspectRatio="none"><defs><linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#c7f586"/><stop offset="1" stop-color="#75dec1"/></linearGradient></defs>${last.map((p, i) => { const h = Math.max(2, (p.views / maxV) * 112); return `<rect x="${i * 30 + 5}" y="${120 - h}" width="20" height="${h}" rx="4" fill="url(#bg)"><title>${esc(p.text.slice(0, 80))} — ${p.views} vues</title></rect>` }).join("")}</svg></div>` : ""}
+    ${last.length > 1 ? `<h2>Vues des derniers posts</h2><div class="card"><svg viewBox="0 0 ${last.length * 30} 120" class="chart-bars" preserveAspectRatio="none"><defs><linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="var(--chart-start)"/><stop offset="1" stop-color="var(--chart-end)"/></linearGradient></defs>${last.map((p, i) => { const h = Math.max(2, (p.views / maxV) * 112); return `<rect x="${i * 30 + 5}" y="${120 - h}" width="20" height="${h}" rx="4" fill="url(#bg)"><title>${esc(p.text.slice(0, 80))} — ${p.views} vues</title></rect>` }).join("")}</svg></div>` : ""}
     ${withM.length ? `<h2>Meilleurs taux d'engagement</h2>${withM.map(p => post(p.id) ? tweetCard(post(p.id), "view") : "").join("")}` : ""}
     <h2>Comparaisons</h2><p class="small muted">${esc(st.note)}</p>
     ${statCompare("Type de post", st.compare.kind)}${statCompare("Longueur", st.compare.length)}${statCompare("Visuel", st.compare.media)}${statCompare("Origine", st.compare.origin)}

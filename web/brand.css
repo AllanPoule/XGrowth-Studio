@@ -4,9 +4,12 @@
 :root {
   --bg:#0b1015; --bg2:#0f161d; --panel:#151d25; --panel2:#1d2832;
   --line:#2a3740; --line2:#374751;
+  --control-border:#637784; --toggle-track-off:#637784; --toggle-thumb-on:#0b1015;
   --ink:#f5f8f3; --ink2:#dce4df; --muted:#9aa9ac; --faint:#84959b;
   --a1:#c7f586; --a2:#7dd8be; --a3:#b6aaff;
+  --chart-start:#c7f586; --chart-end:#75dec1;
   --grad:linear-gradient(115deg,#c7f586 0%,#a4ed9f 48%,#76dec1 100%);
+  --step-active-grad:linear-gradient(115deg, var(--chart-start) 0%, var(--chart-end) 100%);
   --ok:#79dbb4; --warn:#f4be69; --bad:#ff8897;
   --okbg:rgba(121,219,180,.11); --warnbg:rgba(244,190,105,.12); --badbg:rgba(255,136,151,.11);
   --r:18px; --r2:12px;
@@ -19,9 +22,12 @@
 :root[data-theme="light"] {
   --bg:#f3f5f1; --bg2:#edf1eb; --panel:#fff; --panel2:#f5f8f3;
   --line:#dde5dc; --line2:#c7d4c9;
+  --control-border:#76877e; --toggle-track-off:#708077; --toggle-thumb-on:#ffffff;
   --ink:#152522; --ink2:#314640; --muted:#536960; --faint:#5c6e64;
   --a1:#286a48; --a2:#277963; --a3:#615da3;
+  --chart-start:#286a48; --chart-end:#277963;
   --grad:linear-gradient(110deg,#c7f586 0%,#abeba7 48%,#83dfc2 100%);
+  --step-active-grad:linear-gradient(115deg, var(--chart-start) 0%, var(--chart-end) 100%);
   --ok:#167650; --warn:#8c5d12; --bad:#ae3649;
   --okbg:rgba(25,127,88,.09); --warnbg:rgba(158,103,28,.09); --badbg:rgba(184,62,80,.09);
   --shadow:0 12px 36px rgba(34,60,46,.065);
@@ -144,7 +150,7 @@ h3 {font-weight:740;letter-spacing:-.022em}
 .kpi.hero .k,.kpi.hero .s {color:#375b45}
 .spark {margin-top:9px}
 /* Controls */
-.btn {min-height:37px;padding:8px 17px;border-color:var(--line2);background:var(--panel2);font-weight:690;font-size:12.5px;letter-spacing:-.01em}
+.btn {min-height:37px;padding:8px 17px;border-color:var(--control-border);background:var(--panel2);font-weight:690;font-size:12.5px;letter-spacing:-.01em}
 .btn:hover {border-color:var(--faint);background:var(--line)}
 .btn.primary {
   background:var(--grad);border:1px solid rgba(199,245,134,.22);
@@ -157,7 +163,7 @@ h3 {font-weight:740;letter-spacing:-.022em}
 .btn.lg {min-height:48px;padding:11px 22px;font-size:14px}
 .btn svg {width:15px;height:15px}
 input,select,textarea {
-  background:var(--bg2);border-color:var(--line);border-radius:var(--r2);
+  background:var(--bg2);border-color:var(--control-border);border-radius:var(--r2);
   padding:11px 13px;font-size:13.5px;min-height:43px;
 }
 input:focus,select:focus,textarea:focus {border-color:var(--a2);box-shadow:0 0 0 3px var(--focus)}
@@ -233,8 +239,8 @@ td {padding:13px}
 .ob-top .brandword {font-size:19px}
 .ob h1 {font-size:clamp(33px,5vw,50px);letter-spacing:-.065em;line-height:1.11;max-width:790px}
 .ob .lead {font-size:15.5px;line-height:1.75;max-width:670px}
-.steps i {background:var(--line2)}
-.steps i.on {background:var(--grad)}
+.steps i {background:var(--control-border)}
+.steps i.on {background:var(--step-active-grad)}
 .steps i.done {background:var(--a2)}
 .gradtext {background:var(--grad);background-clip:text;-webkit-background-clip:text;color:transparent}
 :root[data-theme="light"] .gradtext {background:linear-gradient(100deg,#2a8055,#347d86);background-clip:text;-webkit-background-clip:text;color:transparent}
