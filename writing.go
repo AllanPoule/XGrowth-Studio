@@ -445,46 +445,64 @@ func nextWindowSlot(d *Data, a *Account, after time.Time, skipID string) (time.T
 		return time.Time{}, err
 	}
 	loc := location(a)
-	var taken []time.Time
+	soon := after.Add(time.Minute)
+	base := after.In(loc)
+	horizonStart := time.Date(base.Year(), base.Month(), base.Day(), 0, 0, 0, 0, loc)
+	lastDay := base.AddDate(0, 0, 59)
+	horizonEnd := time.Date(lastDay.Year(), lastDay.Month(), lastDay.Day(), 0, 0, 0, 0, loc).AddDate(0, 0, 1)
+	weekMin := weekStart(base, loc)
+	weekMaxEnd := weekStart(lastDay, loc).AddDate(0, 0, 7)
+
+	type dayStats struct {
+		n    int
+		last time.Time
+	}
+	perDay := map[localDay]dayStats{}
+	var perWeek map[int64]int
+	if a.WeeklyCap > 0 {
+		perWeek = map[int64]int{}
+	}
 	for _, p := range d.Posts {
 		// les réponses de campagne ont leur propre rythme
 		if p.Account != a.Name || p.ID == skipID || p.CampaignID != "" {
 			continue
 		}
+		var ts time.Time
 		switch {
 		case (p.Status == StatusScheduled || p.Status == StatusValidated || p.Status == StatusPublishing || p.Status == StatusUncertain || p.Status == StatusManual) && p.ScheduledAt != nil:
-			taken = append(taken, *p.ScheduledAt)
+			ts = *p.ScheduledAt
 		case p.Status == StatusPublished && p.PublishedAt != nil:
-			taken = append(taken, *p.PublishedAt)
-		}
-	}
-	capTimes := weekPostTimes(d, a, skipID)
-	soon := after.Add(time.Minute)
-	base := after.In(loc)
-	for day := 0; day < 60; day++ {
-		dd := base.AddDate(0, 0, day)
-		start, end := atHM(dd, t.Start, loc), atHM(dd, t.End, loc)
-		dayStart := time.Date(dd.Year(), dd.Month(), dd.Day(), 0, 0, 0, 0, loc)
-		var last time.Time
-		n := 0
-		for _, x := range taken {
-			if !x.Before(dayStart) && x.Before(dayStart.AddDate(0, 0, 1)) {
-				n++
-				if x.After(last) {
-					last = x
-				}
-			}
-		}
-		if a.DailyLimit > 0 && n >= a.DailyLimit {
+			ts = *p.PublishedAt
+		default:
 			continue
 		}
-		if weekFull(a, capTimes, dd) {
+		if !ts.Before(horizonStart) && ts.Before(horizonEnd) {
+			k := localDayKey(ts.In(loc))
+			st := perDay[k]
+			if st.n == 0 || ts.After(st.last) {
+				st.last = ts
+			}
+			st.n++
+			perDay[k] = st
+		}
+		if perWeek != nil && countsForCap(p) && !ts.Before(weekMin) && ts.Before(weekMaxEnd) {
+			perWeek[weekStart(ts, loc).Unix()]++
+		}
+	}
+	for day := 0; day < 60; day++ {
+		dd := base.AddDate(0, 0, day)
+		st := perDay[localDayKey(dd)]
+		if a.DailyLimit > 0 && st.n >= a.DailyLimit {
+			continue
+		}
+		if perWeek != nil && perWeek[weekStart(dd, loc).Unix()] >= a.WeeklyCap {
 			continue // plafond hebdomadaire atteint : semaine suivante
 		}
+		start, end := atHM(dd, t.Start, loc), atHM(dd, t.End, loc)
 		var cand time.Time
 		switch {
-		case n > 0:
-			cand = last.Add(time.Duration(randBetween(t.GapMin, t.GapMax)) * time.Minute)
+		case st.n > 0:
+			cand = st.last.Add(time.Duration(randBetween(t.GapMin, t.GapMax)) * time.Minute)
 		case !soon.Before(start) && soon.Before(end):
 			cand = soon
 		default:

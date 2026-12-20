@@ -263,8 +263,37 @@ func nextReplySlot(d *Data, a *Account, c *Campaign, after time.Time, skipID str
 	loc := location(a)
 	from, to, _ := parseHours(c.Hours)
 	gap := time.Duration(c.GapMinutes) * time.Minute
-	all := repliesOn(d, c, "", loc, skipID)
 	cand := after.Add(time.Minute)
+	startLocal := cand.In(loc)
+	startDay := time.Date(startLocal.Year(), startLocal.Month(), startLocal.Day(), 0, 0, 0, 0, loc)
+	minGapTime := cand.Add(-gap)
+
+	perDay := map[localDay]int{}
+	var all []time.Time
+	for _, p := range d.Posts {
+		if p.CampaignID != c.ID || p.ID == skipID {
+			continue
+		}
+		var t *time.Time
+		switch p.Status {
+		case StatusPublished:
+			t = p.PublishedAt
+		case StatusScheduled, StatusValidated, StatusPublishing, StatusUncertain:
+			t = p.ScheduledAt
+		}
+		if t == nil {
+			continue
+		}
+		ts := *t
+		if !ts.Before(startDay) {
+			perDay[localDayKey(ts.In(loc))]++
+		}
+		if gap > 0 && !ts.Before(minGapTime) {
+			all = append(all, ts)
+		}
+	}
+	sort.Slice(all, func(i, j int) bool { return all[i].Before(all[j]) })
+
 	for i := 0; i < 400; i++ {
 		lt := cand.In(loc)
 		dayStart := time.Date(lt.Year(), lt.Month(), lt.Day(), 0, 0, 0, 0, loc)
@@ -277,19 +306,22 @@ func nextReplySlot(d *Data, a *Account, c *Campaign, after time.Time, skipID str
 			cand = open.AddDate(0, 0, 1)
 			continue
 		}
-		if len(repliesOn(d, c, lt.Format("2006-01-02"), loc, skipID)) >= c.RepliesPerDay {
+		if perDay[localDayKey(lt)] >= c.RepliesPerDay {
 			cand = open.AddDate(0, 0, 1)
 			continue
 		}
-		moved := false
-		for _, t := range all {
-			if diff := cand.Sub(t); diff > -gap && diff < gap {
-				cand, moved = t.Add(gap), true
+		if gap > 0 {
+			lo := cand.Add(-gap)
+			idx := sort.Search(len(all), func(j int) bool { return all[j].After(lo) })
+			moved := false
+			for ; idx < len(all) && all[idx].Before(cand.Add(gap)); idx++ {
+				cand, moved = all[idx].Add(gap), true
+			}
+			if moved {
+				continue
 			}
 		}
-		if !moved {
-			return cand.UTC(), nil
-		}
+		return cand.UTC(), nil
 	}
 	return time.Time{}, errors.New("aucune place pour cette réponse dans les jours qui viennent")
 }

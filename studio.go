@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 )
@@ -65,13 +66,30 @@ func (s *Studio) aiSettings() Settings {
 	return st
 }
 
+var locationCache sync.Map // map[string]*time.Location
+
 func location(a *Account) *time.Location {
-	if a.Timezone != "" {
+	if a.Timezone != "" && a.Timezone != "Local" {
+		if v, ok := locationCache.Load(a.Timezone); ok {
+			return v.(*time.Location)
+		}
 		if loc, err := time.LoadLocation(a.Timezone); err == nil {
+			locationCache.Store(a.Timezone, loc)
 			return loc
 		}
 	}
 	return time.Local
+}
+
+type localDay struct {
+	y int
+	m time.Month
+	d int
+}
+
+func localDayKey(t time.Time) localDay {
+	y, m, d := t.Date()
+	return localDay{y: y, m: m, d: d}
 }
 
 var slotRe = regexp.MustCompile(`^([01]\d|2[0-3]):[0-5]\d$`)
@@ -735,55 +753,86 @@ func NextSlot(d *Data, a *Account, after time.Time, skipID string) (time.Time, e
 	}
 	loc := location(a)
 	gap := time.Duration(d.Settings.MinGapMinutes) * time.Minute
+	effGap := gap
+	if effGap < 0 {
+		effGap = 0
+	}
+	minCand := after.Add(2 * time.Minute)
+	start := after.In(loc)
+	horizonStart := time.Date(start.Year(), start.Month(), start.Day(), 0, 0, 0, 0, loc)
+	lastDay := start.AddDate(0, 0, 59)
+	horizonEnd := time.Date(lastDay.Year(), lastDay.Month(), lastDay.Day(), 0, 0, 0, 0, loc).AddDate(0, 0, 1)
+	weekMin := weekStart(start, loc)
+	weekMaxEnd := weekStart(lastDay, loc).AddDate(0, 0, 7)
+	gapMin := minCand.Add(-effGap)
+	gapMax := horizonEnd.Add(effGap)
+
+	perDay := map[localDay]int{}
+	var perWeek map[int64]int
+	if a.WeeklyCap > 0 {
+		perWeek = map[int64]int{}
+	}
 	var taken []time.Time
 	for _, p := range d.Posts {
 		// les réponses de campagne ont leur propre rythme
-		if p.Account != a.Name || p.ID == skipID || p.CampaignID != "" || handOnly(a, p) {
+		if p.Account != a.Name || p.ID == skipID || p.CampaignID != "" {
 			continue
 		}
+		var ts time.Time
 		switch {
 		case (p.Status == StatusScheduled || p.Status == StatusValidated || p.Status == StatusPublishing || p.Status == StatusUncertain || p.Status == StatusManual) && p.ScheduledAt != nil:
-			taken = append(taken, *p.ScheduledAt)
+			ts = *p.ScheduledAt
 		case p.Status == StatusPublished && p.PublishedAt != nil:
-			taken = append(taken, *p.PublishedAt)
-		}
-	}
-	capTimes := weekPostTimes(d, a, skipID)
-	perDay := map[string]int{}
-	for _, t := range taken {
-		perDay[t.In(loc).Format("2006-01-02")]++
-	}
-	start := after.In(loc)
-	for day := 0; day < 60; day++ {
-		dd := start.AddDate(0, 0, day)
-		key := dd.Format("2006-01-02")
-		if a.DailyLimit > 0 && perDay[key] >= a.DailyLimit {
+			ts = *p.PublishedAt
+		default:
 			continue
 		}
-		if weekFull(a, capTimes, dd) {
+		if !handOnly(a, p) {
+			if !ts.Before(horizonStart) && ts.Before(horizonEnd) {
+				perDay[localDayKey(ts.In(loc))]++
+			}
+			if !ts.Before(gapMin) && ts.Before(gapMax) {
+				taken = append(taken, ts)
+			}
+		}
+		if perWeek != nil && countsForCap(p) && !ts.Before(weekMin) && ts.Before(weekMaxEnd) {
+			perWeek[weekStart(ts, loc).Unix()]++
+		}
+	}
+	sort.Slice(taken, func(i, j int) bool { return taken[i].Before(taken[j]) })
+
+	type slotHM struct{ h, m int }
+	slots := make([]slotHM, len(a.Slots))
+	for i, sl := range a.Slots {
+		fmt.Sscanf(sl, "%d:%d", &slots[i].h, &slots[i].m)
+	}
+
+	for day := 0; day < 60; day++ {
+		dd := start.AddDate(0, 0, day)
+		if a.DailyLimit > 0 && perDay[localDayKey(dd)] >= a.DailyLimit {
+			continue
+		}
+		if perWeek != nil && perWeek[weekStart(dd, loc).Unix()] >= a.WeeklyCap {
 			continue // plafond hebdomadaire atteint : semaine suivante
 		}
-		for _, sl := range a.Slots {
-			var h, m int
-			fmt.Sscanf(sl, "%d:%d", &h, &m)
-			cand := time.Date(dd.Year(), dd.Month(), dd.Day(), h, m, 0, 0, loc)
-			if !cand.After(after.Add(2 * time.Minute)) {
+		for _, sl := range slots {
+			cand := time.Date(dd.Year(), dd.Month(), dd.Day(), sl.h, sl.m, 0, 0, loc)
+			if !cand.After(minCand) {
 				continue
 			}
-			free := true
-			for _, t := range taken {
-				diff := cand.Sub(t)
-				if diff < 0 {
-					diff = -diff
+			if gap > 0 {
+				lo := cand.Add(-gap)
+				idx := sort.Search(len(taken), func(i int) bool { return taken[i].After(lo) })
+				if idx < len(taken) && taken[idx].Before(cand.Add(gap)) {
+					continue
 				}
-				if diff < gap || diff == 0 {
-					free = false
-					break
+			} else {
+				idx := sort.Search(len(taken), func(i int) bool { return !taken[i].Before(cand) })
+				if idx < len(taken) && taken[idx].Equal(cand) {
+					continue
 				}
 			}
-			if free {
-				return cand.UTC(), nil
-			}
+			return cand.UTC(), nil
 		}
 	}
 	return time.Time{}, errors.New("aucun créneau libre dans les 60 prochains jours")
