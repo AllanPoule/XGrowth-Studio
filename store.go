@@ -506,16 +506,21 @@ func (s *Store) View(fn func(d *Data)) {
 	fn(s.data)
 }
 
+// errNoChange indique à Store.Update que fn n'a rien modifié : aucune
+// écriture n'est effectuée et Update renvoie nil.
+var errNoChange = errors.New("no change")
+
 // Update applique fn et sauvegarde si fn ne renvoie pas d'erreur. Si fn
-// échoue, rien ne change, ni en mémoire ni sur le disque. Si fn réussit et que
-// l'écriture échoue (disque plein, droits), Update renvoie l'erreur mais garde
-// le nouvel état en mémoire : la prochaine écriture réussie l'enregistre avec
-// la sienne. Pendant ce temps, la mémoire est en avance sur le disque (constat
-// A5 du premier audit) : c'est voulu. Le studio se souvient ainsi de ce qu'il
-// a fait (post envoyé sur X, relevé de veille, analyse et son attente après
-// une panne de l'IA) et ne le refait pas tant que le disque refuse l'écriture.
-// Ce qui n'est qu'en mémoire est perdu si le processus s'arrête avant une
-// écriture réussie.
+// renvoie errNoChange, rien ne change (ni en mémoire ni sur le disque) et
+// Update renvoie nil. Si fn échoue, rien ne change, ni en mémoire ni sur le
+// disque. Si fn réussit et que l'écriture échoue (disque plein, droits),
+// Update renvoie l'erreur mais garde le nouvel état en mémoire : la prochaine
+// écriture réussie l'enregistre avec la sienne. Pendant ce temps, la mémoire
+// est en avance sur le disque (constat A5 du premier audit) : c'est voulu. Le
+// studio se souvient ainsi de ce qu'il a fait (post envoyé sur X, relevé de
+// veille, analyse et son attente après une panne de l'IA) et ne le refait pas
+// tant que le disque refuse l'écriture. Ce qui n'est qu'en mémoire est perdu
+// si le processus s'arrête avant une écriture réussie.
 func (s *Store) Update(fn func(d *Data) error) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -531,6 +536,9 @@ func (s *Store) Update(fn func(d *Data) error) error {
 	work := &Data{}
 	_ = json.Unmarshal(b, work)
 	if err := fn(work); err != nil {
+		if errors.Is(err, errNoChange) {
+			return nil
+		}
 		return err
 	}
 	s.data = work

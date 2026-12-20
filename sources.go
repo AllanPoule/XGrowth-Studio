@@ -8,6 +8,7 @@ package main
 // brouillons qui attendent la validation, comme tout le reste.
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -104,23 +105,43 @@ func (m sourceStates) get(account string) SourceState {
 
 // updateSources modifie l'état des sources d'un compte (et les données du
 // studio, par exemple pour ajouter des contenus de veille) sous le même verrou.
-func (s *Studio) updateSources(account string, fn func(d *Data, st *SourceState)) error {
+// fn renvoie true si Data a été modifié ; sources.json n'est réécrit que si
+// SourceState a changé et data.json n'est réécrit que si Data a changé.
+func (s *Studio) updateSources(account string, fn func(d *Data, st *SourceState) bool) error {
 	return s.store.Update(func(d *Data) error {
 		all := s.readSourceStates()
 		k := strings.ToLower(account)
-		if all[k] == nil {
-			all[k] = &SourceState{}
+		st := all[k]
+		if st == nil {
+			st = &SourceState{}
 		}
-		fn(d, all[k])
-		b, err := json.MarshalIndent(all, "", "  ")
+		before, err := json.Marshal(st)
 		if err != nil {
 			return err
 		}
-		tmp := s.sourcesPath() + ".tmp"
-		if err := os.WriteFile(tmp, b, 0o600); err != nil {
+		dataChanged := fn(d, st)
+		after, err := json.Marshal(st)
+		if err != nil {
 			return err
 		}
-		return os.Rename(tmp, s.sourcesPath())
+		if !bytes.Equal(before, after) {
+			all[k] = st
+			b, err := json.MarshalIndent(all, "", "  ")
+			if err != nil {
+				return err
+			}
+			tmp := s.sourcesPath() + ".tmp"
+			if err := os.WriteFile(tmp, b, 0o600); err != nil {
+				return err
+			}
+			if err := os.Rename(tmp, s.sourcesPath()); err != nil {
+				return err
+			}
+		}
+		if !dataChanged {
+			return errNoChange
+		}
+		return nil
 	})
 }
 
@@ -278,11 +299,16 @@ func (s *Studio) PollSources(ctx context.Context, account string, force bool) []
 			continue
 		}
 		st := states.get(a.Name)
+		prevLastError := st.LastError
+		prevRedditErr := st.RedditError
+		prevHasRedditAfter := len(st.RedditAfter) > 0
 		r := SourcesResult{Account: a.Name}
 		now := s.now().UTC()
 		var items []*Item
 		var errs []string
+		changelogRan := false
 		if c := a.Sources.Changelog; c != "" && (force || now.Sub(st.ChangelogAt) >= every) {
+			changelogRan = true
 			text, err := fetchText(ctx, c)
 			if err != nil {
 				errs = append(errs, "changelog : "+err.Error())
@@ -321,7 +347,9 @@ func (s *Studio) PollSources(ctx context.Context, account string, force bool) []
 				}
 			}
 		}
+		starsRan := false
 		if u := a.Sources.GitHubUser; u != "" && (force || now.Sub(st.StarsAt) >= every) {
+			starsRan = true
 			repos, err := fetchStars(ctx, u)
 			if err != nil {
 				errs = append(errs, err.Error())
@@ -359,33 +387,49 @@ func (s *Studio) PollSources(ctx context.Context, account string, force bool) []
 		r.Error = strings.Join(errs, " ; ")
 		st.LastError = r.Error
 		redditItems, redditRan := redditPoll(ctx, a, &st, now, force)
-		_ = s.updateSources(a.Name, func(d *Data, x *SourceState) {
-			*x = st
-			d.Items = append(d.Items, items...)
-			// dédoublonnage par URL contre tous les contenus, y compris traités
-			known := map[string]bool{}
-			for _, it := range d.Items {
-				if it.Account == a.Name && it.URL != "" {
-					known[it.URL] = true
+		stateChanged := changelogRan || starsRan || redditRan ||
+			st.LastError != prevLastError ||
+			st.RedditError != prevRedditErr ||
+			(prevHasRedditAfter && len(st.RedditAfter) == 0)
+		if stateChanged {
+			_ = s.updateSources(a.Name, func(d *Data, x *SourceState) bool {
+				*x = st
+				dataChanged := false
+				if len(items) > 0 {
+					d.Items = append(d.Items, items...)
+					dataChanged = true
 				}
-			}
-			for _, it := range redditItems {
-				if !known[it.URL] {
-					known[it.URL] = true
-					d.Items = append(d.Items, it)
-					r.Reddit++
+				// dédoublonnage par URL contre tous les contenus, y compris traités
+				if len(redditItems) > 0 {
+					known := map[string]bool{}
+					for _, it := range d.Items {
+						if it.Account == a.Name && it.URL != "" {
+							known[it.URL] = true
+						}
+					}
+					for _, it := range redditItems {
+						if !known[it.URL] {
+							known[it.URL] = true
+							d.Items = append(d.Items, it)
+							r.Reddit++
+							dataChanged = true
+						}
+					}
 				}
-			}
-			if redditRan {
-				r.RedditErr = st.RedditError
-				if st.RedditError != "" {
-					d.AddLog("error", "Reddit de @%s : %s", a.Handle, st.RedditError)
+				if redditRan {
+					r.RedditErr = st.RedditError
+					if st.RedditError != "" {
+						d.AddLog("error", "Reddit de @%s : %s", a.Handle, st.RedditError)
+						dataChanged = true
+					}
 				}
-			}
-			if r.Error != "" {
-				d.AddLog("error", "sources de @%s : %s", a.Handle, r.Error)
-			}
-		})
+				if r.Error != "" {
+					d.AddLog("error", "sources de @%s : %s", a.Handle, r.Error)
+					dataChanged = true
+				}
+				return dataChanged
+			})
+		}
 		out = append(out, r)
 	}
 	return out
@@ -490,10 +534,11 @@ func (s *Studio) DraftNews(ctx context.Context) []NewsResult {
 			for _, p := range ps {
 				r.Posts = append(r.Posts, p.ID)
 			}
-			_ = s.updateSources(a.Name, func(d *Data, x *SourceState) {
+			_ = s.updateSources(a.Name, func(d *Data, x *SourceState) bool {
 				x.NewsDone = keepLast(append(x.NewsDone, ids...), 1000)
 				x.NewsDay, x.NewsCount = day, count
 				d.AddLog("info", "actualité de %s rédigée pour @%s", strings.TrimPrefix(k, "watch:user:"), a.Handle)
+				return true
 			})
 		}
 		if r.Drafted > 0 || r.Error != "" {

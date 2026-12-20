@@ -354,29 +354,77 @@ func (d *Data) addInbox(a *Account, p *Post, ts []Tweet, me string, now time.Tim
 	return n
 }
 
+func hasInboxToAnswer(d *Data, account string) bool {
+	for _, e := range d.Inbox {
+		if e.Account != account || e.Status != InboxTodo || e.DraftPostID == "" {
+			continue
+		}
+		if p := d.Post(e.DraftPostID); p != nil && p.Status == StatusPublished {
+			return true
+		}
+	}
+	return false
+}
+
 // markInboxAnswered : une réponse dont le brouillon a été publié (par l'action
 // habituelle de l'utilisateur) passe à « Répondu ».
 func (s *Studio) markInboxAnswered(account string) {
+	need := false
+	s.store.View(func(d *Data) {
+		need = hasInboxToAnswer(d, account)
+	})
+	if !need {
+		return
+	}
 	_ = s.store.Update(func(d *Data) error {
+		changed := false
 		for _, e := range d.Inbox {
 			if e.Account != account || e.Status != InboxTodo || e.DraftPostID == "" {
 				continue
 			}
 			if p := d.Post(e.DraftPostID); p != nil && p.Status == StatusPublished {
 				e.Status, e.UpdatedAt = InboxAnswered, s.now().UTC()
+				changed = true
 			}
+		}
+		if !changed {
+			return errNoChange
 		}
 		return nil
 	})
 }
 
+func inboxNeedsPrune(d *Data, cut time.Time) bool {
+	if len(d.Inbox) == 0 {
+		return false
+	}
+	if len(d.Inbox) > inboxMax {
+		return true
+	}
+	for _, e := range d.Inbox {
+		if e.Status != InboxTodo && e.UpdatedAt.Before(cut) {
+			return true
+		}
+	}
+	return false
+}
+
 // pruneInbox purge les réponses traitées anciennes et borne la liste.
 func (s *Studio) pruneInbox() {
+	cut := s.now().Add(-inboxKeepDays * 24 * time.Hour)
+	need := false
+	s.store.View(func(d *Data) {
+		need = inboxNeedsPrune(d, cut)
+	})
+	if !need {
+		return
+	}
 	_ = s.store.Update(func(d *Data) error {
 		if len(d.Inbox) == 0 {
-			return nil
+			return errNoChange
 		}
 		cut := s.now().Add(-inboxKeepDays * 24 * time.Hour)
+		origLen := len(d.Inbox)
 		kept := d.Inbox[:0]
 		for _, e := range d.Inbox {
 			if e.Status != InboxTodo && e.UpdatedAt.Before(cut) {
@@ -386,6 +434,9 @@ func (s *Studio) pruneInbox() {
 		}
 		if len(kept) > inboxMax {
 			kept = kept[len(kept)-inboxMax:]
+		}
+		if len(kept) == origLen {
+			return errNoChange
 		}
 		d.Inbox = kept
 		return nil
