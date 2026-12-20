@@ -75,3 +75,17 @@ test("CSP : aucun attribut style= en ligne dans web/app.js ni web/index.html (KI
     assert.doesNotMatch(s, /\bstyle\s*=/);
   }
 });
+
+test("Accueil : tuiles .qtile focalisables avec boutons q-move et contrôles de créneau brouillon accessibles (H-1)", () => {
+  const js = fs.readFileSync("web/app.js", "utf8");
+  const css = fs.readFileSync("web/app.css", "utf8");
+  const tileFn = js.slice(js.indexOf("function queueTile("), js.indexOf("let DRAG = null;"));
+  assert.match(tileFn, /class="qtile \$\{drag \? "" : "fixed"\}"\$\{drag \? ` draggable="true" data-drag="planned" data-id="\$\{esc\(p\.id\)\}" tabindex="0" aria-label="/);
+  assert.match(tileFn, /<div class="qmv">[\s\S]*data-act="q-move"[\s\S]*data-d="-1"[\s\S]*↑ Monter[\s\S]*data-act="q-move"[\s\S]*data-d="1"[\s\S]*↓ Descendre/);
+  assert.match(js, /el\.classList\.contains\("qrow"\) \|\| el\.classList\.contains\("qtile"\)/);
+  assert.match(js, /for="draft-slot-\$\{esc\(p\.id\)\}"/);
+  assert.match(js, /<select id="draft-slot-\$\{esc\(p\.id\)\}"/);
+  assert.match(js, /<button [^>]*data-act="draft-schedule"[^>]*data-id="\$\{esc\(p\.id\)\}"/);
+  assert.match(js, /<a href="#\/queue" class="a-block" draggable="true" data-drag="draft" data-id="\$\{esc\(p\.id\)\}">\$\{tweetCard\(p, "view"\)\}<\/a><div class="hdraft-bar">/);
+  assert.match(css, /\.qtile:focus-visible\{outline:2px solid var\(--a1\);outline-offset:2px\}/);
+});

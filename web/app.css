@@ -296,10 +296,14 @@ mark.ph{background:var(--warnbg);color:var(--warn);border-radius:4px;padding:0 3
 .ctxsel{width:100%;max-width:100%}
 .mtop .ctxsel{width:auto;max-width:42vw}
 .tzlabel{color:var(--muted)}
-.ev:focus-visible,.qrow:focus-visible{outline:2px solid var(--a1);outline-offset:2px}
+.ev:focus-visible,.qrow:focus-visible,.qtile:focus-visible{outline:2px solid var(--a1);outline-offset:2px}
 .evmv{display:flex;gap:4px;justify-content:flex-end;margin-top:4px}
 .evmv .btn{padding:2px 8px;min-height:28px}
 .qmv{display:flex;gap:6px;justify-content:flex-end;margin:-4px 0 10px}
+.qtile .qmv{margin:8px 0 0}
+.hdraft+.hdraft{margin-top:12px}
+.hdraft-bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:6px}
+.hdraft-sel{flex:1;min-width:180px;width:auto;min-height:31px;padding:5px 10px;font-size:12.5px}
 
 /* ---------- utilitaires partagés (lot 0 du chantier CSP, docs/CSP-STYLES.md) : remplacent les attributs style="…" en ligne ; les classes s'ajoutent ici lot par lot */
 .mt-6{margin-top:6px}

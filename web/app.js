@@ -610,6 +610,16 @@ function vHome(v) {
   const hello = hour < 6 ? "Bonne nuit" : hour < 18 ? "Bonjour" : "Bonsoir";
   const next = planned[0];
   const drafts = S.posts.filter(p => inCtx(p.account) && p.status === "draft" && !isHand(p)).slice(-3).reverse();
+  const shown = planned.slice(0, 6);
+  const movableShown = shown.filter(p => p.status === "scheduled" && !p.campaignId);
+  const homeDraft = p => {
+    const slots = planned.filter(x => x.account === p.account && x.status === "scheduled" && !x.campaignId).slice(0, 6);
+    const opt = t => {
+      const txt = t.text.length > 36 ? t.text.slice(0, 36) + "…" : t.text;
+      return `<option value="${esc(t.id)}">Avant ${esc(fmtDate(t.scheduledAt))} — ${esc(txt)}</option>`;
+    };
+    return `<div class="hdraft"><a href="#/queue" class="a-block" draggable="true" data-drag="draft" data-id="${esc(p.id)}">${tweetCard(p, "view")}</a><div class="hdraft-bar"><label class="small muted" for="draft-slot-${esc(p.id)}">Créneau</label><select id="draft-slot-${esc(p.id)}" class="hdraft-sel"><option value="">Prochain créneau libre</option>${slots.map(opt).join("")}</select><button class="btn sm primary" data-act="draft-schedule" data-id="${esc(p.id)}">Valider et planifier</button></div></div>`;
+  };
   v.innerHTML = `<div class="head home-head"><div><div class="eyebrow">✦ Votre espace de croissance</div><h1>${hello}${who() ? " " + esc(who()) : ""} 👋</h1><p>${c.queue ? `<b>${c.queue}</b> brouillon${c.queue > 1 ? "s" : ""} attend${c.queue > 1 ? "ent" : ""} votre validation.` : "Votre file est vide : c'est le moment de créer."}</p></div>
       <a class="btn primary" href="#/compose">${I.spark} Créer avec l'IA</a></div>
     <div class="kpis">
@@ -621,10 +631,10 @@ function vHome(v) {
     </div>
     <h2>Écrire vite</h2>${composerBox("home")}
     <div class="grid2 mt-4">
-      <div><h2>Prochains posts</h2>${next ? `<div class="qlist" data-dropqueue>${planned.slice(0, 6).map(queueTile).join("")}</div>
-        <p class="hint">Glissez une tuile pour changer l'ordre, ou déposez-y un brouillon pour le valider à cet endroit : les heures suivent la programmation du compte.</p>`
+      <div><h2>Prochains posts</h2>${next ? `<div class="qlist" data-dropqueue>${shown.map(p => { const mi = movableShown.indexOf(p); return queueTile(p, { first: mi <= 0, last: mi < 0 || mi === movableShown.length - 1 }) }).join("")}</div>
+        <p class="hint">Glissez une tuile pour changer l'ordre, ou déposez-y un brouillon pour le valider à cet endroit : les heures suivent la programmation du compte. Au clavier ou d'un clic : flèches haut et bas sur une tuile, boutons ↑ Monter / ↓ Descendre, ou choisissez un créneau sur un brouillon.</p>`
         : `<div class="qlist" data-dropqueue>${empty(I.cal, "Rien de planifié", "Validez un brouillon, ou glissez-le ici : il prend le prochain créneau libre.")}</div>`}</div>
-      <div><h2>Derniers brouillons</h2>${drafts.length ? drafts.map(p => `<a href="#/queue" class="a-block" draggable="true" data-drag="draft" data-id="${esc(p.id)}">${tweetCard(p, "view")}</a>`).join("") : empty(I.inbox, "Aucun brouillon", "Générez-en depuis Créer ou la Veille.")}</div>
+      <div><h2>Derniers brouillons</h2>${drafts.length ? drafts.map(homeDraft).join("") : empty(I.inbox, "Aucun brouillon", "Générez-en depuis Créer ou la Veille.")}</div>
     </div>`;
   bindComposer(v, "home");
   bindDnD(v);
@@ -643,11 +653,13 @@ function sparkline(posts) {
 // redistribue les heures déjà calculées, déposer sur un jour prend le premier
 // créneau libre de ce jour, déposer un brouillon le valide (signé) à cet endroit.
 
-function queueTile(p) {
+function queueTile(p, { first = false, last = false } = {}) {
   const drag = p.status === "scheduled" && !p.campaignId;
-  return `<div class="qtile ${drag ? "" : "fixed"}"${drag ? ` draggable="true" data-drag="planned" data-id="${esc(p.id)}"` : ""}>
-    <div class="row"><span class="qt-when">${p.status === "validated" ? "Dans la minute" : esc(fmtDate(p.scheduledAt))}</span><span class="small muted">@${esc(handleOf(p.account))}</span><span class="spacer"></span>${drag ? `<span class="qt-grip" aria-hidden="true">⋮⋮</span>` : ""}</div>
-    <div class="qt-text">${esc(p.text)}</div></div>`;
+  const when = p.status === "validated" ? "Dans la minute" : fmtDate(p.scheduledAt);
+  return `<div class="qtile ${drag ? "" : "fixed"}"${drag ? ` draggable="true" data-drag="planned" data-id="${esc(p.id)}" tabindex="0" aria-label="Post planifié ${esc(when)} : flèches haut et bas pour changer l'ordre"` : ""}>
+    <div class="row"><span class="qt-when">${esc(when)}</span><span class="small muted">@${esc(handleOf(p.account))}</span><span class="spacer"></span>${drag ? `<span class="qt-grip" aria-hidden="true">⋮⋮</span>` : ""}</div>
+    <div class="qt-text">${esc(p.text)}</div>
+    ${drag ? `<div class="qmv"><button class="btn sm ghost" data-act="q-move" data-id="${esc(p.id)}" data-d="-1" ${first ? "disabled" : ""} aria-label="Monter dans la file">↑ Monter</button><button class="btn sm ghost" data-act="q-move" data-id="${esc(p.id)}" data-d="1" ${last ? "disabled" : ""} aria-label="Descendre dans la file">↓ Descendre</button></div>` : ""}</div>`;
 }
 
 let DRAG = null;
@@ -695,31 +707,41 @@ async function moveToDay(id, day, delta) {
   try { await run(null, () => api(`/api/posts/${id}/move`, { day: to }), r => `Reprogrammé ${fmtDate(r.scheduledAt)}`) } catch {}
   $(`.ev[data-id="${id}"]`)?.focus();
 }
-async function moveInQueue(id, delta) {
+async function moveInQueue(id, delta, btn = null) {
   const list = $("[data-dropqueue]");
   const ids = $$(":scope > [data-drag=planned]", list || document).map(el => el.dataset.id), i = ids.indexOf(id), j = i + delta;
   if (!list || i < 0 || j < 0 || j >= ids.length) return;
   [ids[i], ids[j]] = [ids[j], ids[i]];
   try { await run(null, () => api("/api/schedule/reorder", { ids }), "Nouvel ordre enregistré : les heures suivent la programmation") } catch {}
-  $(`.qrow[data-id="${id}"]`)?.focus();
+  const escId = CSS.escape(id);
+  if (btn) {
+    const same = $(`[data-act="q-move"][data-id="${escId}"][data-d="${delta}"]`);
+    const sib = $(`[data-act="q-move"][data-id="${escId}"][data-d="${-delta}"]`);
+    const target = (same && !same.disabled) ? same : (sib && !sib.disabled) ? sib : $(`.qtile[data-id="${escId}"], .qrow[data-id="${escId}"]`);
+    target?.focus();
+  } else {
+    $(`.qtile[data-id="${escId}"], .qrow[data-id="${escId}"]`)?.focus();
+  }
 }
 document.addEventListener("keydown", e => {
   const el = e.target.closest?.("[data-drag=planned][tabindex]");
   if (!el || e.target !== el || e.altKey || e.ctrlKey || e.metaKey) return;
   const k = e.key;
   if ((k === "ArrowLeft" || k === "ArrowRight") && el.dataset.day) { e.preventDefault(); moveToDay(el.dataset.id, el.dataset.day, k === "ArrowLeft" ? -1 : 1) }
-  else if ((k === "ArrowUp" || k === "ArrowDown") && el.classList.contains("qrow")) { e.preventDefault(); moveInQueue(el.dataset.id, k === "ArrowUp" ? -1 : 1) }
+  else if ((k === "ArrowUp" || k === "ArrowDown") && (el.classList.contains("qrow") || el.classList.contains("qtile"))) { e.preventDefault(); moveInQueue(el.dataset.id, k === "ArrowUp" ? -1 : 1) }
 });
 
+async function scheduleDraftAt(id, beforeId = "", btn = null) {
+  let by = who();
+  if (!by) { by = (prompt("Votre nom, pour signer la validation :") || "").trim(); if (!by) return; store.set("who", by) }
+  return run(btn, async () => {
+    await pushEdit(id);
+    return api(`/api/posts/${id}/schedule`, { by, before: beforeId || "" });
+  }, r => `Validé et planifié ${fmtDate(r.scheduledAt)}`);
+}
+
 async function dropOnQueue(list, d, before) {
-  if (d.kind === "draft") {
-    let by = who();
-    if (!by) { by = (prompt("Votre nom, pour signer la validation :") || "").trim(); if (!by) return; store.set("who", by) }
-    return run(null, async () => {
-      await pushEdit(d.id);
-      return api(`/api/posts/${d.id}/schedule`, { by, before: before?.dataset.id || "" });
-    }, r => `Validé et planifié ${fmtDate(r.scheduledAt)}`);
-  }
+  if (d.kind === "draft") return scheduleDraftAt(d.id, before?.dataset.id || "");
   const ids = $$(":scope > [data-drag=planned]", list).map(el => el.dataset.id).filter(id => id !== d.id);
   const i = before ? ids.indexOf(before.dataset.id) : -1;
   ids.splice(i < 0 ? ids.length : i, 0, d.id);
@@ -1412,7 +1434,11 @@ const actions = {
   async unschedule(b) { await run(b, () => api(`/api/posts/${b.dataset.id}/unschedule`, {}), "Renvoyé en brouillon") },
   async "publish-due"(b) { await run(b, () => api("/api/publish-due", {}), r => r.length ? `${r.length} post(s) traité(s)` : "Rien n'était dû") },
   async "ev-move"(b) { await moveToDay(b.dataset.id, b.dataset.day, +b.dataset.d) },
-  async "q-move"(b) { await moveInQueue(b.dataset.id, +b.dataset.d) },
+  async "q-move"(b) { await moveInQueue(b.dataset.id, +b.dataset.d, b) },
+  async "draft-schedule"(b) {
+    const sel = document.getElementById("draft-slot-" + b.dataset.id);
+    await scheduleDraftAt(b.dataset.id, sel ? sel.value : "", b);
+  },
   async week(b) { const d = +b.dataset.d; store.set("weekOff", d === 0 ? 0 : +store.get("weekOff", 0) + d); render() },
   async "mk-reply"(b) { await mkReply(b, false) },
   async "mk-quote"(b) { await mkReply(b, true) },
