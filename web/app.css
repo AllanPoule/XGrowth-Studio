@@ -74,6 +74,8 @@ h3{font-size:15px;margin:0 0 4px}
 @keyframes spin{to{transform:rotate(360deg)}}
 input,textarea,select{width:100%;background:var(--bg2);border:1px solid var(--line);border-radius:var(--r2);padding:10px 12px;outline:none;transition:border-color .15s,box-shadow .15s}
 input:focus,textarea:focus,select:focus{border-color:var(--a1);box-shadow:0 0 0 3px rgba(139,92,246,.18)}
+input[aria-invalid="true"],select[aria-invalid="true"],textarea[aria-invalid="true"]{border-color:var(--bad);box-shadow:0 0 0 1px var(--bad)}
+input[aria-invalid="true"]:focus,select[aria-invalid="true"]:focus,textarea[aria-invalid="true"]:focus{border-color:var(--bad);box-shadow:0 0 0 3px var(--badbg);outline-color:var(--bad)}
 textarea{min-height:96px;resize:vertical;line-height:1.5}
 label.l,div.l{display:block;font-size:12.5px;font-weight:600;color:var(--ink2);margin:14px 0 6px}
 .hint{font-size:12.5px;color:var(--muted);margin-top:5px}
@@ -138,7 +140,7 @@ label.chip input[type=checkbox]{width:auto;margin:0;padding:0;accent-color:var(-
 .ring .fg{stroke:var(--a2);transition:stroke-dashoffset .2s,stroke .2s}
 .ring.warn .fg{stroke:var(--warn)}.ring.over .fg{stroke:var(--bad)}
 .cnt{font-size:12.5px;color:var(--muted);font-variant-numeric:tabular-nums}.cnt.over{color:var(--bad);font-weight:700}
-.feedback{display:flex;gap:8px;margin-top:10px}
+.feedback{display:flex;gap:8px;margin-top:10px;align-items:flex-end}
 .feedback input{border-radius:999px;padding:8px 14px}
 
 /* ---------- composer */
@@ -146,7 +148,7 @@ label.chip input[type=checkbox]{width:auto;margin:0;padding:0;accent-color:var(-
 .composer.glow{border-color:transparent;background:linear-gradient(var(--panel),var(--panel)) padding-box,var(--grad) border-box;border:1px solid transparent}
 .composer textarea{border:0;background:transparent;padding:4px 0;font-size:17px;min-height:70px;box-shadow:none}
 .composer textarea:focus{box-shadow:none}
-.composer .bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;border-top:1px solid var(--line);padding-top:12px;margin-top:6px}
+.composer .bar{display:flex;align-items:flex-end;gap:10px;flex-wrap:wrap;border-top:1px solid var(--line);padding-top:12px;margin-top:6px}
 
 /* ---------- calendar */
 .week{display:grid;grid-template-columns:repeat(7,1fr);gap:8px}
@@ -390,3 +392,6 @@ a.x-muted{margin-left:4px}
 .ta-c{text-align:center}
 .w-100{width:100%}
 .mt-n6{margin-top:-6px}
+.field-col{display:flex;flex-direction:column;gap:4px;min-width:0}
+.field-lbl{display:block;font-size:12px;font-weight:650;color:var(--ink2);line-height:1.25}
+.row.row-end,.tw-actions.row-end{align-items:flex-end}

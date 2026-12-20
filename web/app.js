@@ -27,6 +27,45 @@ function linkLabels(root) {
 // Les écrans se rendent tous dans #root : on n'observe que ce conteneur, pas le document.
 { const root = document.getElementById("root"); if (root) new MutationObserver(() => linkLabels(root)).observe(root, { childList: true, subtree: true }); }
 
+// Erreurs de validation en ligne reliées au champ (WCAG 3.3.1, ARIA21, G83, SCR18)
+let errSeq = 0;
+function clearFieldError(el) {
+  if (!el) return;
+  const errId = el.dataset.errId;
+  if (errId) {
+    document.getElementById(errId)?.remove();
+    const cur = (el.getAttribute("aria-describedby") || "").split(/\s+/).filter(id => id && id !== errId);
+    if (cur.length) el.setAttribute("aria-describedby", cur.join(" "));
+    else el.removeAttribute("aria-describedby");
+    delete el.dataset.errId;
+  }
+  el.removeAttribute("aria-invalid");
+}
+function setFieldError(el, msg, { focus = true } = {}) {
+  if (!el) return;
+  let errId = el.dataset.errId;
+  let err = errId && document.getElementById(errId);
+  if (!err) {
+    errId = "err-" + (++errSeq);
+    el.dataset.errId = errId;
+    err = document.createElement("div");
+    err.className = "tw-err";
+    err.id = errId;
+    err.setAttribute("role", "alert");
+    err.dataset.fieldErr = "";
+    el.insertAdjacentElement("afterend", err);
+  }
+  err.textContent = msg;
+  const cur = (el.getAttribute("aria-describedby") || "").split(/\s+/).filter(Boolean);
+  if (!cur.includes(errId)) cur.push(errId);
+  el.setAttribute("aria-describedby", cur.join(" "));
+  el.setAttribute("aria-invalid", "true");
+  if (focus) el.focus();
+}
+for (const ev of ["input", "change"]) {
+  document.addEventListener(ev, e => { if (e.target?.dataset?.errId) clearFieldError(e.target) });
+}
+
 const I = {
   logo: '<img src="/favicon.svg" alt="" draggable="false">',
   home: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>',
@@ -323,7 +362,7 @@ function renderSetup() {
   $("#f").onsubmit = async e => {
     e.preventDefault();
     const f = e.target;
-    if (f.pw.value !== f.pw2.value) return toast("Les deux mots de passe diffèrent", true);
+    if (f.pw.value !== f.pw2.value) return setFieldError(f.pw2, "Les deux mots de passe diffèrent");
     await run(f.querySelector("button"), () => api("/api/auth/setup", { code: f.code.value, password: f.pw.value }), "Studio sécurisé", { noReload: true }).then(boot).catch(() => {});
   };
 }
@@ -432,13 +471,18 @@ function tweetCard(p, mode) {
   const when = p.status === "published" ? `· ${rel(p.publishedAt)}` : p.scheduledAt ? `· ${I.clock.replace("<svg", '<svg class="ico-13-va2"')} ${fmtDate(p.scheduledAt)}` : `· créé ${rel(p.createdAt)}`;
   const target = p.targetText ? `<div class="tw-target"><div class="who">${p.kind === "comment" ? "Post commenté" : p.kind === "reply" ? (isHand(p) ? "Commentaire reçu" : "En réponse à") : "Cite"}</div>${esc(p.targetText)}</div>` : "";
   const url = tweetURL(p);
+  const phs = placeholders(text);
+  const phErrId = phs.length ? `tw-ph-err-${esc(p.id)}` : "";
+  const postErrId = p.error ? `tw-err-${esc(p.id)}` : "";
+  const errIds = [phErrId, postErrId].filter(Boolean);
+  const editAria = errIds.length ? ` aria-invalid="true" aria-describedby="${errIds.join(" ")}"` : "";
   return `<article class="tweet" data-id="${esc(p.id)}">
     <div class="av">${esc(h[0] || "x")}</div>
     <div class="minw-0">
       <div class="tw-head"><b>${esc(a?.displayName || h)}</b><span class="h">${li ? esc(h) : "@" + esc(h)}</span><span class="h small">${when}</span><span class="spacer"></span>${linePill(p)}${p.postType ? `<span class="pill">${esc(typeLabel(p.account, p.postType))}</span>` : ""}${KIND[p.kind] ? `<span class="pill">${KIND[p.kind]}</span>` : ""}${statusPill(p.status)}</div>
       ${target}
-      ${editable ? `<textarea aria-label="Texte du post" class="tw-edit" data-edit="${esc(p.id)}" rows="4">${esc(text)}</textarea>` : `<div class="tw-text">${markPlaceholders(text)}</div>`}
-      ${placeholders(text).length ? `<div class="tw-err">${I.alert.replace("<svg", '<svg class="ico-14-va2"')} ${placeholders(text).length} repère(s) « À COMPLÉTER » à remplacer par du vécu réel avant de valider : ${placeholders(text).map(esc).join(" · ")}</div>` : ""}
+      ${editable ? `<textarea aria-label="Texte du post" class="tw-edit" data-edit="${esc(p.id)}" rows="4"${editAria}>${esc(text)}</textarea>` : `<div class="tw-text">${markPlaceholders(text)}</div>`}
+      ${phs.length ? `<div id="${phErrId}" class="tw-err">${I.alert.replace("<svg", '<svg class="ico-14-va2"')} ${phs.length} repère(s) « À COMPLÉTER » à remplacer par du vécu réel avant de valider : ${phs.map(esc).join(" · ")}</div>` : ""}
       <div class="tw-meta">${editable ? `${ring(n, max)}<span class="cnt ${n > max ? "over" : ""}" data-cnt="${esc(p.id)}">${n} / ${max}</span>` : ""}
         ${p.mediaFile ? `<span class="pill">🖼 image jointe</span>` : p.mediaPath ? `<span class="pill">🖼 ${esc(p.mediaPath.split("/").pop())}</span>` : ""}
         ${p.validatedBy ? `<span class="pill">${I.shield.replace("<svg", '<svg class="ico-12"')} ${esc(p.validatedBy)}</span>` : ""}
@@ -451,7 +495,7 @@ function tweetCard(p, mode) {
       ${mode === "edit" && !isHand(p) ? mediaBox(p) : ""}
       ${li && mode === "edit" ? liTools(p) : ""}
       ${editable ? historyHTML(p) : ""}
-      ${p.error ? `<div class="tw-err">${esc(p.error)}</div>` : ""}
+      ${p.error ? `<div id="${postErrId}" class="tw-err">${esc(p.error)}</div>` : ""}
       ${mode === "hand" ? handActions(p) : mode === "edit" ? queueActions(p) : mode === "planned" ? `<div class="tw-actions"><span class="spacer"></span>${p.status === "manual" ? `<button class="btn sm primary" data-act="mark-published" data-id="${esc(p.id)}">Marquer comme publié</button>` : ""}${li && (p.status === "scheduled" || p.status === "validated") ? `<button class="btn sm" data-act="to-manual" data-id="${esc(p.id)}" title="Ne pas publier par l'API : vous publiez vous-même sur LinkedIn">Publier à la main</button>` : ""}<button class="btn sm ghost" data-act="unschedule" data-id="${esc(p.id)}">Repasser en brouillon</button></div>` : ""}
     </div></article>`;
 }
@@ -514,7 +558,7 @@ function mediaBox(p) {
     ${can ? `<label class="media-drop small muted" data-media-drop="${esc(p.id)}">
       ${I.image} ${has ? "Remplacer l'image : glissez-la ici ou touchez pour choisir" : "Ajouter une image : glissez-la ici ou touchez pour choisir"}
       <input type="file" accept="${MEDIA_ACCEPT}" data-media-file="${esc(p.id)}" class="sr-only"></label>` : ""}
-    ${li && has ? `<div class="row mt-8"><input aria-label="Texte alternatif (120 caractères conseillés)" data-alt="${esc(p.id)}" value="${esc(p.mediaAlt || "")}" placeholder="Texte alternatif (120 caractères conseillés)" class="fx-1 w-auto"><button class="btn sm" data-act="media-alt" data-id="${esc(p.id)}">Enregistrer le texte</button></div>` : ""}
+    ${li && has ? `<div class="row row-end mt-8"><div class="field-col fx-1"><label class="field-lbl" for="alt-${esc(p.id)}">Texte alternatif</label><input id="alt-${esc(p.id)}" data-alt="${esc(p.id)}" value="${esc(p.mediaAlt || "")}" placeholder="Décrivez l'image (120 caractères conseillés)"></div><button class="btn sm" data-act="media-alt" data-id="${esc(p.id)}">Enregistrer le texte</button></div>` : ""}
     ${has ? `<div class="row mt-8"><button class="btn sm ghost" data-act="media-remove" data-id="${esc(p.id)}">Retirer l'image</button></div>` : ""}
     <div class="small muted mt-6">${esc(mediaLimitsText(l))}</div>
     ${p.visualBrief && !has && can ? `<div class="small muted mt-6">Un visuel est proposé mais aucune image n'est associée : le post partira sans image si vous validez.</div>` : ""}
@@ -542,7 +586,7 @@ function handActions(p) {
     <button class="btn sm ghost" data-act="save" data-id="${esc(p.id)}">Enregistrer</button>
     <button class="btn sm ghost danger" data-act="reject" data-id="${esc(p.id)}">Rejeter</button>
   </div>
-  <div class="feedback"><input aria-label="Demandez une retouche : plus court, plus direct…" data-fb="${esc(p.id)}" placeholder="Demandez une retouche : plus court, plus direct…"><button class="btn sm" data-act="rewrite" data-id="${esc(p.id)}">${I.spark} Réécrire</button></div>`;
+  <div class="feedback"><div class="field-col fx-1"><label class="field-lbl" for="fb-${esc(p.id)}">Demander une retouche</label><input id="fb-${esc(p.id)}" data-fb="${esc(p.id)}" placeholder="Plus court, plus direct…"></div><button class="btn sm" data-act="rewrite" data-id="${esc(p.id)}">${I.spark} Réécrire</button></div>`;
 }
 
 function queueActions(p) {
@@ -554,8 +598,8 @@ function queueActions(p) {
     <button class="btn sm ghost" data-act="save" data-id="${esc(p.id)}">Enregistrer</button>
     <button class="btn sm ghost danger" data-act="reject" data-id="${esc(p.id)}">Rejeter</button>
   </div>
-  <div class="feedback"><input aria-label="Demandez une retouche : plus court, plus direct, ajoute un exemple…" data-fb="${esc(p.id)}" placeholder="Demandez une retouche : plus court, plus direct, ajoute un exemple…"><button class="btn sm" data-act="rewrite" data-id="${esc(p.id)}">${I.spark} Réécrire</button></div>
-  <div class="row hidden mt-10" data-at="${esc(p.id)}"><input aria-label="Date et heure de publication" type="datetime-local" class="w-auto"><button class="btn sm primary" data-act="validate-at-go" data-id="${esc(p.id)}">Planifier</button></div>`;
+  <div class="feedback"><div class="field-col fx-1"><label class="field-lbl" for="fb-${esc(p.id)}">Demander une retouche</label><input id="fb-${esc(p.id)}" data-fb="${esc(p.id)}" placeholder="Plus court, plus direct, ajoute un exemple…"></div><button class="btn sm" data-act="rewrite" data-id="${esc(p.id)}">${I.spark} Réécrire</button></div>
+  <div class="row row-end hidden mt-10" data-at="${esc(p.id)}"><div class="field-col"><label class="field-lbl" for="at-${esc(p.id)}">Date et heure de publication</label><input id="at-${esc(p.id)}" type="datetime-local" class="w-auto"></div><button class="btn sm primary" data-act="validate-at-go" data-id="${esc(p.id)}">Planifier</button></div>`;
 }
 
 function empty(icon, title, sub, cta) {
@@ -729,9 +773,9 @@ async function dropOnQueue(list, d, before) {
 
 function composerBox(ctx) {
   if (!S.accounts.length) return empty(I.gear, "Aucun compte", "Ajoutez un compte X dans les réglages.", `<a class="btn primary" href="#/settings">Réglages</a>`);
-  return `<div class="composer glow"><textarea aria-label="De quoi voulez-vous parler ? Un sujet, une anecdote, une idée en vrac… (vide = idées originales)" id="brief-${ctx}" placeholder="De quoi voulez-vous parler ? Un sujet, une anecdote, une idée en vrac… (vide = idées originales)">${esc(store.get("brief", ""))}</textarea>
+  return `<div class="composer glow"><label class="l l-m0" for="brief-${ctx}">Sujet ou idée de post</label><textarea id="brief-${ctx}" placeholder="De quoi voulez-vous parler ? Un sujet, une anecdote, une idée en vrac… (vide = idées originales)">${esc(store.get("brief", ""))}</textarea>
     <div class="bar">${accountSelect("acc-" + ctx)}
-      <select id="type-${ctx}" class="w-auto${typesFor(acct(curAcc())).length ? "" : " hidden"}" title="Type de post">${typeOptions(curAcc())}</select>
+      <div class="field-col${typesFor(acct(curAcc())).length ? "" : " hidden"}"><label class="field-lbl" for="type-${ctx}">Type de post</label><select id="type-${ctx}" class="w-auto">${typeOptions(curAcc())}</select></div>
       <div class="seg" id="n-${ctx}">${[1, 3, 5].map(n => `<button data-n="${n}" class="${n === +store.get("n", 3) ? "on" : ""}">${n}</button>`).join("")}</div>
       <span class="small muted">brouillon(s) par ${esc(providerName(S.ai?.provider))}</span><span class="spacer"></span>
       <button class="btn primary" data-act="generate" data-ctx="${ctx}">${I.spark} Générer</button></div></div>
@@ -749,7 +793,7 @@ function bindComposer(v, ctx) {
     $$("[data-ctx]").forEach(x => { x.value = e.target.value });
     const sel = $("#type-" + ctx, v);
     sel.innerHTML = typeOptions(e.target.value);
-    sel.classList.toggle("hidden", !typesFor(acct(e.target.value)).length);
+    (sel.closest(".field-col") || sel).classList.toggle("hidden", !typesFor(acct(e.target.value)).length);
   };
 }
 
@@ -770,7 +814,7 @@ function vQueue(v) {
   const lf = store.get("lineFilter", "");
   const ps = S.posts.filter(p => inCtx(p.account) && (p.status === "draft" || p.status === "failed") && !p.campaignId && !isHand(p) && (!lf || p.line === lf)).slice().reverse();
   v.innerHTML = `<div class="head"><div><h1>À valider</h1><p>Relisez, retouchez, validez. Rien ne part sur X ni sur LinkedIn sans votre feu vert.</p></div>
-    <div class="row">${lineFilter()}<span class="small muted">Validé par</span><input aria-label="Votre nom" id="who" value="${esc(who())}" placeholder="Votre nom" class="w-150"></div></div>
+    <div class="row">${lineFilter()}<label class="small muted" for="who">Validé par</label><input id="who" value="${esc(who())}" placeholder="Votre nom" class="w-150"></div></div>
     ${ps.length ? ps.map(p => tweetCard(p, "edit")).join("") : empty(I.check, "Tout est validé", "Aucun brouillon en attente.", `<a class="btn primary" href="#/compose">${I.spark} Créer des posts</a>`)}`;
   $("#who", v).oninput = e => store.set("who", e.target.value.trim());
   $$("[data-edit]", v).forEach(ta => {
@@ -791,10 +835,10 @@ function vCompose(v) {
     ${composerBox("compose")}
     ${ideaBank()}
     <h2>Répondre ou citer un post X</h2>
-    <div class="card"><div class="row"><input aria-label="Collez le lien d'un post : https://x.com/…/status/…" id="ref" placeholder="Collez le lien d'un post : https://x.com/…/status/…" class="fx-1 w-auto">
+    <div class="card"><div class="row row-end"><div class="field-col fx-1"><label class="field-lbl" for="ref">Lien du post X</label><input id="ref" placeholder="https://x.com/…/status/…"></div>
       <button class="btn" data-act="mk-reply">${I.reply} Réponse</button><button class="btn" data-act="mk-quote">${I.quote} Citation</button></div></div>
     <h2>Écrire soi-même</h2>
-    <div class="card"><textarea aria-label="Votre post…" id="manual" placeholder="Votre post…"></textarea>
+    <div class="card"><label class="l l-m0" for="manual">Texte du post</label><textarea id="manual" placeholder="Votre post…"></textarea>
       <div class="row mt-10"><label class="small muted fx-1">${I.image} Visuel (facultatif) <input id="media" type="file" accept="${MEDIA_ACCEPT}"></label><button class="btn" data-act="manual">Ajouter aux brouillons</button></div></div>`;
   bindComposer(v, "compose");
 }
@@ -860,12 +904,12 @@ function vWatch(v) {
   const lab = { pending: "À trier", kept: "Gardés", drafted: "Rédigés", ignored: "Ignorés", all: "Tout" };
   v.innerHTML = `<div class="head"><div><h1>Veille${fresh ? ` <span class="pill new" title="Récupérés depuis votre dernière visite">${fresh} nouveau${fresh > 1 ? "x" : ""}</span>` : ""}</h1><p>Les comptes et recherches que vous suivez. L'IA trie, vous choisissez quoi en faire.</p></div>
     <div class="row"><button class="btn sm" data-act="fetch">${I.refresh} Actualiser</button><button class="btn sm" data-act="bookmarks">Importer mes signets</button><button class="btn primary sm" data-act="triage">${I.spark} Trier avec l'IA</button></div></div>
-    <div class="card"><div class="row">${accountSelect("wacc")}
+    <div class="card"><div class="row row-end">${accountSelect("wacc")}
       <div class="seg" id="wk"><button data-k="user" class="on">Compte</button><button data-k="search">Recherche</button></div>
-      <input aria-label="Handle ou requête à suivre" id="wv" placeholder="@handle à suivre" class="fx-1 w-auto minw-180"><select aria-label="Fréquence de relevé" id="we" class="w-auto"><option value="30">toutes les 30 min</option><option value="60" selected>toutes les heures</option><option value="240">toutes les 4 h</option><option value="1440">une fois par jour</option></select>
+      <div class="field-col fx-1 minw-180"><label class="field-lbl" for="wv">Cible à suivre</label><input id="wv" placeholder="@handle à suivre"></div><select aria-label="Fréquence de relevé" id="we" class="w-auto"><option value="30">toutes les 30 min</option><option value="60" selected>toutes les heures</option><option value="240">toutes les 4 h</option><option value="1440">une fois par jour</option></select>
       <button class="btn primary sm" data-act="watch-add">Suivre</button></div>
       ${targets.length ? `<div class="chips mt-12">${targets.map(t => `<span class="chip">${t.kind === "user" ? "@" : "🔎 "}${esc(t.value)} <a href="#" data-act="watch-rm" data-id="${esc(t.id)}" class="rm-x" title="Retirer" aria-label="Retirer ${esc(t.value)}">✕</a></span>`).join("")}</div>` : `<p class="hint">Suivez des comptes inspirants, des concurrents ou une recherche X (ex. <code>agents IA lang:fr -is:retweet</code>).</p>`}
-      <div class="row mt-12"><input aria-label="Ou ajoutez un post précis : lien x.com" id="iref" placeholder="Ou ajoutez un post précis : lien x.com" class="fx-1 w-auto"><button class="btn sm" data-act="item-add">Ajouter</button></div></div>
+      <div class="row row-end mt-12"><div class="field-col fx-1"><label class="field-lbl" for="iref">Ajouter un post précis</label><input id="iref" placeholder="Lien x.com"></div><button class="btn sm" data-act="item-add">Ajouter</button></div></div>
     <div class="row my-seg"><div class="seg">${Object.entries(lab).map(([k, l]) => `<button data-act="wf" data-f="${k}" class="${k === f ? "on" : ""}">${l}</button>`).join("")}</div></div>
     ${f === "pending" && items.some(i => i.suggestion) ? `<p class="small muted m-hint">L'IA classe les contenus et signale ceux qui méritent un post. Rien n'est ignoré sans votre clic.</p>` : ""}
     ${items.length ? `<div class="items-grid">${items.slice(0, 120).map(itemCard).join("")}</div>` : empty(I.radar, "Rien ici", f === "pending" ? "Actualisez la veille ou ajoutez des cibles." : "Aucun contenu dans cette catégorie.")}`;
@@ -1023,7 +1067,7 @@ function typeRow(t = {}) {
       <input data-f="goal" value="${esc(t.goal || "")}" placeholder="Effet recherché (ex. confiance)" aria-label="Effet recherché">
       <label class="share"><input data-f="share" type="number" min="0" max="100" value="${t.share ?? 25}" aria-label="Part visée en pourcentage"><span>%</span></label>
       <button class="btn ghost sm" data-act="pt-del" title="Retirer ce type" aria-label="Retirer ce type">${I.x}</button></div>
-    <textarea data-f="prompt" rows="2" placeholder="Consigne d'écriture de ce type">${esc(t.prompt || "")}</textarea></div>`;
+    <label class="l l-m0">Consigne d'écriture</label><textarea data-f="prompt" rows="2" placeholder="Consigne d'écriture de ce type">${esc(t.prompt || "")}</textarea></div>`;
 }
 
 // éditeur de types de posts ; `empty` = texte affiché quand la liste est vide
@@ -1152,7 +1196,7 @@ function vSettings(v) {
       <div class="row mt-14"><span class="spacer"></span><button class="btn primary" data-act="guards-save">Enregistrer</button></div></div>
     <h2>Vos retours et règles apprises</h2>
     <div class="card"><p class="small muted mt-0">Relus par l'IA avant chaque rédaction. Vos corrections à la main, demandes de réécriture et motifs de rejet arrivent ici d'eux-mêmes ; vous pouvez aussi noter une leçon.</p>
-      <div class="row"><select id="la" class="w-auto" aria-label="Compte concerné par la leçon"><option value="">Tous les comptes</option>${S.accounts.map(a => `<option value="${esc(a.name)}">@${esc(a.handle || a.name)}</option>`).join("")}</select><input id="lt" class="fx-1 w-auto" placeholder="Ex. : jamais de question rhétorique en accroche"><button class="btn" data-act="learn">Ajouter</button></div>
+      <div class="row row-end"><select id="la" class="w-auto" aria-label="Compte concerné par la leçon"><option value="">Tous les comptes</option>${S.accounts.map(a => `<option value="${esc(a.name)}">@${esc(a.handle || a.name)}</option>`).join("")}</select><div class="field-col fx-1"><label class="field-lbl" for="lt">Nouvelle leçon</label><input id="lt" placeholder="Ex. : jamais de question rhétorique en accroche"></div><button class="btn" data-act="learn">Ajouter</button></div>
       ${feedbackList()}
       ${rulesBlock()}</div>
     <h2>Journal</h2>
@@ -1295,8 +1339,9 @@ const actions = {
   async now(b) { if (confirm("Publier ce post sur X dans la minute ?")) await doValidate(b, { now: true }) },
   async "validate-at"(b) { $(`[data-at="${b.dataset.id}"]`).classList.toggle("hidden") },
   async "validate-at-go"(b) {
-    const v = b.previousElementSibling.value;
-    if (!v) return toast("Choisissez une date et une heure", true);
+    const input = b.closest("[data-at]").querySelector("input");
+    const v = input.value;
+    if (!v) return setFieldError(input, "Choisissez une date et une heure");
     await doValidate(b, { at: new Date(v).toISOString() });
   },
   async save(b) {
@@ -1314,13 +1359,13 @@ const actions = {
     await run(b, () => api(`/api/posts/${id}/reject`, { reason }), "Rejeté");
   },
   async rewrite(b) {
-    const id = b.dataset.id, fb = $(`[data-fb="${id}"]`).value.trim();
-    if (!fb) return toast("Écrivez d'abord ce qu'il faut changer", true), $(`[data-fb="${id}"]`).focus();
+    const id = b.dataset.id, fbEl = $(`[data-fb="${id}"]`), fb = fbEl.value.trim();
+    if (!fb) return setFieldError(fbEl, "Écrivez d'abord ce qu'il faut changer");
     await run(b, async () => { await pushEdit(id); return api(`/api/posts/${id}/rewrite`, { feedback: fb }) }, "Réécrit", { wait: "Réécriture…" });
   },
   async "li-reply-draft"(b) {
-    const target = $("#rp-target").value.trim(), url = $("#rp-url").value.trim();
-    if (!target) return toast("Collez d'abord le texte", true);
+    const targetEl = $("#rp-target"), target = targetEl.value.trim(), url = $("#rp-url").value.trim();
+    if (!target) return setFieldError(targetEl, "Collez d'abord le texte");
     await run(b, () => api("/api/reply-draft", { account: $("#rp-acc").value, target, url, comment: store.get("rmode", "reply") === "comment" }), "Brouillon ajouté : copiez-le puis postez-le vous-même", { wait: "Écriture…" });
   },
   async "hand-copy"(b) {
@@ -1600,8 +1645,8 @@ async function doValidate(b, extra) {
 }
 
 async function mkReply(b, quote) {
-  const ref = $("#ref").value.trim();
-  if (!ref) return toast("Collez d'abord le lien du post", true);
+  const refEl = $("#ref"), ref = refEl.value.trim();
+  if (!ref) return setFieldError(refEl, "Collez d'abord le lien du post");
   await run(b, () => api("/api/reply", { account: curAcc(), ref, quote }), quote ? "Citation ajoutée à « À valider »" : "Réponse ajoutée à « À valider »", { wait: "Écriture…" });
 }
 
@@ -1695,7 +1740,7 @@ const wizard = {
     v.innerHTML = `<h1>Quelle IA écrit pour vous ?</h1>
       <p class="lead">XGrowth a détecté les IA disponibles sur ce serveur. Les CLI utilisent vos abonnements existants (Claude, ChatGPT) : rien à payer en plus.</p>
       ${providerCards(w.provider, "ob-")}
-      <div class="row mt-16"><input aria-label="Modèle" id="obm" value="${esc(w.model)}" placeholder="Modèle (facultatif) — ${esc((P || []).find(p => p.id === w.provider)?.defaultModel || "")}" class="fx-1 w-auto">
+      <div class="row row-end mt-16"><div class="field-col fx-1"><label class="field-lbl" for="obm">Modèle (facultatif)</label><input id="obm" value="${esc(w.model)}" placeholder="${esc((P || []).find(p => p.id === w.provider)?.defaultModel || "Défaut du fournisseur")}"></div>
         <button class="btn" data-act="ob-test">${I.spark} Tester cette IA</button><button class="btn ghost sm" data-act="ob-redetect" aria-label="Relancer la détection de l'IA" title="Relancer la détection de l'IA">${I.refresh.replace("<svg ", '<svg aria-hidden="true" ')}</button></div>
       <div id="obt">${w.test && w.test.provider === w.provider ? aiTestResult(w.test) : ""}</div>
       ${this.nav("Continuer", { skip: w.test?.ok ? "" : "Continuer sans tester" })}`;
@@ -1748,8 +1793,8 @@ const wizard = {
   s5(v) {
     const w = this.w;
     v.innerHTML = `<h1>Que voulez-vous surveiller ?</h1><p class="lead">Des comptes qui vous inspirent, des concurrents, une recherche. L'IA vous signale ce qui mérite un post. Facultatif.</p>
-      <div class="card"><div class="row"><div class="seg" id="owk"><button data-k="user" class="on">Compte</button><button data-k="search">Recherche</button></div>
-        <input aria-label="Handle ou requête à suivre" id="owv" placeholder="@handle" class="fx-1 w-auto"><button class="btn" data-act="ob-watch">Ajouter</button></div>
+      <div class="card"><div class="row row-end"><div class="seg" id="owk"><button data-k="user" class="on">Compte</button><button data-k="search">Recherche</button></div>
+        <div class="field-col fx-1"><label class="field-lbl" for="owv">Cible à suivre</label><input id="owv" placeholder="@handle"></div><button class="btn" data-act="ob-watch">Ajouter</button></div>
         <div class="chips mt-12">${w.watch.map((t, i) => `<span class="chip on">${t.kind === "user" ? "@" : "🔎 "}${esc(t.value)} <a href="#" data-act="ob-unwatch" data-i="${i}" class="x-muted" title="Retirer" aria-label="Retirer ${esc(t.value)}">✕</a></span>`).join("") || `<span class="small muted">Aucune cible pour l'instant.</span>`}</div></div>
       ${this.nav(w.addOnly ? "Créer le compte" : "Continuer", { skip: w.watch.length ? "" : "Passer" })}`;
     $$("#owk button").forEach(b => b.onclick = () => { $$("#owk button").forEach(x => x.classList.toggle("on", x === b)); $("#owv").placeholder = b.dataset.k === "user" ? "@handle" : "agents IA lang:fr -is:retweet" });
@@ -1758,7 +1803,7 @@ const wizard = {
     const w = this.w;
     v.innerHTML = `<h1>Votre premier post <span class="gradtext">en direct</span></h1>
       <p class="lead">${esc(providerName(w.provider))} écrit trois propositions pour @${esc(w.saved?.handle || "")}. Elles arrivent dans « À valider ».</p>
-      <div class="composer glow"><textarea aria-label="Un sujet ? (vide = idées tirées de vos thèmes)" id="obb" placeholder="Un sujet ? (vide = idées tirées de vos thèmes)"></textarea><div class="bar"><span class="spacer"></span><button class="btn primary" data-act="ob-gen">${I.spark} Écrire 3 propositions</button></div></div>
+      <div class="composer glow"><label class="l l-m0" for="obb">Sujet du premier post (facultatif)</label><textarea id="obb" placeholder="Vide = idées tirées de vos thèmes"></textarea><div class="bar"><span class="spacer"></span><button class="btn primary" data-act="ob-gen">${I.spark} Écrire 3 propositions</button></div></div>
       <div id="obd" class="mt-16">${w.drafts ? w.drafts.map(p => tweetCard(p, "view")).join("") : ""}</div>
       ${this.nav("Ouvrir mon studio", { skip: "" })}`;
   },
@@ -1774,11 +1819,11 @@ const wizard = {
     this.readStep();
     if (w.step === 1) await run(b, () => api("/api/ai/select", { provider: w.provider, model: w.model }), null, { noReload: true });
     if (w.step === 2) {
-      if (w.method !== "agentx" && !w.handle) return toast("Indiquez votre handle X", true);
+      if (w.method !== "agentx" && !w.handle) return setFieldError($("#oh"), "Indiquez votre handle X");
       if (w.method === "agentx") w.handle = w.profile.screenName;
     }
     if (w.step === 4) {
-      if (!w.validator) return toast("Indiquez votre nom : il signe chaque validation", true);
+      if (!w.validator) return setFieldError($("#owho"), "Indiquez votre nom : il signe chaque validation");
       store.set("who", w.validator);
       const comps = w.competitors.split(",").map(x => x.trim()).filter(Boolean);
       await api("/api/settings", { competitors: comps });
@@ -1818,8 +1863,12 @@ const wizard = {
     },
     "ob-method": b => { wizard.readStep(); wizard.w.method = b.dataset.m; wizard.render() },
     "ob-connect": async b => {
-      const w = wizard.w, at = $("#oat").value.trim(), ct = $("#oct").value.trim();
-      if (!at || !ct) return toast("Collez les deux cookies", true);
+      const w = wizard.w, atEl = $("#oat"), ctEl = $("#oct"), at = atEl.value.trim(), ct = ctEl.value.trim();
+      if (!at || !ct) {
+        if (!at) setFieldError(atEl, "Collez la valeur du cookie auth_token");
+        if (!ct) setFieldError(ctEl, "Collez la valeur du cookie ct0", { focus: !!at });
+        return;
+      }
       w.session = w.session || "x" + Math.random().toString(36).slice(2, 8);
       w.profile = await run(b, () => api("/api/x/agentx", { name: w.session, authToken: at, ct0: ct }), p => `Connecté en tant que @${p.screenName}`, { wait: "Connexion à X…", noReload: true });
       w.handle = w.profile.screenName;
@@ -1886,9 +1935,9 @@ function redditDraftCard(p) {
     ${(p.warnings || []).map(w => `<div class="tw-why">${alertIc}<span>${esc(w)}</span></div>`).join("")}
     ${p.rationale && !done ? `<div class="tw-why">${I.bulb}<span>${esc(p.rationale)}</span></div>` : ""}
     ${links ? `<div class="small muted mt-6">${links}</div>` : ""}
-    ${done ? "" : `<div class="tw-actions">
+    ${done ? "" : `<div class="tw-actions row-end">
       <button class="btn primary sm" data-act="hand-copy" data-id="${esc(p.id)}">Copier</button>
-      <input aria-label="Lien de votre réponse (facultatif)" data-rurl="${esc(p.id)}" placeholder="Lien de votre réponse (facultatif)" class="fx-1 w-auto minw-160">
+      <div class="field-col fx-1 minw-160"><label class="field-lbl" for="rurl-${esc(p.id)}">Lien de votre réponse (facultatif)</label><input id="rurl-${esc(p.id)}" data-rurl="${esc(p.id)}" placeholder="Collez le lien après publication"></div>
       <button class="btn sm" data-act="reddit-published" data-id="${esc(p.id)}">${I.check} Marquer publié</button>
       <button class="btn sm ghost" data-act="save" data-id="${esc(p.id)}">Enregistrer</button>
       <button class="btn sm ghost danger" data-act="reddit-reject" data-id="${esc(p.id)}">Rejeter</button></div>`}
@@ -1907,8 +1956,8 @@ function vReddit(v) {
   const tabs = [["items", "Fils à traiter", items.length], ["drafts", "Brouillons", drafts.length], ["done", "Publiées", done.length]];
   const a = acct(cur), stats = (RDT?.accounts || []).find(x => x.account === cur)?.stats;
   v.innerHTML = `<div class="head"><div><h1>Reddit</h1><p>Les fils de vos subs arrivent dans la veille, lus via l'archive publique Arctic Shift : le studio n'appelle jamais Reddit et ne publie rien. L'IA rédige un brouillon ; vous le copiez, le publiez vous-même sur Reddit, puis vous cliquez « Marquer publié ».</p></div></div>
-    <div class="card"><div class="row"><select aria-label="Compte" id="rd-acc" class="w-auto">${accs.map(x => `<option value="${esc(x.name)}" ${x.name === cur ? "selected" : ""}>${esc(x.displayName || x.name)}</option>`).join("")}</select>
-      <input aria-label="Ajouter un fil par son lien (secours si le relevé l'a raté)" id="rd-url" placeholder="Ajouter un fil par son lien (secours si le relevé l'a raté)" class="fx-1 w-auto minw-200"><button class="btn primary sm" data-act="reddit-add-url">${I.spark} Ajouter et rédiger</button></div>
+    <div class="card"><div class="row row-end"><select aria-label="Compte" id="rd-acc" class="w-auto">${accs.map(x => `<option value="${esc(x.name)}" ${x.name === cur ? "selected" : ""}>${esc(x.displayName || x.name)}</option>`).join("")}</select>
+      <div class="field-col fx-1 minw-200"><label class="field-lbl" for="rd-url">Lien du fil Reddit</label><input id="rd-url" placeholder="Collez le lien du fil (secours si le relevé l'a raté)"></div><button class="btn primary sm" data-act="reddit-add-url">${I.spark} Ajouter et rédiger</button></div>
       <p class="hint mb-0">Le lien n'est jamais ouvert par le studio : le fil est lu dans Arctic Shift par son identifiant.
         ${stats ? ` Réponses publiées : ${stats.published} · mentions de KinFlux : ${stats.mentions} · ${a?.sources?.reddit?.warmup === false ? (stats.mentionOk ? "une mention est permise" : `prochaine mention possible dans ${stats.nextMentionIn} réponse(s)`) : "réchauffement actif : aucune mention"}.` : ""}
         <span data-src-status="${esc(cur || "")}"></span></p></div>
@@ -1929,8 +1978,8 @@ Object.assign(actions, {
     store.set("rdf", "drafts"); render();
   },
   async "reddit-add-url"(b) {
-    const url = $("#rd-url").value.trim();
-    if (!url) return toast("Collez d'abord le lien du fil", true);
+    const urlEl = $("#rd-url"), url = urlEl.value.trim();
+    if (!url) return setFieldError(urlEl, "Collez d'abord le lien du fil");
     const r = await run(b, () => api("/api/reddit/add-url", { account: $("#rd-acc").value, url, draft: true }), null, { wait: "Lecture et écriture…" });
     if (r.draftError) { toast("Fil ajouté, mais pas de brouillon : " + r.draftError, true); store.set("rdf", "items") }
     else { toast(r.existing ? "Fil déjà présent : son brouillon est affiché" : "Fil ajouté et brouillon prêt"); store.set("rdf", "drafts") }
@@ -1958,8 +2007,10 @@ function vReplies(v) {
     <div class="card">
       <div class="row"><select aria-label="Compte" id="rp-acc" class="w-auto">${lis.map(a => `<option value="${esc(a.name)}" ${a.name === cur ? "selected" : ""}>${esc(a.displayName || a.name)} · ${esc(a.line || "")}</option>`).join("")}</select>
         <div class="seg" id="rp-mode">${[["reply", "Répondre à un commentaire"], ["comment", "Commenter le post d'un autre"]].map(([k, l]) => `<button data-m="${k}" class="${k === mode ? "on" : ""}">${l}</button>`).join("")}</div></div>
-      <textarea aria-label="Texte à commenter ou commentaire ciblé" id="rp-target" rows="5" class="mt-10" placeholder="${mode === "comment" ? "Collez ici le texte du post à commenter" : "Collez ici le commentaire auquel répondre"}"></textarea>
-      <input aria-label="Lien (facultatif, gardé tel quel, jamais ouvert par l'outil)" id="rp-url" class="mt-8" placeholder="Lien (facultatif, gardé tel quel, jamais ouvert par l'outil)">
+      <label class="l" for="rp-target">${mode === "comment" ? "Post à commenter" : "Commentaire reçu"}</label>
+      <textarea id="rp-target" rows="5" placeholder="${mode === "comment" ? "Collez ici le texte du post à commenter" : "Collez ici le commentaire auquel répondre"}"></textarea>
+      <label class="l" for="rp-url">Lien (facultatif)</label>
+      <input id="rp-url" placeholder="Gardé tel quel, jamais ouvert par l'outil">
       <div class="row mt-10"><span class="spacer"></span><button class="btn primary" data-act="li-reply-draft">${I.spark} Rédiger le brouillon</button></div>
     </div>
     <div class="seg my-seg" id="rf">${[["todo", "À traiter", lists.todo.length], ["done", "Traités", lists.done.length], ["out", "Rejetés", lists.out.length]].map(([k, l, n]) => `<button data-f="${k}" class="${k === f ? "on" : ""}">${l} (${n})</button>`).join("")}</div>
@@ -2016,7 +2067,7 @@ function vComments(v) {
       : f === "todo" ? empty(I.reply, "Aucune réponse à valider", camps.length ? "Les campagnes actives cherchent des posts dans leur fenêtre horaire, au plus une fois par heure." : "Créez une campagne ci-dessous pour trouver des posts qui expriment une douleur que vous savez résoudre.")
         : empty(I.send, "Rien d'envoyé", "Les réponses validées et envoyées apparaîtront ici.");
   v.innerHTML = `<div class="head"><div><h1>Commentaires</h1><p>Des réponses utiles aux posts qui expriment une douleur que vous savez résoudre. Rien ne part sans votre validation.</p></div>
-    <div class="row"><span class="small muted">Validé par</span><input aria-label="Votre nom" id="who" class="w-150" value="${esc(who())}" placeholder="Votre nom"></div></div>
+    <div class="row"><label class="small muted" for="who">Validé par</label><input id="who" class="w-150" value="${esc(who())}" placeholder="Votre nom"></div></div>
     ${camps.length ? `<div class="camp-sum">${camps.map(c => { const st = stats[c.id] || {}; return `<div class="card"><div class="row"><b>${esc(c.name)}</b><span class="pill ${c.active ? "ok" : ""}">${c.active ? "Active" : "En pause"}</span></div>
       <div class="small muted">@${esc(handleOf(c.account))} · ${st.sentToday || 0} / ${c.repliesPerDay} envoyée(s) aujourd'hui · ${st.toValidate || 0} à valider</div>
       <div class="small faint">${c.lastRunAt ? `Dernier passage ${rel(c.lastRunAt)} · ${c.searchesDone || 0} / ${c.searchesPerDay} recherche(s) aujourd'hui` : "Pas encore lancée"}${c.lastRunError ? ` · <span class="txt-bad">${esc(c.lastRunError)}</span>` : ""}</div>
@@ -2039,7 +2090,7 @@ function painRow(p = {}) {
   const lines = a => esc((a || []).join("\n"));
   return `<div class="pain" data-pain="${esc(p.id || "")}">
     <div class="row"><b class="small">Douleur</b><span class="spacer"></span><label class="toggle small"><input type="checkbox" data-pf="active" ${p.active ? "checked" : ""}><span class="sw"></span>Active</label><button class="btn ghost sm" data-act="pain-del" aria-label="Retirer cette douleur">${I.x}</button></div>
-    <textarea aria-label="La douleur, avec les mots du lecteur : « je ne sais jamais ce que mon agent a modifié »" data-pf="text" rows="2" placeholder="La douleur, avec les mots du lecteur : « je ne sais jamais ce que mon agent a modifié »">${esc(p.text || "")}</textarea>
+    <label class="l">Description de la douleur</label><textarea data-pf="text" rows="2" placeholder="Avec les mots du lecteur : « je ne sais jamais ce que mon agent a modifié »">${esc(p.text || "")}</textarea>
     <div class="grid2"><div><label class="l">Recherches</label><textarea aria-label="Recherches" data-pf="searches" rows="3" placeholder="Une recherche X par ligne : agent IA logs lang:fr -is:retweet">${lines(p.searches)}</textarea></div>
       <div><label class="l">Solution (obligatoire si active)</label><textarea aria-label="Solution" data-pf="solution" rows="3" placeholder="L'issue concrète que donne la réponse">${esc(p.solution || "")}</textarea></div>
       <div><label class="l">Correspond (exemples)</label><textarea aria-label="Correspond" data-pf="matches" rows="3" placeholder="Un exemple par ligne">${lines(p.matches)}</textarea></div>
