@@ -179,6 +179,31 @@ function syncSeg(root = document) {
 }
 new MutationObserver(() => syncSeg()).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["class"] });
 
+// helpers sémantiques partagés : cartes sélectionnables, panneaux repliables, barres segmentées
+function selectCard({ on, cls = "", attrs = "", body }) {
+  const pressed = Boolean(on);
+  return `<button type="button" class="pcard${pressed ? " on" : ""}${cls ? " " + cls : ""}" aria-pressed="${pressed}"${attrs ? " " + attrs : ""}><span class="check" aria-hidden="true">${I.check}</span>${body}</button>`;
+}
+
+function toggleDisclosure(btn, open) {
+  const id = btn?.getAttribute("aria-controls");
+  const panel = id ? document.getElementById(id) : null;
+  if (!panel) return false;
+  const next = open === undefined ? panel.classList.contains("hidden") : Boolean(open);
+  panel.classList.toggle("hidden", !next);
+  btn.setAttribute("aria-expanded", String(next));
+  return next;
+}
+
+function segGroup(label, items, opts = {}) {
+  const cls = "seg" + (opts.cls ? " " + opts.cls : "");
+  const id = opts.id ? ` id="${esc(opts.id)}"` : "";
+  return `<div class="${cls}"${id} role="group" aria-label="${esc(label)}">${items.map(it => {
+    const on = Boolean(it.on);
+    return `<button type="button"${it.attrs ? " " + it.attrs : ""} class="${on ? "on" : ""}" aria-pressed="${on}">${esc(it.label)}</button>`;
+  }).join("")}</div>`;
+}
+
 // exécute une action avec un bouton en attente puis recharge l'état
 async function run(btn, fn, okMsg, opts = {}) {
   let label;
@@ -397,7 +422,7 @@ function render() {
   const r = route(), c = counts();
   document.title = pageTitle(r);
   if (r !== "watch") watchBaseline = undefined;
-  const prov = S.ai?.provider, pinfo = (P || []).find(p => p.id === prov);
+  const prov = S.ai?.provider, pinfo = (P || []).find(p => p.id === prov), aiOff = Boolean(pinfo && !pinfo.available), aiStatus = aiOff ? "Indisponible" : "Disponible";
   const navItem = ([k, l, ic], cls = "") => `<a href="#/${k}" class="${k === r ? "on" : ""} ${cls}"${k === r ? ' aria-current="page"' : ""}>${ic}<span>${l}</span>${c[k] ? `<span class="count">${c[k]}</span>` : ""}</a>`;
   $("#root").innerHTML = `<div class="app">
     <a class="skip" href="#/${esc(r)}" data-skip>Aller au contenu</a>
@@ -406,9 +431,9 @@ function render() {
       ${S.accounts.length > 1 ? `<div class="ctxbox"><label for="ctx-acc">Compte</label>${ctxSelect(true)}</div>` : ""}
       <nav class="nav">${routesShown().map(x => navItem(x)).join("")}</nav>
       <div class="grow"></div>
-      <button class="aipill" data-go="settings">
-        <span class="dot ${pinfo && !pinfo.available ? "off" : ""}"></span>
-        <span><b>${esc(providerName(prov))}</b><small>${S.ai?.model ? esc(S.ai.model) : "IA du studio"}</small></span>
+      <button type="button" class="aipill" data-go="settings">
+        <span class="dot${aiOff ? " off" : ""}" aria-hidden="true"></span>
+        <span class="aipill-body"><b>${esc(providerName(prov))}</b><small>${S.ai?.model ? `${esc(S.ai.model)} · ` : ""}<span class="aipill-status${aiOff ? " off" : ""}">${aiStatus}</span></small></span>
       </button>
       <div class="sidefoot"><button class="btn ghost sm" data-act="theme" title="Thème : ${THEME_LABEL[themePref()]}" aria-label="Thème : ${THEME_LABEL[themePref()]}">${themeIcon()}</button><a class="btn ghost sm" href="${SOURCE_URL}" target="_blank" rel="noopener" title="Code source (AGPL-3.0)">Code source</a><span class="spacer"></span><button class="btn ghost sm" data-act="logout" title="Se déconnecter" aria-label="Se déconnecter">${I.out}</button></div>
     </aside>
@@ -548,14 +573,14 @@ function handActions(p) {
 function queueActions(p) {
   return `<div class="tw-actions">
     <button class="btn primary sm" data-act="validate" data-id="${esc(p.id)}">${I.check} Valider</button>
-    <button class="btn sm" data-act="validate-at" data-id="${esc(p.id)}">${I.clock} Choisir l'heure</button>
+    <button type="button" class="btn sm" data-act="validate-at" data-id="${esc(p.id)}" aria-expanded="false" aria-controls="at-${esc(p.id)}">${I.clock} Choisir l'heure</button>
     <button class="btn sm" data-act="now" data-id="${esc(p.id)}">${I.send} Publier maintenant</button>
     <span class="spacer"></span>
     <button class="btn sm ghost" data-act="save" data-id="${esc(p.id)}">Enregistrer</button>
     <button class="btn sm ghost danger" data-act="reject" data-id="${esc(p.id)}">Rejeter</button>
   </div>
   <div class="feedback"><input aria-label="Demandez une retouche : plus court, plus direct, ajoute un exemple…" data-fb="${esc(p.id)}" placeholder="Demandez une retouche : plus court, plus direct, ajoute un exemple…"><button class="btn sm" data-act="rewrite" data-id="${esc(p.id)}">${I.spark} Réécrire</button></div>
-  <div class="row hidden mt-10" data-at="${esc(p.id)}"><input aria-label="Date et heure de publication" type="datetime-local" class="w-auto"><button class="btn sm primary" data-act="validate-at-go" data-id="${esc(p.id)}">Planifier</button></div>`;
+  <div id="at-${esc(p.id)}" class="row hidden mt-10" data-at="${esc(p.id)}"><input aria-label="Date et heure de publication" type="datetime-local" class="w-auto"><button class="btn sm primary" data-act="validate-at-go" data-id="${esc(p.id)}">Planifier</button></div>`;
 }
 
 function empty(icon, title, sub, cta) {
@@ -693,7 +718,6 @@ function bindDnD(root) {
 async function moveToDay(id, day, delta) {
   const to = TZ.addDays(day, delta);
   try { await run(null, () => api(`/api/posts/${id}/move`, { day: to }), r => `Reprogrammé ${fmtDate(r.scheduledAt)}`) } catch {}
-  $(`.ev[data-id="${id}"]`)?.focus();
 }
 async function moveInQueue(id, delta) {
   const list = $("[data-dropqueue]");
@@ -701,15 +725,8 @@ async function moveInQueue(id, delta) {
   if (!list || i < 0 || j < 0 || j >= ids.length) return;
   [ids[i], ids[j]] = [ids[j], ids[i]];
   try { await run(null, () => api("/api/schedule/reorder", { ids }), "Nouvel ordre enregistré : les heures suivent la programmation") } catch {}
-  $(`.qrow[data-id="${id}"]`)?.focus();
+  if (!document.activeElement || document.activeElement === document.body) $(`.qrow[data-id="${id}"] .qmv button:not([disabled])`)?.focus();
 }
-document.addEventListener("keydown", e => {
-  const el = e.target.closest?.("[data-drag=planned][tabindex]");
-  if (!el || e.target !== el || e.altKey || e.ctrlKey || e.metaKey) return;
-  const k = e.key;
-  if ((k === "ArrowLeft" || k === "ArrowRight") && el.dataset.day) { e.preventDefault(); moveToDay(el.dataset.id, el.dataset.day, k === "ArrowLeft" ? -1 : 1) }
-  else if ((k === "ArrowUp" || k === "ArrowDown") && el.classList.contains("qrow")) { e.preventDefault(); moveInQueue(el.dataset.id, k === "ArrowUp" ? -1 : 1) }
-});
 
 async function dropOnQueue(list, d, before) {
   if (d.kind === "draft") {
@@ -732,7 +749,7 @@ function composerBox(ctx) {
   return `<div class="composer glow"><textarea aria-label="De quoi voulez-vous parler ? Un sujet, une anecdote, une idée en vrac… (vide = idées originales)" id="brief-${ctx}" placeholder="De quoi voulez-vous parler ? Un sujet, une anecdote, une idée en vrac… (vide = idées originales)">${esc(store.get("brief", ""))}</textarea>
     <div class="bar">${accountSelect("acc-" + ctx)}
       <select id="type-${ctx}" class="w-auto${typesFor(acct(curAcc())).length ? "" : " hidden"}" title="Type de post">${typeOptions(curAcc())}</select>
-      <div class="seg" id="n-${ctx}">${[1, 3, 5].map(n => `<button data-n="${n}" class="${n === +store.get("n", 3) ? "on" : ""}">${n}</button>`).join("")}</div>
+      ${segGroup("Nombre de brouillons à générer", [1, 3, 5].map(n => ({ label: String(n), on: n === +store.get("n", 3), attrs: `data-n="${n}"` })), { id: "n-" + ctx })}
       <span class="small muted">brouillon(s) par ${esc(providerName(S.ai?.provider))}</span><span class="spacer"></span>
       <button class="btn primary" data-act="generate" data-ctx="${ctx}">${I.spark} Générer</button></div></div>
     <div id="gen-${ctx}"></div>`;
@@ -827,17 +844,17 @@ function vCalendar(v) {
     .map(p => { const t = p.status === "published" ? p.publishedAt : p.scheduledAt; return { p, t: new Date(t), day: TZ.dayKeyIn(t, zone) } });
   const planned = S.posts.filter(p => mine(p) && (p.status === "scheduled" || p.status === "validated" || p.status === "manual")).sort((a, b) => new Date(a.scheduledAt) - new Date(b.scheduledAt));
   const movable = p => p.status === "scheduled" && !p.campaignId;
-  const ev = (e, i) => `<div class="ev ${e.p.status === "published" ? "pub" : ""}" title="${esc(e.p.text)}"${movable(e.p) ? ` draggable="true" data-drag="planned" data-id="${esc(e.p.id)}" data-day="${e.day}" tabindex="0" aria-label="Post de ${TZ.timeIn(e.t, zone)} : flèches gauche et droite pour changer de jour"` : ""}><div class="t">${TZ.timeIn(e.t, zone)} · ${isLI(e.p.account) ? "" : "@"}${esc(handleOf(e.p.account))} ${linePill(e.p)}</div><div class="x">${esc(e.p.text)}</div>
-    ${movable(e.p) ? `<div class="evmv"><button class="btn sm ghost" data-act="ev-move" data-id="${esc(e.p.id)}" data-day="${e.day}" data-d="-1" aria-label="Déplacer au jour précédent" title="Jour précédent">${I.arrowL}</button><button class="btn sm ghost" data-act="ev-move" data-id="${esc(e.p.id)}" data-day="${e.day}" data-d="1" aria-label="Déplacer au jour suivant" title="Jour suivant">${I.arrowR}</button></div>` : ""}</div>`;
+  const ev = e => `<div role="listitem" class="ev ${e.p.status === "published" ? "pub" : ""}" title="${esc(e.p.text)}"${movable(e.p) ? ` draggable="true" data-drag="planned" data-id="${esc(e.p.id)}" data-day="${e.day}"` : ""}><div class="t">${TZ.timeIn(e.t, zone)} · ${isLI(e.p.account) ? "" : "@"}${esc(handleOf(e.p.account))} ${linePill(e.p)}</div><div class="x">${esc(e.p.text)}</div>
+    ${movable(e.p) ? `<div class="evmv"><button type="button" class="btn sm ghost" data-act="ev-move" data-id="${esc(e.p.id)}" data-day="${e.day}" data-d="-1" aria-label="Déplacer au jour précédent" title="Jour précédent">${I.arrowL}</button><button type="button" class="btn sm ghost" data-act="ev-move" data-id="${esc(e.p.id)}" data-day="${e.day}" data-d="1" aria-label="Déplacer au jour suivant" title="Jour suivant">${I.arrowR}</button></div>` : ""}</div>`;
   const q = (p, i) => p.status === "scheduled" && !p.campaignId
-    ? `<div draggable="true" data-drag="planned" data-id="${esc(p.id)}" tabindex="0" class="qrow" aria-label="Post planifié : flèches haut et bas pour changer l'ordre">${tweetCard(p, "planned")}<div class="qmv"><button class="btn sm ghost" data-act="q-move" data-id="${esc(p.id)}" data-d="-1" ${i === 0 ? "disabled" : ""} aria-label="Monter dans la file">↑ Monter</button><button class="btn sm ghost" data-act="q-move" data-id="${esc(p.id)}" data-d="1" ${i === planned.length - 1 ? "disabled" : ""} aria-label="Descendre dans la file">↓ Descendre</button></div></div>`
-    : tweetCard(p, "planned");
+    ? `<div role="listitem" draggable="true" data-drag="planned" data-id="${esc(p.id)}" class="qrow">${tweetCard(p, "planned")}<div class="qmv"><button type="button" class="btn sm ghost" data-act="q-move" data-id="${esc(p.id)}" data-d="-1" ${i === 0 ? "disabled" : ""} aria-label="Monter dans la file">↑ Monter</button><button type="button" class="btn sm ghost" data-act="q-move" data-id="${esc(p.id)}" data-d="1" ${i === planned.length - 1 ? "disabled" : ""} aria-label="Descendre dans la file">↓ Descendre</button></div></div>`
+    : `<div role="listitem">${tweetCard(p, "planned")}</div>`;
   v.innerHTML = `<div class="head"><div><h1>Calendrier</h1><p>${planned.length} post${planned.length > 1 ? "s" : ""} planifié${planned.length > 1 ? "s" : ""} pour ${isLI(a.name) ? "" : "@"}${esc(a.handle || a.name)}. <span class="tzlabel" title="Les jours et les heures suivent le fuseau du compte, pas celui de votre navigateur">Heures : ${esc(TZ.zoneLabel(zone))}${zone !== TZ.browserZone() ? ` · votre navigateur : ${esc(TZ.zoneLabel(TZ.browserZone()))}` : ""}</span></p></div>
     <div class="row">${S.accounts.length > 1 ? ctxSelect(false, "cal-acc") : ""}${lineFilter()}<button class="btn sm" data-act="week" data-d="-1" aria-label="Semaine précédente">${I.arrowL}</button><button class="btn sm" data-act="week" data-d="0">Cette semaine</button><button class="btn sm" data-act="week" data-d="1" aria-label="Semaine suivante">${I.arrowR}</button><button class="btn sm" data-act="publish-due">${I.send} Publier ce qui est dû</button></div></div>
-    <div class="week">${days.map(k => `<div class="day ${k === today ? "today" : ""}" data-dropday="${k}"><div class="d">${TZ.dayLabel(k)}<b>${TZ.dayNum(k)}</b></div>
-      ${evs.filter(e => e.day === k).sort((x, y) => x.t - y.t).map(ev).join("")}</div>`).join("")}</div>
+    <div class="week">${days.map(k => { const dayEvs = evs.filter(e => e.day === k).sort((x, y) => x.t - y.t); return `<div class="day ${k === today ? "today" : ""}" data-dropday="${k}"><div class="d">${TZ.dayLabel(k)}<b>${TZ.dayNum(k)}</b></div>
+      ${dayEvs.length ? `<div class="day-evs" role="list" aria-label="Posts du ${esc(TZ.dayLabel(k))} ${esc(TZ.dayNum(k))}">${dayEvs.map(ev).join("")}</div>` : ""}</div>` }).join("")}</div>
     <h2>File de publication</h2>${planned.length ? `<p class="hint mt-n6">Glissez un post sur un jour pour le caler au premier créneau libre de ce jour, ou dans la file pour changer l'ordre. Au clavier ou sur mobile : les boutons ‹ › d'un post changent son jour, ↑ ↓ changent son rang dans la file.</p>
-      <div data-dropqueue>${planned.map(q).join("")}</div>` : empty(I.cal, "Rien de planifié", "Les posts validés apparaissent ici.")}`;
+      <div data-dropqueue role="list" aria-label="File de publication">${planned.map(q).join("")}</div>` : empty(I.cal, "Rien de planifié", "Les posts validés apparaissent ici.")}`;
   bindDnD(v);
 }
 
@@ -861,12 +878,12 @@ function vWatch(v) {
   v.innerHTML = `<div class="head"><div><h1>Veille${fresh ? ` <span class="pill new" title="Récupérés depuis votre dernière visite">${fresh} nouveau${fresh > 1 ? "x" : ""}</span>` : ""}</h1><p>Les comptes et recherches que vous suivez. L'IA trie, vous choisissez quoi en faire.</p></div>
     <div class="row"><button class="btn sm" data-act="fetch">${I.refresh} Actualiser</button><button class="btn sm" data-act="bookmarks">Importer mes signets</button><button class="btn primary sm" data-act="triage">${I.spark} Trier avec l'IA</button></div></div>
     <div class="card"><div class="row">${accountSelect("wacc")}
-      <div class="seg" id="wk"><button data-k="user" class="on">Compte</button><button data-k="search">Recherche</button></div>
+      ${segGroup("Type de cible à suivre", [{ label: "Compte", on: true, attrs: 'data-k="user"' }, { label: "Recherche", on: false, attrs: 'data-k="search"' }], { id: "wk" })}
       <input aria-label="Handle ou requête à suivre" id="wv" placeholder="@handle à suivre" class="fx-1 w-auto minw-180"><select aria-label="Fréquence de relevé" id="we" class="w-auto"><option value="30">toutes les 30 min</option><option value="60" selected>toutes les heures</option><option value="240">toutes les 4 h</option><option value="1440">une fois par jour</option></select>
       <button class="btn primary sm" data-act="watch-add">Suivre</button></div>
-      ${targets.length ? `<div class="chips mt-12">${targets.map(t => `<span class="chip">${t.kind === "user" ? "@" : "🔎 "}${esc(t.value)} <a href="#" data-act="watch-rm" data-id="${esc(t.id)}" class="rm-x" title="Retirer" aria-label="Retirer ${esc(t.value)}">✕</a></span>`).join("")}</div>` : `<p class="hint">Suivez des comptes inspirants, des concurrents ou une recherche X (ex. <code>agents IA lang:fr -is:retweet</code>).</p>`}
+      ${targets.length ? `<div class="chips mt-12">${targets.map(t => `<span class="chip">${t.kind === "user" ? "@" : "🔎 "}${esc(t.value)} <button type="button" data-act="watch-rm" data-id="${esc(t.id)}" class="link-btn rm-x" title="Retirer" aria-label="Retirer ${esc(t.value)}">✕</button></span>`).join("")}</div>` : `<p class="hint">Suivez des comptes inspirants, des concurrents ou une recherche X (ex. <code>agents IA lang:fr -is:retweet</code>).</p>`}
       <div class="row mt-12"><input aria-label="Ou ajoutez un post précis : lien x.com" id="iref" placeholder="Ou ajoutez un post précis : lien x.com" class="fx-1 w-auto"><button class="btn sm" data-act="item-add">Ajouter</button></div></div>
-    <div class="row my-seg"><div class="seg">${Object.entries(lab).map(([k, l]) => `<button data-act="wf" data-f="${k}" class="${k === f ? "on" : ""}">${l}</button>`).join("")}</div></div>
+    <div class="row my-seg">${segGroup("Filtrer la veille", Object.entries(lab).map(([k, l]) => ({ label: l, on: k === f, attrs: `data-act="wf" data-f="${k}"` })))}</div>
     ${f === "pending" && items.some(i => i.suggestion) ? `<p class="small muted m-hint">L'IA classe les contenus et signale ceux qui méritent un post. Rien n'est ignoré sans votre clic.</p>` : ""}
     ${items.length ? `<div class="items-grid">${items.slice(0, 120).map(itemCard).join("")}</div>` : empty(I.radar, "Rien ici", f === "pending" ? "Actualisez la veille ou ajoutez des cibles." : "Aucun contenu dans cette catégorie.")}`;
   $$("#wk button", v).forEach(b => b.onclick = () => { $$("#wk button", v).forEach(x => x.classList.toggle("on", x === b)); $("#wv", v).placeholder = b.dataset.k === "user" ? "@handle à suivre" : "Requête X : agents IA lang:fr -is:retweet" });
@@ -962,14 +979,18 @@ function vPublished(v) {
 
 // ------------------------------------------------------------------ réglages
 function providerCards(selected, prefix = "") {
-  return `<div class="prov">${(P || []).map(p => {
+  return `<div class="prov" role="group" aria-label="Fournisseur d'IA">${(P || []).map(p => {
     const st = PROVIDER_STYLE[p.id] || {};
     const status = p.available ? `<span class="pill ok">${p.kind === "cli" ? "Installé" : "Configuré"}</span>` : `<span class="pill">${p.kind === "cli" ? "Non installé" : "Clé absente"}</span>`;
-    return `<button class="pcard ${p.id === selected ? "on" : ""} ${p.available ? "" : "na"}" data-act="${prefix}pick" data-p="${esc(p.id)}">
-      <span class="check">${I.check}</span><div class="logo ${st.c || ""}">${st.l}</div>
-      <h3>${esc(p.name)}</h3><div class="small muted">${esc(p.vendor)} · ${p.kind === "cli" ? "CLI locale" : "API"}${p.experimental ? " · expérimental" : ""}</div>
-      <div class="row mt-10">${status}${p.version ? `<span class="small faint">${esc(p.version.slice(0, 28))}</span>` : ""}</div>
-      <p class="small muted m-10-b0">${esc(p.hint)}</p></button>`;
+    return selectCard({
+      on: p.id === selected,
+      cls: p.available ? "" : "na",
+      attrs: `data-act="${prefix}pick" data-p="${esc(p.id)}"`,
+      body: `<span class="logo ${st.c || ""}" aria-hidden="true">${st.l}</span>
+      <span class="pcard-title">${esc(p.name)}</span><span class="pcard-sub small muted">${esc(p.vendor)} · ${p.kind === "cli" ? "CLI locale" : "API"}${p.experimental ? " · expérimental" : ""}</span>
+      <span class="row mt-10">${status}${p.version ? `<span class="small faint">${esc(p.version.slice(0, 28))}</span>` : ""}</span>
+      <span class="pcard-desc small muted m-10-b0">${esc(p.hint)}</span>`,
+    });
   }).join("")}</div>`;
 }
 
@@ -1174,8 +1195,8 @@ function accountForm(a) {
   const be = { agentx: "AgentX (session X)", xapi: "API X officielle", dryrun: "Simulation" }[a.backend] || a.backend;
   return `<div class="card" data-acc="${esc(a.name)}">
     <div class="row"><div class="av sm">${esc((a.handle || a.name)[0])}</div><div><b>@${esc(a.handle || a.name)}</b><div class="small muted">${be} · ${esc(a.timezone)} · ${(a.slots || []).join(", ")}</div></div><span class="spacer"></span>
-      <button class="btn sm" data-act="acc-check" data-name="${esc(a.name)}">${I.shield} Vérifier la connexion</button><button class="btn sm ghost" data-act="acc-toggle">Modifier</button></div>
-    <div class="acc-body hidden">
+      <button class="btn sm" data-act="acc-check" data-name="${esc(a.name)}">${I.shield} Vérifier la connexion</button><button type="button" class="btn sm ghost" data-act="acc-toggle" aria-expanded="false" aria-controls="acc-body-${esc(a.name)}">Modifier</button></div>
+    <div id="acc-body-${esc(a.name)}" class="acc-body hidden">
       <div class="grid"><div><label class="l">Handle X</label><input name="handle" value="${esc(a.handle)}"></div>
         <div><label class="l">Connexion</label><select name="backend">${["agentx", "xapi", "dryrun"].map(b => `<option value="${b}" ${a.backend === b ? "selected" : ""}>${{ agentx: "AgentX (session X)", xapi: "API X officielle", dryrun: "Simulation" }[b]}</option>`).join("")}</select></div>
         <div><label class="l">Session agentx</label><input name="agentxAccount" value="${esc(a.agentxAccount || "")}"></div>
@@ -1237,8 +1258,8 @@ function linkedinAccountForm(a) {
   return `<div class="card" data-acc="${esc(a.name)}">
     <div class="row"><div class="av sm">in</div><div><b>${esc(a.displayName || a.name)}</b> <span class="pill accent">${esc(a.line)}</span><div class="small muted">LinkedIn · ${be} · ${esc(a.timezone)} · ${(a.slots || []).join(", ")} ${liPill(a)}</div></div><span class="spacer"></span>
       ${a.backend === "linkedin" ? `<button class="btn sm primary" data-act="li-connect" data-name="${esc(a.name)}">${liConn(a.name).state === "disconnected" ? "Se connecter" : "Reconnecter"}</button>` : ""}
-      <button class="btn sm" data-act="acc-check" data-name="${esc(a.name)}">${I.shield} Vérifier la connexion</button><button class="btn sm ghost" data-act="acc-toggle">Modifier</button></div>
-    <div class="acc-body hidden">
+      <button class="btn sm" data-act="acc-check" data-name="${esc(a.name)}">${I.shield} Vérifier la connexion</button><button type="button" class="btn sm ghost" data-act="acc-toggle" aria-expanded="false" aria-controls="acc-body-${esc(a.name)}">Modifier</button></div>
+    <div id="acc-body-${esc(a.name)}" class="acc-body hidden">
       <div class="grid"><div><label class="l">Ligne éditoriale</label><select aria-label="Ligne éditoriale" name="line">${LINES.map(l => `<option ${a.line === l ? "selected" : ""}>${l}</option>`).join("")}</select></div>
         <div><label class="l">Publication</label><select aria-label="Publication" name="backend">${[["linkedin", "API LinkedIn (officielle)"], ["manual", "À la main (repli sûr)"], ["dryrun", "Simulation"]].map(([k, l]) => `<option value="${k}" ${a.backend === k ? "selected" : ""}>${l}</option>`).join("")}</select></div>
         <div><label class="l">Fuseau horaire</label><input aria-label="Fuseau horaire" name="timezone" value="${esc(a.timezone)}"></div>
@@ -1293,7 +1314,7 @@ const actions = {
   },
   async validate(b) { await doValidate(b, {}) },
   async now(b) { if (confirm("Publier ce post sur X dans la minute ?")) await doValidate(b, { now: true }) },
-  async "validate-at"(b) { $(`[data-at="${b.dataset.id}"]`).classList.toggle("hidden") },
+  async "validate-at"(b) { toggleDisclosure(b) },
   async "validate-at-go"(b) {
     const v = b.previousElementSibling.value;
     if (!v) return toast("Choisissez une date et une heure", true);
@@ -1433,7 +1454,7 @@ const actions = {
     const kind = $("#wk .on").dataset.k;
     await run(b, () => api("/api/watch", { account: $("#wacc").value, kind, value: $("#wv").value, every: +$("#we").value }), "Ajouté à la veille");
   },
-  async "watch-rm"(b, e) { e.preventDefault(); await run(null, () => api(`/api/watch/${b.dataset.id}/remove`, {}), "Retiré") },
+  async "watch-rm"(b) { await run(null, () => api(`/api/watch/${b.dataset.id}/remove`, {}), "Retiré") },
   async "item-add"(b) { await run(b, () => api("/api/items", { account: $("#wacc").value, ref: $("#iref").value }), "Ajouté") },
   async wf(b) { store.set("wf", b.dataset.f); render() },
   async "item-st"(b) { await run(b, () => api(`/api/items/${b.dataset.id}/status`, { status: b.dataset.st })) },
@@ -1448,7 +1469,7 @@ const actions = {
     $("#ai-out").innerHTML = aiTestResult(r);
   },
   async "ai-save"(b) { await run(b, () => api("/api/ai/select", { provider: S.ai.provider, model: $("#model").value, effort: $("#effort")?.value || "" }), `IA : ${providerName(S.ai.provider)}`) },
-  async "acc-toggle"(b) { b.closest(".card").querySelector(".acc-body").classList.toggle("hidden") },
+  async "acc-toggle"(b) { toggleDisclosure(b) },
   async "acc-save"(b) { const card = b.closest(".card"); await run(b, () => api("/api/accounts", readAccountForm(card, acct(b.dataset.name))), "Compte enregistré") },
   async "acc-del"(b) { if (confirm("Supprimer ce compte du studio ? Ses posts restent dans l'historique.")) await run(b, () => api(`/api/accounts/${encodeURIComponent(b.dataset.name)}/remove`, {}), "Compte supprimé") },
   async "acc-check"(b) {
@@ -1510,7 +1531,7 @@ function sourcesBox(a) {
     <label class="l">Consigne des brouillons de news</label><textarea aria-label="Consigne des brouillons de news" data-src="newsPrompt" rows="3" placeholder="${esc(S.settings.newsPrompt || SRC?.defaults?.newsPrompt || "Vide : la consigne commune")}">${esc(src.newsPrompt || "")}</textarea>
     <label class="l">Reddit : subs à relever (un par ligne)</label><textarea aria-label="Reddit : subs à relever" data-src="redditSubs" rows="4" placeholder="${esc((SRC?.defaults?.redditSubs || []).join("\n") || "vibecoding\nClaudeCode")}">${esc((rd.subs || []).join("\n"))}</textarea>
     <div class="hint">Lecture seule via l'archive publique Arctic Shift, une fois toutes les 2 h : le studio n'appelle jamais Reddit. Vide : pas de veille Reddit.
-      <a href="#" data-act="reddit-prefill">Proposer les subs conseillés</a> (appliqués seulement à l'enregistrement).</div>
+      <button type="button" class="link-btn" data-act="reddit-prefill">Proposer les subs conseillés</button> (appliqués seulement à l'enregistrement).</div>
     <label class="l">Reddit : mots-clés facultatifs (un par ligne)</label><textarea aria-label="Reddit : mots-clés facultatifs" data-src="redditKeywords" rows="2">${esc((rd.keywords || []).join("\n"))}</textarea>
     <label class="toggle mt-14"><input type="checkbox" data-src="redditWarmup" ${rd.warmup === false ? "" : "checked"}><span class="sw"></span>Réchauffement actif (aucune mention de KinFlux ni aucun lien dans les réponses)</label>
     <label class="l">Reddit : domaine KinFlux autorisé pour un lien (hors réchauffement)</label><input aria-label="Reddit : domaine KinFlux autorisé pour un lien" data-src="redditDomain" value="${esc(rd.domain || "")}" placeholder="Vide : aucun lien dans les réponses">
@@ -1553,8 +1574,7 @@ async function loadSources() {
 
 const lines = v => v.split("\n").map(x => x.trim()).filter(Boolean);
 Object.assign(actions, {
-  "reddit-prefill"(b, e) {
-    e?.preventDefault?.();
+  "reddit-prefill"(b) {
     const ta = b.closest("[data-sources]").querySelector('[data-src="redditSubs"]');
     if (!ta.value.trim()) ta.value = (SRC?.defaults?.redditSubs || []).join("\n");
   },
@@ -1702,9 +1722,13 @@ const wizard = {
   },
   s2(v) {
     const w = this.w;
-    const m = (id, t, d, badge) => `<button class="pcard ${w.method === id ? "on" : ""}" data-act="ob-method" data-m="${id}"><span class="check">${I.check}</span><h2 class="h-sub">${t} ${badge || ""}</h2><p class="small muted m-6-b0">${d}</p></button>`;
+    const m = (id, t, d, badge) => selectCard({
+      on: w.method === id,
+      attrs: `data-act="ob-method" data-m="${id}"`,
+      body: `<span class="pcard-title">${t} ${badge || ""}</span><span class="pcard-desc small muted m-6-b0">${d}</span>`,
+    });
     v.innerHTML = `<h1>Connectez votre compte X</h1><p class="lead">Choisissez comment XGrowth publie pour vous.</p>
-      <div class="prov">${m("agentx", "Session X (AgentX)", "Le plus complet : publication, visuels, veille, signets. Utilise les cookies de votre navigateur.", '<span class="pill accent">Recommandé</span>')}
+      <div class="prov" role="group" aria-label="Méthode de connexion à X">${m("agentx", "Session X (AgentX)", "Le plus complet : publication, visuels, veille, signets. Utilise les cookies de votre navigateur.", '<span class="pill accent">Recommandé</span>')}
         ${m("xapi", "API X officielle", "Jeton OAuth 2.0. Lecture et recherche payantes côté X, pas de visuels.")}
         ${m("dryrun", "Simulation", "Pour essayer : rien n'est publié.")}</div>
       <div id="obx" class="mt-18"></div>${this.nav("Continuer", { disabled: !w.profile && w.method !== "dryrun" && w.method !== "xapi" })}`;
@@ -1740,7 +1764,11 @@ const wizard = {
   s4(v) {
     const w = this.w;
     v.innerHTML = `<h1>Votre rythme et vos garde-fous</h1><p class="lead">Validez un brouillon : il prend automatiquement le prochain créneau libre.</p>
-      <div class="prov">${RHYTHMS.map(([t, slots, n], i) => `<button class="pcard ${w.rhythm === i ? "on" : ""}" data-act="ob-rhythm" data-i="${i}"><span class="check">${I.check}</span><h3>${t}</h3><div class="small muted">${n} post${n > 1 ? "s" : ""} par jour</div><div class="chips mt-10">${slots.map(s => `<span class="pill">${s}</span>`).join("")}</div></button>`).join("")}</div>
+      <div class="prov" role="group" aria-label="Rythme de publication">${RHYTHMS.map(([t, slots, n], i) => selectCard({
+        on: w.rhythm === i,
+        attrs: `data-act="ob-rhythm" data-i="${i}"`,
+        body: `<span class="pcard-title">${t}</span><span class="pcard-sub small muted">${n} post${n > 1 ? "s" : ""} par jour</span><span class="chips mt-10">${slots.map(s => `<span class="pill">${s}</span>`).join("")}</span>`,
+      })).join("")}</div>
       <div class="grid"><div><label class="l">Fuseau horaire</label><input aria-label="Fuseau horaire" id="otz" value="${esc(w.tz)}"></div><div><label class="l">Votre nom (signe les validations)</label><input aria-label="Votre nom" id="owho" value="${esc(w.validator)}" placeholder="Prénom"></div></div>
       <label class="l">Concurrents à ne jamais nommer (facultatif)</label><input aria-label="Concurrents à ne jamais nommer" id="ocomp" value="${esc(w.competitors)}" placeholder="Acme, Globex">
       ${this.nav()}`;
@@ -1748,9 +1776,9 @@ const wizard = {
   s5(v) {
     const w = this.w;
     v.innerHTML = `<h1>Que voulez-vous surveiller ?</h1><p class="lead">Des comptes qui vous inspirent, des concurrents, une recherche. L'IA vous signale ce qui mérite un post. Facultatif.</p>
-      <div class="card"><div class="row"><div class="seg" id="owk"><button data-k="user" class="on">Compte</button><button data-k="search">Recherche</button></div>
+      <div class="card"><div class="row">${segGroup("Type de cible à suivre", [{ label: "Compte", on: true, attrs: 'data-k="user"' }, { label: "Recherche", on: false, attrs: 'data-k="search"' }], { id: "owk" })}
         <input aria-label="Handle ou requête à suivre" id="owv" placeholder="@handle" class="fx-1 w-auto"><button class="btn" data-act="ob-watch">Ajouter</button></div>
-        <div class="chips mt-12">${w.watch.map((t, i) => `<span class="chip on">${t.kind === "user" ? "@" : "🔎 "}${esc(t.value)} <a href="#" data-act="ob-unwatch" data-i="${i}" class="x-muted" title="Retirer" aria-label="Retirer ${esc(t.value)}">✕</a></span>`).join("") || `<span class="small muted">Aucune cible pour l'instant.</span>`}</div></div>
+        <div class="chips mt-12">${w.watch.map((t, i) => `<span class="chip on">${t.kind === "user" ? "@" : "🔎 "}${esc(t.value)} <button type="button" data-act="ob-unwatch" data-i="${i}" class="link-btn x-muted" title="Retirer" aria-label="Retirer ${esc(t.value)}">✕</button></span>`).join("") || `<span class="small muted">Aucune cible pour l'instant.</span>`}</div></div>
       ${this.nav(w.addOnly ? "Créer le compte" : "Continuer", { skip: w.watch.length ? "" : "Passer" })}`;
     $$("#owk button").forEach(b => b.onclick = () => { $$("#owk button").forEach(x => x.classList.toggle("on", x === b)); $("#owv").placeholder = b.dataset.k === "user" ? "@handle" : "agents IA lang:fr -is:retweet" });
   },
@@ -1832,7 +1860,7 @@ const wizard = {
       if (!value) return;
       wizard.w.watch.push({ kind, value }); wizard.render();
     },
-    "ob-unwatch": (b, e) => { e.preventDefault(); wizard.w.watch.splice(+b.dataset.i, 1); wizard.render() },
+    "ob-unwatch": b => { wizard.w.watch.splice(+b.dataset.i, 1); wizard.render() },
     "ob-gen": async b => {
       const w = wizard.w;
       const ps = await run(b, () => api("/api/draft", { account: w.saved.name, topic: $("#obb").value, n: 3 }), null, { wait: "Écriture…", noReload: true });
@@ -1912,7 +1940,7 @@ function vReddit(v) {
       <p class="hint mb-0">Le lien n'est jamais ouvert par le studio : le fil est lu dans Arctic Shift par son identifiant.
         ${stats ? ` Réponses publiées : ${stats.published} · mentions de KinFlux : ${stats.mentions} · ${a?.sources?.reddit?.warmup === false ? (stats.mentionOk ? "une mention est permise" : `prochaine mention possible dans ${stats.nextMentionIn} réponse(s)`) : "réchauffement actif : aucune mention"}.` : ""}
         <span data-src-status="${esc(cur || "")}"></span></p></div>
-    <div class="seg my-seg" id="rdf">${tabs.map(([k, l, n]) => `<button data-act="reddit-tab" data-f="${k}" class="${k === f ? "on" : ""}">${l} (${n})</button>`).join("")}</div>
+    ${segGroup("Filtrer les contenus Reddit", tabs.map(([k, l, n]) => ({ label: `${l} (${n})`, on: k === f, attrs: `data-act="reddit-tab" data-f="${k}"` })), { id: "rdf", cls: "my-seg" })}
     ${lists[f][0].length ? `<div class="${f === "items" ? "items-grid" : ""}">${lists[f][0].slice(0, 120).map(lists[f][1]).join("")}</div>` : empty(I.radar, "Rien ici", f === "items" ? "Réglez vos subs ci-dessous puis lancez « Relever maintenant », ou ajoutez un fil par son lien." : f === "drafts" ? "Rédigez une réponse depuis un fil." : "Les réponses que vous avez marquées publiées apparaissent ici.")}
     ${a ? `<h2>Réglages Reddit</h2>${sourcesBox(a)}` : ""}`;
   const sel = $("#rd-acc", v);
@@ -1957,12 +1985,12 @@ function vReplies(v) {
   v.innerHTML = `<div class="head"><div><h1>Réponses LinkedIn</h1><p>Collez un commentaire reçu ou le post d'un autre : l'IA rédige un brouillon dans votre voix. Rien n'est lu ni envoyé sur LinkedIn : vous copiez le texte et le postez vous-même.</p></div></div>
     <div class="card">
       <div class="row"><select aria-label="Compte" id="rp-acc" class="w-auto">${lis.map(a => `<option value="${esc(a.name)}" ${a.name === cur ? "selected" : ""}>${esc(a.displayName || a.name)} · ${esc(a.line || "")}</option>`).join("")}</select>
-        <div class="seg" id="rp-mode">${[["reply", "Répondre à un commentaire"], ["comment", "Commenter le post d'un autre"]].map(([k, l]) => `<button data-m="${k}" class="${k === mode ? "on" : ""}">${l}</button>`).join("")}</div></div>
+        ${segGroup("Type de réponse LinkedIn", [["reply", "Répondre à un commentaire"], ["comment", "Commenter le post d'un autre"]].map(([k, l]) => ({ label: l, on: k === mode, attrs: `data-m="${k}"` })), { id: "rp-mode" })}</div>
       <textarea aria-label="Texte à commenter ou commentaire ciblé" id="rp-target" rows="5" class="mt-10" placeholder="${mode === "comment" ? "Collez ici le texte du post à commenter" : "Collez ici le commentaire auquel répondre"}"></textarea>
       <input aria-label="Lien (facultatif, gardé tel quel, jamais ouvert par l'outil)" id="rp-url" class="mt-8" placeholder="Lien (facultatif, gardé tel quel, jamais ouvert par l'outil)">
       <div class="row mt-10"><span class="spacer"></span><button class="btn primary" data-act="li-reply-draft">${I.spark} Rédiger le brouillon</button></div>
     </div>
-    <div class="seg my-seg" id="rf">${[["todo", "À traiter", lists.todo.length], ["done", "Traités", lists.done.length], ["out", "Rejetés", lists.out.length]].map(([k, l, n]) => `<button data-f="${k}" class="${k === f ? "on" : ""}">${l} (${n})</button>`).join("")}</div>
+    ${segGroup("Filtrer les réponses LinkedIn", [["todo", "À traiter", lists.todo.length], ["done", "Traités", lists.done.length], ["out", "Rejetés", lists.out.length]].map(([k, l, n]) => ({ label: `${l} (${n})`, on: k === f, attrs: `data-f="${k}"` })), { id: "rf", cls: "my-seg" })}
     ${lists[f].length ? lists[f].map(p => tweetCard(p, f === "todo" ? "hand" : "view")).join("") : empty(I.reply, f === "todo" ? "Aucun brouillon à traiter" : "Rien ici pour l'instant", f === "todo" ? "Collez un commentaire ou un post ci-dessus." : "")}`;
   $("#rp-acc", v).onchange = e => store.set("liReplyAcc", e.target.value);
   $$("#rp-mode button", v).forEach(b => b.onclick = () => { store.set("rmode", b.dataset.m); render() });
@@ -1985,7 +2013,7 @@ function vInbox(v) {
           : `<button class="btn sm" data-act="inbox-status" data-id="${esc(e.id)}" data-status="todo">Remettre à traiter</button>`}
         <a class="small" href="https://x.com/${esc(e.author)}/status/${esc(e.replyId)}" target="_blank" rel="noopener">Voir sur X</a></div></div>`; };
   v.innerHTML = `<div class="head"><div><h1>Réponses reçues</h1><p>Les personnes qui réagissent déjà à vos posts. Rien n'est envoyé sans votre validation : « Suggérer une réponse » crée un brouillon à valider.</p></div></div>
-    <div class="seg mb-12" id="ibf">${[["todo", "À traiter"], ["answered", "Répondu"], ["ignored", "Ignoré"]].map(([k, l]) => `<button data-f="${k}" class="${k === f ? "on" : ""}">${l} (${lists[k].length})</button>`).join("")}</div>
+    ${segGroup("Filtrer les réponses reçues", [["todo", "À traiter"], ["answered", "Répondu"], ["ignored", "Ignoré"]].map(([k, l]) => ({ label: `${l} (${lists[k].length})`, on: k === f, attrs: `data-f="${k}"` })), { id: "ibf", cls: "mb-12" })}
     ${lists[f].length ? lists[f].map(card).join("") : empty(I.inbox, f === "todo" ? "Aucune réponse à traiter" : "Rien ici pour l'instant", f === "todo" ? "Activez la boîte pour un compte ci-dessous : les réponses à vos posts publiés arrivent à chaque passage." : "")}
     <h2>Récupération</h2>${accs.map(a => `<div class="card"><div class="row"><b>@${esc(handleOf(a.account))}</b><span class="pill ${a.enabled ? "ok" : ""}">${a.enabled ? "Activée" : "Désactivée"}</span><span class="muted small">${a.readToday}/${a.dailyCap} lectures aujourd'hui${a.lastAt ? ` · dernier passage ${rel(a.lastAt)}` : ""}</span><span class="spacer"></span>${a.enabled ? `<button class="btn sm" data-act="inbox-sync" data-name="${esc(a.account)}">Actualiser</button>` : ""}</div>
       <div class="row mt-8"><label><input type="checkbox" id="ib-on-${esc(a.account)}" ${a.enabled ? "checked" : ""}> Activer</label>
@@ -2021,11 +2049,11 @@ function vComments(v) {
       <div class="small muted">@${esc(handleOf(c.account))} · ${st.sentToday || 0} / ${c.repliesPerDay} envoyée(s) aujourd'hui · ${st.toValidate || 0} à valider</div>
       <div class="small faint">${c.lastRunAt ? `Dernier passage ${rel(c.lastRunAt)} · ${c.searchesDone || 0} / ${c.searchesPerDay} recherche(s) aujourd'hui` : "Pas encore lancée"}${c.lastRunError ? ` · <span class="txt-bad">${esc(c.lastRunError)}</span>` : ""}</div>
       <div class="row mt-8"><button class="btn sm" data-act="camp-run" data-id="${esc(c.id)}">${I.radar} Chercher maintenant</button></div></div>` }).join("")}</div>` : ""}
-    <div class="seg my-seg" id="cf">${[["todo", "À valider", lists.todo.length], ["sent", "Envoyés", lists.sent.length], ["out", "Écartés", lists.out.length + dismissed.length]].map(([k, l, n]) => `<button data-f="${k}" class="${k === f ? "on" : ""}">${l} (${n})</button>`).join("")}</div>
+    ${segGroup("Filtrer les commentaires", [["todo", "À valider", lists.todo.length], ["sent", "Envoyés", lists.sent.length], ["out", "Écartés", lists.out.length + dismissed.length]].map(([k, l, n]) => ({ label: `${l} (${n})`, on: k === f, attrs: `data-f="${k}"` })), { id: "cf", cls: "my-seg" })}
     ${body}
     <h2>Campagnes</h2>
     ${camps.map(c => campaignForm(c)).join("")}
-    <div class="card"><div class="row between"><div><h3>Nouvelle campagne</h3><p class="small muted m-0">Un compte, des douleurs à repérer, une solution vérifiée pour chacune.</p></div><button class="btn" data-act="camp-new">Créer</button></div><div id="camp-new"></div></div>
+    <div class="card"><div class="row between"><div><h3>Nouvelle campagne</h3><p class="small muted m-0">Un compte, des douleurs à repérer, une solution vérifiée pour chacune.</p></div><button type="button" class="btn" data-act="camp-new" aria-expanded="false" aria-controls="camp-new">Créer</button></div><div id="camp-new" class="hidden"></div></div>
     <h2>Consigne des commentaires</h2>
     <div class="card"><p class="small muted mt-0">Envoyée à l'IA avec chaque lot de posts trouvés : quels posts méritent une réponse et comment l'écrire. Vide : la consigne par défaut, affichée en grisé.</p>
       <textarea aria-label="Consigne des commentaires" id="cprompt" rows="7" placeholder="${esc(S.commentsDefault || "")}">${esc(S.settings.commentsPrompt || "")}</textarea>
@@ -2081,7 +2109,7 @@ function readCampaign(box) {
 
 Object.assign(actions, {
   async "camp-run"(b) { await run(b, () => api(`/api/campaigns/${b.dataset.id}/run`, {}), r => `${r.searches} recherche(s), ${r.found} trouvé(s), ${r.qualified} réponse(s) à valider${r.error ? " ; " + r.error : ""}`, { wait: "Recherche…" }) },
-  async "camp-new"() { const box = $("#camp-new"); box.innerHTML = box.innerHTML ? "" : campaignForm(null); dirty = true },
+  async "camp-new"(b) { const box = $("#camp-new"), open = toggleDisclosure(b); box.innerHTML = open ? campaignForm(null) : ""; dirty = true },
   async "camp-save"(b) {
     const box = b.closest("[data-camp]"), c = readCampaign(box);
     if (b.dataset.id) { c.id = b.dataset.id }
