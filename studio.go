@@ -14,6 +14,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"golang.org/x/sync/errgroup"
 )
 
 type Studio struct {
@@ -1130,19 +1132,25 @@ func itemFromTweet(account, source string, t Tweet, now time.Time) *Item {
 		Status: ItemPending, FetchedAt: now.UTC()}
 }
 
+func appendItems(d *Data, account, source string, ts []Tweet, limit int, now time.Time) int {
+	added := 0
+	for _, t := range ts {
+		if added >= limit {
+			break
+		}
+		if t.ID == "" || t.IsRetweet || strings.TrimSpace(t.Text) == "" || d.HasItemTweet(account, t.ID) {
+			continue
+		}
+		d.Items = append(d.Items, itemFromTweet(account, source, t, now))
+		added++
+	}
+	return added
+}
+
 func (s *Studio) addItems(account, source string, ts []Tweet, limit int) int {
 	added := 0
 	_ = s.store.Update(func(d *Data) error {
-		for _, t := range ts {
-			if added >= limit {
-				break
-			}
-			if t.ID == "" || t.IsRetweet || strings.TrimSpace(t.Text) == "" || d.HasItemTweet(account, t.ID) {
-				continue
-			}
-			d.Items = append(d.Items, itemFromTweet(account, source, t, s.now()))
-			added++
-		}
+		added = appendItems(d, account, source, ts, limit, s.now())
 		return nil
 	})
 	return added
@@ -1155,10 +1163,41 @@ type FetchResult struct {
 	Error   string `json:"error,omitempty"`
 }
 
+const (
+	watchConcurrencyXAPI   = 4
+	watchConcurrencyAgentX = 2
+)
+
+func watchConcurrency(be XBackend) int {
+	if be != nil && be.Name() == "agentx" {
+		return watchConcurrencyAgentX
+	}
+	return watchConcurrencyXAPI
+}
+
+type watchOutcome struct {
+	target         WatchTarget
+	source         string
+	tweets         []Tweet
+	resolvedUserID string
+	updateUserID   bool
+	polledAt       time.Time
+	err            error
+}
+
+type watchAccountBatch struct {
+	account  string
+	resStart int
+	outcomes []watchOutcome
+}
+
 // PollWatch interroge les cibles de veille arrivées à échéance (toutes si force).
 func (s *Studio) PollWatch(ctx context.Context, account string, force bool) []FetchResult {
 	d := s.store.Snapshot()
+	now := s.now()
 	var res []FetchResult
+	var batches []watchAccountBatch
+
 	for _, a := range d.Accounts {
 		if account != "" && !strings.EqualFold(a.Name, account) {
 			continue
@@ -1171,40 +1210,98 @@ func (s *Studio) PollWatch(ctx context.Context, account string, force bool) []Fe
 			res = append(res, FetchResult{Account: a.Name, Error: err.Error()})
 			continue
 		}
+		var due []WatchTarget
 		for _, w := range a.Watch {
-			if !force && !w.LastPolled.IsZero() && s.now().Sub(w.LastPolled) < time.Duration(w.IntervalMin)*time.Minute {
+			if !force && !w.LastPolled.IsZero() && now.Sub(w.LastPolled) < time.Duration(w.IntervalMin)*time.Minute {
 				continue
 			}
-			var ts []Tweet
-			src := "watch:" + w.Kind + ":" + w.Value
-			if w.Kind == "user" {
-				ts, err = be.UserPosts(ctx, w.Value, 20)
-			} else {
-				ts, err = be.Search(ctx, w.Value, 20)
+			due = append(due, w)
+		}
+		if len(due) == 0 {
+			continue
+		}
+
+		outcomes := make([]watchOutcome, len(due))
+		cachedBe, hasCachedUserPosts := be.(cachedUserPostsBackend)
+
+		var g errgroup.Group
+		g.SetLimit(watchConcurrency(be))
+		for i, w := range due {
+			idx, target := i, w
+			src := "watch:" + target.Kind + ":" + target.Value
+			g.Go(func() error {
+				out := watchOutcome{target: target, source: src}
+				if err := ctx.Err(); err != nil {
+					out.err = err
+					out.polledAt = s.now().UTC()
+					outcomes[idx] = out
+					return nil
+				}
+				if target.Kind == "user" {
+					if hasCachedUserPosts {
+						ts, resolvedID, err := cachedBe.UserPostsWithID(ctx, target.Value, target.UserID, 20)
+						out.tweets, out.err = ts, err
+						if resolvedID != target.UserID {
+							out.resolvedUserID = resolvedID
+							out.updateUserID = true
+						}
+					} else {
+						out.tweets, out.err = be.UserPosts(ctx, target.Value, 20)
+					}
+				} else {
+					out.tweets, out.err = be.Search(ctx, target.Value, 20)
+				}
+				out.polledAt = s.now().UTC()
+				outcomes[idx] = out
+				return nil
+			})
+		}
+		_ = g.Wait()
+
+		resStart := len(res)
+		for _, out := range outcomes {
+			r := FetchResult{Account: a.Name, Source: out.source}
+			if out.err != nil {
+				r.Error = out.err.Error()
 			}
-			r := FetchResult{Account: a.Name, Source: src}
-			if err != nil {
-				r.Error = err.Error()
-			} else {
-				r.Added = s.addItems(a.Name, src, ts, 20)
-			}
-			wid := w.ID
-			_ = s.store.Update(func(d *Data) error {
-				if acc := d.Account(a.Name); acc != nil {
-					for i := range acc.Watch {
-						if acc.Watch[i].ID == wid {
-							acc.Watch[i].LastPolled = s.now().UTC()
+			res = append(res, r)
+		}
+		batches = append(batches, watchAccountBatch{
+			account:  a.Name,
+			resStart: resStart,
+			outcomes: outcomes,
+		})
+	}
+
+	if len(batches) == 0 {
+		return res
+	}
+
+	_ = s.store.Update(func(d *Data) error {
+		for _, batch := range batches {
+			acc := d.Account(batch.account)
+			for i, out := range batch.outcomes {
+				r := &res[batch.resStart+i]
+				if out.err == nil {
+					r.Added = appendItems(d, batch.account, out.source, out.tweets, 20, out.polledAt)
+				}
+				if acc != nil {
+					for j := range acc.Watch {
+						if acc.Watch[j].ID == out.target.ID {
+							acc.Watch[j].LastPolled = out.polledAt
+							if out.updateUserID {
+								acc.Watch[j].UserID = out.resolvedUserID
+							}
 						}
 					}
 				}
 				if r.Error != "" {
-					d.AddLog("error", "veille %s (%s) : %s", src, a.Name, r.Error)
+					d.AddLog("error", "veille %s (%s) : %s", out.source, batch.account, r.Error)
 				}
-				return nil
-			})
-			res = append(res, r)
+			}
 		}
-	}
+		return nil
+	})
 	return res
 }
 

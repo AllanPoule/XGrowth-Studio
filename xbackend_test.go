@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -16,9 +17,12 @@ const testToken = "jeton-secret-de-test"
 // requête, le statut et le corps donnés ; les requêtes vues sont enregistrées.
 func xapiServe(t *testing.T, handler func(r *http.Request) (int, string)) (*xapiBackend, *[]*http.Request) {
 	t.Helper()
+	var mu sync.Mutex
 	var seen []*http.Request
 	rt := rtFunc(func(r *http.Request) (*http.Response, error) {
+		mu.Lock()
 		seen = append(seen, r)
+		mu.Unlock()
 		code, body := handler(r)
 		return &http.Response{StatusCode: code, Body: io.NopCloser(strings.NewReader(body)), Header: http.Header{}, Request: r}, nil
 	})

@@ -2,7 +2,10 @@ module github.com/AllanPoule/XGrowth-Studio
 
 go 1.27.5
 
-require github.com/anthropics/anthropic-sdk-go/v2 v2.11.0
+require (
+	github.com/anthropics/anthropic-sdk-go/v2 v2.11.0
+	golang.org/x/sync v0.16.0
+)
 
 require (
 	github.com/bahlo/generic-list-go v0.2.0 // indirect
@@ -23,5 +26,4 @@ require (
 	go.opentelemetry.io/otel/metric v1.47.0 // indirect
 	go.opentelemetry.io/otel/trace v1.47.0 // indirect
 	go.yaml.in/yaml/v4 v4.0.0-rc.2 // indirect
-	golang.org/x/sync v0.16.0 // indirect
 )

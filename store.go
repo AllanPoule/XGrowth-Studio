@@ -15,6 +15,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -49,6 +50,7 @@ type WatchTarget struct {
 	IntervalMin int       `json:"intervalMin"`
 	LastPolled  time.Time `json:"lastPolled,omitzero"`
 	LastSeenID  string    `json:"lastSeenId,omitempty"`
+	UserID      string    `json:"userId,omitempty"` // identifiant X mis en cache (kind == "user")
 
 	Primary bool `json:"primary,omitempty"` // source primaire : ses posts sont des actualités
 }
@@ -355,6 +357,7 @@ type Store struct {
 	// (durable) ; non exporté, aucune variable d'environnement ni drapeau :
 	// seuls des tests de simulation sur 24 h le posent.
 	noFsync bool
+	saves   atomic.Int64
 }
 
 // writeFile écrit path comme writeFileDurable, sauf si noFsync est posé.
@@ -479,6 +482,7 @@ func migrate(d *Data) bool {
 }
 
 func (s *Store) save() error {
+	s.saves.Add(1)
 	b, err := json.MarshalIndent(s.data, "", "  ")
 	if err != nil {
 		return err

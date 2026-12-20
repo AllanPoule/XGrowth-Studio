@@ -613,30 +613,38 @@ func TestParseArgs(t *testing.T) {
 }
 
 // countX compte les appels faits à X par le studio (lectures et envois).
+var countXMu sync.Mutex
+
 type countX struct {
 	*fakeX
 	calls *int
 }
 
-func (c countX) Me(ctx context.Context) (*Profile, error) { *c.calls++; return c.fakeX.Me(ctx) }
-func (c countX) Post(ctx context.Context, r PostRequest) (string, error) {
+func (c countX) inc() {
+	countXMu.Lock()
 	*c.calls++
+	countXMu.Unlock()
+}
+
+func (c countX) Me(ctx context.Context) (*Profile, error) { c.inc(); return c.fakeX.Me(ctx) }
+func (c countX) Post(ctx context.Context, r PostRequest) (string, error) {
+	c.inc()
 	return c.fakeX.Post(ctx, r)
 }
 func (c countX) Search(ctx context.Context, q string, n int) ([]Tweet, error) {
-	*c.calls++
+	c.inc()
 	return c.fakeX.Search(ctx, q, n)
 }
 func (c countX) UserPosts(ctx context.Context, h string, n int) ([]Tweet, error) {
-	*c.calls++
+	c.inc()
 	return c.fakeX.UserPosts(ctx, h, n)
 }
 func (c countX) Bookmarks(ctx context.Context, n int) ([]Tweet, error) {
-	*c.calls++
+	c.inc()
 	return c.fakeX.Bookmarks(ctx, n)
 }
 func (c countX) Tweet(ctx context.Context, id string) (*Tweet, error) {
-	*c.calls++
+	c.inc()
 	return c.fakeX.Tweet(ctx, id)
 }
 

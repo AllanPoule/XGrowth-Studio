@@ -19,6 +19,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 )
@@ -269,10 +270,18 @@ func (b *agentxBackend) Tweet(ctx context.Context, id string) (*Tweet, error) {
 
 // ---------------------------------------------------------------- API officielle X v2
 
+// cachedUserPostsBackend est une interface facultative pour les backends
+// capables de réutiliser un identifiant utilisateur X mis en cache.
+type cachedUserPostsBackend interface {
+	UserPostsWithID(ctx context.Context, handle, cachedID string, n int) ([]Tweet, string, error)
+}
+
 type xapiBackend struct {
-	token string
-	hc    *http.Client
-	me    string
+	token   string
+	hc      *http.Client
+	mu      sync.Mutex
+	me      string
+	userIDs map[string]string
 }
 
 func (b *xapiBackend) Name() string { return "xapi" }
@@ -444,26 +453,102 @@ func (b *xapiBackend) userID(ctx context.Context, handle string) (string, error)
 	return out.Data.ID, err
 }
 
-func (b *xapiBackend) UserPosts(ctx context.Context, handle string, n int) ([]Tweet, error) {
-	id, err := b.userID(ctx, handle)
-	if err != nil {
-		return nil, err
+func normalizeXHandle(handle string) string {
+	return strings.ToLower(strings.TrimPrefix(strings.TrimSpace(handle), "@"))
+}
+
+func isXAPIStatus(err error, status int) bool {
+	var he *xapiHTTPError
+	return errors.As(err, &he) && he.status == status
+}
+
+func (b *xapiBackend) getCachedUserID(normHandle string) string {
+	if normHandle == "" {
+		return ""
 	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.userIDs[normHandle]
+}
+
+func (b *xapiBackend) setCachedUserID(normHandle, id string) {
+	if normHandle == "" || id == "" {
+		return
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.userIDs == nil {
+		b.userIDs = make(map[string]string)
+	}
+	b.userIDs[normHandle] = id
+}
+
+func (b *xapiBackend) deleteCachedUserID(normHandle string) {
+	if normHandle == "" {
+		return
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	delete(b.userIDs, normHandle)
+}
+
+func (b *xapiBackend) userTweets(ctx context.Context, id string, n int) ([]Tweet, error) {
 	var l xapiList
-	err = b.do(ctx, "GET", fmt.Sprintf("/users/%s/tweets?max_results=%d&%s", id, clampXAPI(n), xapiFields), nil, &l)
+	err := b.do(ctx, "GET", fmt.Sprintf("/users/%s/tweets?max_results=%d&%s", url.PathEscape(id), clampXAPI(n), xapiFields), nil, &l)
 	return l.tweets(), err
 }
 
+func (b *xapiBackend) UserPostsWithID(ctx context.Context, handle, cachedID string, n int) ([]Tweet, string, error) {
+	norm := normalizeXHandle(handle)
+	id := strings.TrimSpace(cachedID)
+	if id == "" {
+		id = b.getCachedUserID(norm)
+	}
+	if id != "" {
+		ts, err := b.userTweets(ctx, id, n)
+		if err == nil {
+			b.setCachedUserID(norm, id)
+			return ts, id, nil
+		}
+		if !isXAPIStatus(err, http.StatusNotFound) {
+			return nil, id, err
+		}
+		// HTTP 404 avec un identifiant en cache : on invalide et on résout une fois.
+		b.deleteCachedUserID(norm)
+	}
+	id, err := b.userID(ctx, handle)
+	if err != nil {
+		return nil, "", err
+	}
+	if id == "" {
+		return nil, "", fmt.Errorf("API X : identifiant introuvable pour @%s", norm)
+	}
+	b.setCachedUserID(norm, id)
+	ts, err := b.userTweets(ctx, id, n)
+	return ts, id, err
+}
+
+func (b *xapiBackend) UserPosts(ctx context.Context, handle string, n int) ([]Tweet, error) {
+	ts, _, err := b.UserPostsWithID(ctx, handle, "", n)
+	return ts, err
+}
+
 func (b *xapiBackend) Bookmarks(ctx context.Context, n int) ([]Tweet, error) {
-	if b.me == "" {
+	b.mu.Lock()
+	me := b.me
+	b.mu.Unlock()
+	if me == "" {
 		id, err := b.userID(ctx, "")
 		if err != nil {
 			return nil, err
 		}
+		b.mu.Lock()
 		b.me = id
+		me = id
+		b.mu.Unlock()
 	}
 	var l xapiList
-	err := b.do(ctx, "GET", fmt.Sprintf("/users/%s/bookmarks?max_results=%d&%s", b.me, clampXAPI(n), xapiFields), nil, &l)
+	err := b.do(ctx, "GET", fmt.Sprintf("/users/%s/bookmarks?max_results=%d&%s", me, clampXAPI(n), xapiFields), nil, &l)
 	return l.tweets(), err
 }
 
