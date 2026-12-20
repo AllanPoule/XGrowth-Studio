@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 )
@@ -33,6 +34,8 @@ type Studio struct {
 	loopSt loopState
 	// aiCallTimeout : délai d'un appel IA du planificateur (0 = défaut)
 	aiCallTimeout time.Duration
+	// stateCache : agrégats dérivés de GET /api/state mémoïsés par (révision, jour UTC)
+	stateCache stateCache
 }
 
 func NewStudio(store *Store) *Studio {
@@ -65,13 +68,195 @@ func (s *Studio) aiSettings() Settings {
 	return st
 }
 
+var locationCache sync.Map // string -> *time.Location (nil si fuseau invalide)
+
 func location(a *Account) *time.Location {
-	if a.Timezone != "" {
-		if loc, err := time.LoadLocation(a.Timezone); err == nil {
-			return loc
+	if a != nil && a.Timezone != "" {
+		if v, ok := locationCache.Load(a.Timezone); ok {
+			if loc, _ := v.(*time.Location); loc != nil {
+				return loc
+			}
+			return time.Local
 		}
+		loc, err := time.LoadLocation(a.Timezone)
+		if err != nil {
+			locationCache.Store(a.Timezone, (*time.Location)(nil))
+			return time.Local
+		}
+		locationCache.Store(a.Timezone, loc)
+		return loc
 	}
 	return time.Local
+}
+
+// stateCache mémoïse les agrégats coûteux de GET /api/state par couple
+// (révision du store, jour UTC). Chaque agrégat est calculé paresseusement :
+// une requête partielle (slim=1) ne calcule que ceux de sa vue.
+type stateCache struct {
+	mu            sync.Mutex
+	rev           uint64
+	day           string
+	rulesReview   *RulesReview
+	typeMix       map[string]TypeMix
+	perf          map[string]PerfDigest
+	campaignStats map[string]map[string]int
+	calendar      []CalendarDay
+	hasCalendar   bool
+	inboxState    []InboxAccountStatus
+	hasInboxState bool
+}
+
+func (c *stateCache) syncKeyLocked(rev uint64, day string) {
+	if c.rev == rev && c.day == day {
+		return
+	}
+	c.rev = rev
+	c.day = day
+	c.rulesReview = nil
+	c.typeMix = nil
+	c.perf = nil
+	c.campaignStats = nil
+	c.calendar = nil
+	c.hasCalendar = false
+	c.inboxState = nil
+	c.hasInboxState = false
+}
+
+func (c *stateCache) getRulesReview(d *Data, rev uint64, day string, now time.Time) RulesReview {
+	c.mu.Lock()
+	c.syncKeyLocked(rev, day)
+	if c.rulesReview != nil {
+		v := *c.rulesReview
+		c.mu.Unlock()
+		return v
+	}
+	c.mu.Unlock()
+
+	v := ComputeRulesReview(d, now)
+
+	c.mu.Lock()
+	c.syncKeyLocked(rev, day)
+	if c.rev == rev && c.day == day {
+		cp := v
+		c.rulesReview = &cp
+	}
+	c.mu.Unlock()
+	return v
+}
+
+func (c *stateCache) getTypeMix(d *Data, rev uint64, day string, now time.Time) map[string]TypeMix {
+	c.mu.Lock()
+	c.syncKeyLocked(rev, day)
+	if c.typeMix != nil {
+		v := c.typeMix
+		c.mu.Unlock()
+		return v
+	}
+	c.mu.Unlock()
+
+	v := make(map[string]TypeMix, len(d.Accounts))
+	for _, a := range d.Accounts {
+		if types := PostTypesFor(a, d.Settings); len(types) > 0 {
+			v[a.Name] = ComputeTypeMix(d, a.Name, types, now)
+		}
+	}
+
+	c.mu.Lock()
+	c.syncKeyLocked(rev, day)
+	if c.rev == rev && c.day == day {
+		c.typeMix = v
+	}
+	c.mu.Unlock()
+	return v
+}
+
+func (c *stateCache) getPerf(d *Data, rev uint64, day string, now time.Time) map[string]PerfDigest {
+	c.mu.Lock()
+	c.syncKeyLocked(rev, day)
+	if c.perf != nil {
+		v := c.perf
+		c.mu.Unlock()
+		return v
+	}
+	c.mu.Unlock()
+
+	v := make(map[string]PerfDigest, len(d.Accounts))
+	for _, a := range d.Accounts {
+		v[a.Name] = ComputePerfDigest(d, a.Name, now)
+	}
+
+	c.mu.Lock()
+	c.syncKeyLocked(rev, day)
+	if c.rev == rev && c.day == day {
+		c.perf = v
+	}
+	c.mu.Unlock()
+	return v
+}
+
+func (c *stateCache) getCampaignStats(d *Data, rev uint64, day string, now time.Time) map[string]map[string]int {
+	c.mu.Lock()
+	c.syncKeyLocked(rev, day)
+	if c.campaignStats != nil {
+		v := c.campaignStats
+		c.mu.Unlock()
+		return v
+	}
+	c.mu.Unlock()
+
+	v := campaignStats(d, now)
+
+	c.mu.Lock()
+	c.syncKeyLocked(rev, day)
+	if c.rev == rev && c.day == day {
+		c.campaignStats = v
+	}
+	c.mu.Unlock()
+	return v
+}
+
+func (c *stateCache) getCalendar(d *Data, rev uint64, day string, now time.Time) []CalendarDay {
+	c.mu.Lock()
+	c.syncKeyLocked(rev, day)
+	if c.hasCalendar {
+		v := c.calendar
+		c.mu.Unlock()
+		return v
+	}
+	c.mu.Unlock()
+
+	v := calendar(d, 21, now)
+
+	c.mu.Lock()
+	c.syncKeyLocked(rev, day)
+	if c.rev == rev && c.day == day {
+		c.calendar = v
+		c.hasCalendar = true
+	}
+	c.mu.Unlock()
+	return v
+}
+
+func (c *stateCache) getInboxState(d *Data, rev uint64, day string, now time.Time) []InboxAccountStatus {
+	c.mu.Lock()
+	c.syncKeyLocked(rev, day)
+	if c.hasInboxState {
+		v := c.inboxState
+		c.mu.Unlock()
+		return v
+	}
+	c.mu.Unlock()
+
+	v := inboxStatus(d, now)
+
+	c.mu.Lock()
+	c.syncKeyLocked(rev, day)
+	if c.rev == rev && c.day == day {
+		c.inboxState = v
+		c.hasInboxState = true
+	}
+	c.mu.Unlock()
+	return v
 }
 
 var slotRe = regexp.MustCompile(`^([01]\d|2[0-3]):[0-5]\d$`)

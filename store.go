@@ -351,6 +351,7 @@ type Store struct {
 	mu      sync.Mutex
 	data    *Data
 	modTime time.Time
+	rev     uint64
 	// noFsync saute le fsync des écritures de ce Store. Faux par défaut
 	// (durable) ; non exporté, aucune variable d'environnement ni drapeau :
 	// seuls des tests de simulation sur 24 h le posent.
@@ -394,6 +395,7 @@ func OpenStore(dir string) (*Store, error) {
 	}
 	if s.data == nil {
 		s.data = &Data{Version: dataVersion, Settings: defaultSettings()}
+		s.rev++
 		return s, s.save()
 	}
 	if b, err := os.ReadFile(s.path); err == nil {
@@ -440,6 +442,7 @@ func (s *Store) reload() error {
 	}
 	migrate(d)
 	s.data, s.modTime = d, st.ModTime()
+	s.rev++
 	return nil
 }
 
@@ -534,7 +537,20 @@ func (s *Store) Update(fn func(d *Data) error) error {
 		return err
 	}
 	s.data = work
+	s.rev++
 	return s.save()
+}
+
+// ReadOnly renvoie le pointeur *Data courant (immuable : chaque Update et
+// chaque reload le remplacent par une nouvelle instance) et sa révision
+// monotone, sans copie JSON.
+func (s *Store) ReadOnly() (*Data, uint64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_ = s.flock(syscall.LOCK_SH)
+	defer s.flock(syscall.LOCK_UN)
+	_ = s.reload()
+	return s.data, s.rev
 }
 
 // Snapshot renvoie une copie profonde (via JSON) pour la lire sans verrou.

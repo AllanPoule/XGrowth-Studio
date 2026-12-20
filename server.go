@@ -92,42 +92,101 @@ func buildHandler(st *Studio, opt ServeOptions) http.Handler {
 		reply(w, st.SchedulerStatus(), nil)
 	})
 	mux.HandleFunc("GET /api/state", func(w http.ResponseWriter, r *http.Request) {
-		d := st.store.Snapshot()
+		d, rev := st.store.ReadOnly()
+		now := st.now()
+		day := now.UTC().Format("2006-01-02")
+		q := r.URL.Query()
+		slim := q.Get("slim") == "1"
+		view := normalizeStateView(q.Get("view"))
+		etag := makeStateETag(rev, slim, view, day)
+		w.Header().Set("ETag", etag)
+		w.Header().Set("Cache-Control", "no-cache")
+		if etagMatches(r.Header.Get("If-None-Match"), etag) {
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+
 		items := d.Items
 		if len(items) > 300 {
 			items = items[len(items)-300:]
 		}
-		logs := d.Log
-		if len(logs) > 80 {
-			logs = logs[len(logs)-80:]
+		ai := d.Settings
+		if ai.AIProvider == "" {
+			ai.AIProvider = DefaultProvider()
 		}
-		ai := st.aiSettings()
-		mix := map[string]TypeMix{}
-		for _, a := range d.Accounts {
-			if types := PostTypesFor(a, d.Settings); len(types) > 0 {
-				mix[a.Name] = ComputeTypeMix(d, a.Name, types, time.Now())
+
+		if !slim {
+			logs := d.Log
+			if len(logs) > 80 {
+				logs = logs[len(logs)-80:]
 			}
+			// Les listes vides partent en [] et jamais en null : l'interface les
+			// parcourt sans test (un studio sans aucun post plantait à l'affichage).
+			reply(w, map[string]any{
+				"accounts": orEmpty(d.Accounts), "posts": orEmpty(d.Posts), "items": orEmpty(items), "settings": d.Settings,
+				"learnings": orEmpty(d.Learnings), "rules": orEmpty(sortedRules(d.RuleProposals)), "rulesReview": st.stateCache.getRulesReview(d, rev, day, now), "typeMix": st.stateCache.getTypeMix(d, rev, day, now), "perf": st.stateCache.getPerf(d, rev, day, now), "ideas": orEmpty(d.Ideas),
+				"feedbackCategories": FeedbackCategories, "mediaLimits": mediaLimitsByAccount(d),
+				"campaigns": orEmpty(d.Campaigns), "candidates": orEmpty(sortedCandidates(d.Candidates, 300)), "campaignStats": st.stateCache.getCampaignStats(d, rev, day, now),
+				"commentsDefault": DefaultCommentsPrompt,
+				"defaults":        map[string]any{"prompts": DefaultPrompts, "postTypes": DefaultPostTypes, "linkedin": map[string]any{"maxChars": linkedinMaxChars, "lines": linkedinLines}},
+				"linkedin":        map[string]any{"configured": st.liCfg().configured(), "accounts": st.linkedinStates(d)},
+				"control":         st.ControlReport(d),
+				"inbox":           orEmpty(inboxView(d, 300)), "inboxState": st.stateCache.getInboxState(d, rev, day, now),
+				"log": orEmpty(logs), "calendar": orEmpty(st.stateCache.getCalendar(d, rev, day, now)),
+				"ai": map[string]string{"provider": ai.AIProvider, "model": ai.Model}, "version": version,
+			}, nil)
+			return
 		}
-		// résumé des performances par compte : calcul seul, sans appel IA
-		perf := map[string]PerfDigest{}
-		for _, a := range d.Accounts {
-			perf[a.Name] = ComputePerfDigest(d, a.Name, st.now())
+
+		payload := map[string]any{
+			"accounts":    orEmpty(d.Accounts),
+			"posts":       orEmpty(slimPosts(d.Posts, view, now)),
+			"items":       orEmpty(items),
+			"settings":    d.Settings,
+			"mediaLimits": mediaLimitsByAccount(d),
+			"campaigns":   orEmpty(d.Campaigns),
+			"linkedin":    map[string]any{"configured": st.liCfg().configured(), "accounts": st.linkedinStates(d)},
+			"control":     st.ControlReport(d),
+			"inbox":       orEmpty(inboxView(d, 300)),
+			"ai":          map[string]string{"provider": ai.AIProvider, "model": ai.Model},
 		}
-		// Les listes vides partent en [] et jamais en null : l'interface les
-		// parcourt sans test (un studio sans aucun post plantait à l'affichage).
-		reply(w, map[string]any{
-			"accounts": orEmpty(d.Accounts), "posts": orEmpty(d.Posts), "items": orEmpty(items), "settings": d.Settings,
-			"learnings": orEmpty(d.Learnings), "rules": orEmpty(sortedRules(d.RuleProposals)), "rulesReview": ComputeRulesReview(d, st.now()), "typeMix": mix, "perf": perf, "ideas": orEmpty(d.Ideas),
-			"feedbackCategories": FeedbackCategories, "mediaLimits": mediaLimitsByAccount(d),
-			"campaigns": orEmpty(d.Campaigns), "candidates": orEmpty(sortedCandidates(d.Candidates, 300)), "campaignStats": campaignStats(d, time.Now()),
-			"commentsDefault": DefaultCommentsPrompt,
-			"defaults":        map[string]any{"prompts": DefaultPrompts, "postTypes": DefaultPostTypes, "linkedin": map[string]any{"maxChars": linkedinMaxChars, "lines": linkedinLines}},
-			"linkedin":        map[string]any{"configured": st.liCfg().configured(), "accounts": st.linkedinStates(d)},
-			"control":         st.ControlReport(d),
-			"inbox":           orEmpty(inboxView(d, 300)), "inboxState": inboxStatus(d, st.now()),
-			"log": orEmpty(logs), "calendar": orEmpty(calendar(d, 21, time.Now())),
-			"ai": map[string]string{"provider": ai.AIProvider, "model": ai.Model}, "version": version,
-		}, nil)
+		switch view {
+		case "":
+			logs := d.Log
+			if len(logs) > 80 {
+				logs = logs[len(logs)-80:]
+			}
+			payload["learnings"] = orEmpty(d.Learnings)
+			payload["rules"] = orEmpty(sortedRules(d.RuleProposals))
+			payload["rulesReview"] = st.stateCache.getRulesReview(d, rev, day, now)
+			payload["typeMix"] = st.stateCache.getTypeMix(d, rev, day, now)
+			payload["ideas"] = orEmpty(d.Ideas)
+			payload["candidates"] = orEmpty(sortedCandidates(d.Candidates, 300))
+			payload["campaignStats"] = st.stateCache.getCampaignStats(d, rev, day, now)
+			payload["inboxState"] = st.stateCache.getInboxState(d, rev, day, now)
+			payload["log"] = orEmpty(logs)
+		case "home":
+			payload["typeMix"] = st.stateCache.getTypeMix(d, rev, day, now)
+		case "compose":
+			payload["typeMix"] = st.stateCache.getTypeMix(d, rev, day, now)
+			payload["ideas"] = orEmpty(d.Ideas)
+		case "comments":
+			payload["candidates"] = orEmpty(sortedCandidates(d.Candidates, 300))
+			payload["campaignStats"] = st.stateCache.getCampaignStats(d, rev, day, now)
+		case "inbox":
+			payload["inboxState"] = st.stateCache.getInboxState(d, rev, day, now)
+		case "settings":
+			logs := d.Log
+			if len(logs) > 80 {
+				logs = logs[len(logs)-80:]
+			}
+			payload["learnings"] = orEmpty(d.Learnings)
+			payload["rules"] = orEmpty(sortedRules(d.RuleProposals))
+			payload["rulesReview"] = st.stateCache.getRulesReview(d, rev, day, now)
+			payload["typeMix"] = st.stateCache.getTypeMix(d, rev, day, now)
+			payload["log"] = orEmpty(logs)
+		}
+		reply(w, payload, nil)
 	})
 	mux.HandleFunc("GET /api/stats", func(w http.ResponseWriter, r *http.Request) {
 		d := st.store.Snapshot()
@@ -769,4 +828,117 @@ func (g *gzipWriter) close() {
 	if g.zw != nil {
 		_ = g.zw.Close()
 	}
+}
+
+func normalizeStateView(v string) string {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "home", "queue", "compose", "calendar", "watch", "published", "settings", "comments", "inbox", "replies", "reddit", "control":
+		return strings.ToLower(strings.TrimSpace(v))
+	default:
+		return ""
+	}
+}
+
+func makeStateETag(rev uint64, slim bool, view, day string) string {
+	mode := "full"
+	if slim {
+		mode = "slim"
+	}
+	if view == "" {
+		view = "all"
+	}
+	return fmt.Sprintf(`"r%d-%s-%s-%s"`, rev, mode, view, day)
+}
+
+func etagMatches(ifNoneMatch, etag string) bool {
+	if ifNoneMatch == "" {
+		return false
+	}
+	if strings.TrimSpace(ifNoneMatch) == "*" {
+		return true
+	}
+	for _, part := range strings.Split(ifNoneMatch, ",") {
+		p := strings.TrimSpace(part)
+		p = strings.TrimPrefix(p, "W/")
+		if p == etag {
+			return true
+		}
+	}
+	return false
+}
+
+func isActivePostStatus(status string) bool {
+	switch status {
+	case StatusDraft, StatusFailed, StatusScheduled, StatusValidated, StatusPublishing, StatusUncertain, StatusManual:
+		return true
+	default:
+		return false
+	}
+}
+
+// slimPosts renvoie toujours tous les posts actifs (non publiés), plus un
+// historique borné de posts terminaux selon la vue demandée.
+func slimPosts(posts []*Post, view string, now time.Time) []*Post {
+	if len(posts) == 0 {
+		return nil
+	}
+	const maxHistory = 200
+	var history []*Post
+	var active []*Post
+
+	var cutoff time.Time
+	needHistory := false
+	switch view {
+	case "home":
+		needHistory = true
+		cutoff = now.Add(-35 * 24 * time.Hour)
+	case "calendar":
+		needHistory = true
+		cutoff = now.Add(-90 * 24 * time.Hour)
+	case "published", "comments", "replies", "reddit", "inbox", "":
+		needHistory = true
+	}
+
+	for _, p := range posts {
+		if isActivePostStatus(p.Status) {
+			active = append(active, p)
+			continue
+		}
+		if !needHistory {
+			continue
+		}
+		switch view {
+		case "home", "calendar":
+			if p.Status == StatusPublished && p.PublishedAt != nil && !p.PublishedAt.Before(cutoff) {
+				history = append(history, p)
+			}
+		case "published", "inbox", "":
+			if p.Status == StatusPublished {
+				history = append(history, p)
+			}
+		case "comments":
+			if p.CampaignID != "" && (p.Status == StatusPublished || p.Status == StatusRejected) {
+				history = append(history, p)
+			}
+		case "replies":
+			if p.Kind != "reddit_reply" && (p.Status == StatusHandled || p.Status == StatusRejected) {
+				history = append(history, p)
+			}
+		case "reddit":
+			if p.Kind == "reddit_reply" && (p.Status == StatusHandled || p.Status == StatusRejected) {
+				history = append(history, p)
+			}
+		}
+	}
+
+	if len(history) > maxHistory {
+		history = history[len(history)-maxHistory:]
+	}
+	if len(history) == 0 {
+		return active
+	}
+	out := make([]*Post, 0, len(active)+len(history))
+	out = append(out, history...)
+	out = append(out, active...)
+	return out
 }

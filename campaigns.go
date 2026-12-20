@@ -559,15 +559,43 @@ func (s *Studio) qualify(ctx context.Context, d *Data, a *Account, c *Campaign, 
 
 // campaignStats : réponses envoyées aujourd'hui et en attente, par campagne.
 func campaignStats(d *Data, now time.Time) map[string]map[string]int {
-	out := map[string]map[string]int{}
+	out := make(map[string]map[string]int, len(d.Campaigns))
+	if len(d.Campaigns) == 0 {
+		return out
+	}
+	type dayWindow struct {
+		valid bool
+		start time.Time
+		end   time.Time
+	}
+	windows := make(map[string]dayWindow, len(d.Campaigns))
 	for _, c := range d.Campaigns {
-		m := map[string]int{"sentToday": SentToday(d, c, now), "toValidate": 0}
-		for _, p := range d.Posts {
-			if p.CampaignID == c.ID && p.Status == StatusDraft {
-				m["toValidate"]++
+		out[c.ID] = map[string]int{"sentToday": 0, "toValidate": 0}
+		if a := d.Account(c.Account); a != nil {
+			loc := location(a)
+			lt := now.In(loc)
+			start := time.Date(lt.Year(), lt.Month(), lt.Day(), 0, 0, 0, 0, loc)
+			windows[c.ID] = dayWindow{valid: true, start: start, end: start.AddDate(0, 0, 1)}
+		}
+	}
+	for _, p := range d.Posts {
+		if p.CampaignID == "" {
+			continue
+		}
+		m, ok := out[p.CampaignID]
+		if !ok {
+			continue
+		}
+		switch p.Status {
+		case StatusDraft:
+			m["toValidate"]++
+		case StatusPublished:
+			if p.PublishedAt != nil {
+				if w := windows[p.CampaignID]; w.valid && !p.PublishedAt.Before(w.start) && p.PublishedAt.Before(w.end) {
+					m["sentToday"]++
+				}
 			}
 		}
-		out[c.ID] = m
 	}
 	return out
 }

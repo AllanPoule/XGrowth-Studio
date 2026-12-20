@@ -290,20 +290,84 @@ func compareRule(d *Data, r *RuleProposal, now time.Time) (RuleCompare, bool) {
 	}
 	at := *r.DecidedAt
 	span := time.Duration(ruleCompareDays) * 24 * time.Hour
-	var before, after []StatPost
+	beforeStart := at.Add(-span)
+	afterEnd := at.Add(span)
+
+	// Pré-calcule les comptes LinkedIn une fois (pas de mesures disponibles).
+	var targetLinkedIn bool
+	var linkedInAccounts map[string]bool
+	if r.Account != "" {
+		targetLinkedIn = isLinkedIn(d.Account(r.Account))
+	} else if len(d.Accounts) > 0 {
+		for _, a := range d.Accounts {
+			if isLinkedIn(a) {
+				if linkedInAccounts == nil {
+					linkedInAccounts = map[string]bool{}
+				}
+				linkedInAccounts[strings.ToLower(a.Name)] = true
+			}
+		}
+	}
+
+	type acc struct {
+		posts      int
+		views      int
+		viewsPosts int
+		rates      []float64
+	}
+	add := func(g *acc, p *Post) {
+		g.posts++
+		m := p.Metrics
+		if m == nil || strings.HasPrefix(p.TweetID, "dry-") {
+			return
+		}
+		if r.Account != "" {
+			if targetLinkedIn {
+				return
+			}
+		} else if linkedInAccounts != nil && linkedInAccounts[strings.ToLower(p.Account)] {
+			return
+		}
+		if m.ViewsAvailable() {
+			g.views += m.Views
+			g.viewsPosts++
+			if m.Views > 0 {
+				g.rates = append(g.rates, m.EngagementRate)
+			}
+		}
+	}
+	toGroup := func(key, label string, g *acc) StatGroup {
+		sg := StatGroup{Key: key, Label: label, Posts: g.posts, ViewsPosts: g.viewsPosts, WithEngagement: len(g.rates)}
+		if len(g.rates) > 0 {
+			sg.MedianEngagement = fp(median(g.rates))
+		}
+		if g.viewsPosts > 0 {
+			sg.Views = ip(g.views)
+		}
+		return sg
+	}
+
+	var before, after acc
 	for _, p := range d.Posts {
 		if p.Status != StatusPublished || p.PublishedAt == nil || (r.Account != "" && !strings.EqualFold(p.Account, r.Account)) {
 			continue
 		}
 		switch t := *p.PublishedAt; {
-		case t.Before(at) && !t.Before(at.Add(-span)):
-			before = append(before, statPostOf(d, p))
-		case !t.Before(at) && t.Before(at.Add(span)) && !t.After(now):
-			after = append(after, statPostOf(d, p))
+		case t.Before(at) && !t.Before(beforeStart):
+			add(&before, p)
+		case !t.Before(at) && t.Before(afterEnd) && !t.After(now):
+			add(&after, p)
 		}
 	}
 	afterDays := int(min(span, max(0, now.Sub(at))) / (24 * time.Hour))
-	return RuleCompare{At: at, Days: ruleCompareDays, AfterDays: afterDays, Before: groupOf("before", "Avant", before), After: groupOf("after", "Après", after), Note: ruleCompareNote}, true
+	return RuleCompare{
+		At:        at,
+		Days:      ruleCompareDays,
+		AfterDays: afterDays,
+		Before:    toGroup("before", "Avant", &before),
+		After:     toGroup("after", "Après", &after),
+		Note:      ruleCompareNote,
+	}, true
 }
 
 // MergeRules fusionne des doublons que le propriétaire a validés : la première

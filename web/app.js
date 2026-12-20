@@ -64,6 +64,9 @@ const SOURCE_URL = "https://github.com/AllanPoule/XGrowth-Studio";
 // ------------------------------------------------------------------ état
 let S = null;            // état serveur
 let P = null;            // fournisseurs d'IA détectés
+let staticDefaults = null; // valeurs statiques mises en cache au démarrage (boot)
+let stateETag = "";        // dernier ETag reçu de GET /api/state
+let stateView = "";        // vue chargée dans S ("*" = état complet)
 // textes modifiés non enregistrés, gardés dans le navigateur (un par brouillon) jusqu'à l'enregistrement
 const EDIT_KEY = "xg.edit.";
 const editBases = Object.create(null);
@@ -118,7 +121,8 @@ async function pushEdit(id) {
     if (typeof err?.message === "string" && err.message.includes(STALE_ERR_MSG)) {
       let fresh;
       try {
-        S = await api("/api/state");
+        const next = await fetchState({ slim: true, view: route(), force: true });
+        if (next) S = next;
         fresh = S?.posts?.find(x => x.id === id);
       } catch {}
       if (fresh) {
@@ -142,6 +146,46 @@ const PROVIDER_STYLE = {
   anthropic: { c: "p-anthropic", l: "API" },
 };
 
+function normalizeState(data, slim) {
+  if (!data) return data;
+  if (slim && staticDefaults) {
+    if (!("defaults" in data)) data.defaults = staticDefaults.defaults;
+    if (!("commentsDefault" in data)) data.commentsDefault = staticDefaults.commentsDefault;
+    if (!("feedbackCategories" in data)) data.feedbackCategories = staticDefaults.feedbackCategories;
+    if (!("version" in data)) data.version = staticDefaults.version;
+  }
+  // toujours des listes, même vides : l'interface les parcourt sans test
+  for (const k of ["accounts", "posts", "items", "learnings", "rules", "log", "calendar", "ideas", "campaigns", "candidates", "inbox", "inboxState"]) {
+    if (!Array.isArray(data[k])) data[k] = [];
+  }
+  data.settings ||= {};
+  return data;
+}
+
+async function fetchState({ slim = true, view = route(), force = false } = {}) {
+  const path = slim ? `/api/state?slim=1&view=${encodeURIComponent(view)}` : "/api/state";
+  const targetView = slim ? view : "*";
+  const headers = {};
+  if (!force && stateETag && stateView === targetView) headers["If-None-Match"] = stateETag;
+  const r = await fetch(path, { credentials: "same-origin", cache: "no-store", headers });
+  if (r.status === 304) return null;
+  let e;
+  try { e = await r.json() } catch { throw new Error("réponse invalide du serveur (" + r.status + ")") }
+  if (r.status === 401) { boot(); throw new Error("session expirée") }
+  if (!e.ok) { const err = new Error(e.error?.message || "erreur"); err.data = e.data; throw err }
+  if (!slim && e.data) {
+    staticDefaults = {
+      defaults: e.data.defaults,
+      commentsDefault: e.data.commentsDefault,
+      feedbackCategories: e.data.feedbackCategories,
+      version: e.data.version,
+    };
+  }
+  stateETag = r.headers.get("ETag") || "";
+  stateView = targetView;
+  return normalizeState(e.data, slim);
+}
+
 // ------------------------------------------------------------------ API
 async function api(path, body) {
   const opt = body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json", "X-XGrowth": "1" }, body: JSON.stringify(body) };
@@ -150,11 +194,7 @@ async function api(path, body) {
   try { e = await r.json() } catch { throw new Error("réponse invalide du serveur (" + r.status + ")") }
   if (r.status === 401 && !path.startsWith("/api/auth/")) { boot(); throw new Error("session expirée") }
   if (!e.ok) { const err = new Error(e.error?.message || "erreur"); err.data = e.data; throw err }
-  if (path === "/api/state" && e.data) {
-    // toujours des listes, même vides : l'interface les parcourt sans test
-    for (const k of ["accounts", "posts", "items", "learnings", "rules", "log", "calendar"]) if (!Array.isArray(e.data[k])) e.data[k] = [];
-    e.data.settings ||= {};
-  }
+  if (path === "/api/state" && e.data) normalizeState(e.data, false);
   return e.data;
 }
 
@@ -193,7 +233,10 @@ async function run(btn, fn, okMsg, opts = {}) {
   finally { busy = false; if (btn && btn.isConnected) { btn.disabled = false; btn.innerHTML = label } }
 }
 
-async function refresh() { S = await api("/api/state"); render() }
+async function refresh(opts = {}) {
+  const next = await fetchState({ slim: true, view: route(), ...opts });
+  if (next) { S = next; render() }
+}
 
 // ------------------------------------------------------------------ formats
 const fmtDate = (t, opts = { dateStyle: "medium", timeStyle: "short" }) => t ? new Intl.DateTimeFormat("fr-FR", opts).format(new Date(t)) : "";
@@ -270,7 +313,7 @@ async function boot() {
     const a = await api("/api/auth/status");
     if (a.needsSetup) return renderSetup();
     if (!a.authenticated) return renderLogin();
-    [S, P] = await Promise.all([api("/api/state"), api("/api/providers")]);
+    [S, P] = await Promise.all([fetchState({ slim: false, force: true }), api("/api/providers")]);
     if (!S.settings.onboarded) return wizard.start();
     render();
     liReturn();
@@ -357,7 +400,12 @@ const routesShown = () => ROUTES.filter(x => (x[0] !== "replies" || (S.accounts 
 const route = () => (location.hash.replace(/^#\/?/, "") || "home").split("/")[0];
 // titre d'onglet français propre à chaque vue : « Vue · XGrowth Studio »
 const pageTitle = (k) => { const x = ROUTES.find(y => y[0] === k); return (x ? x[1] : "Accueil") + " · XGrowth Studio" };
-window.addEventListener("hashchange", () => S && render());
+window.addEventListener("hashchange", () => {
+  if (!S) return;
+  const r = route();
+  render();
+  if (stateView !== "*" && stateView !== r) refresh().catch(() => {});
+});
 
 function counts() {
   const q = S.posts.filter(p => inCtx(p.account) && (p.status === "draft" || p.status === "failed") && !p.campaignId && !isHand(p)).length;
@@ -2098,7 +2146,10 @@ setInterval(async () => {
   if (!S || busy || document.hidden || $(".overlay")) return;
   if (document.activeElement && /TEXTAREA|INPUT|SELECT/.test(document.activeElement.tagName)) return;
   if (Object.keys(edits).length || dirty) return;
-  try { S = await api("/api/state"); render() } catch {}
+  try {
+    const next = await fetchState({ slim: true, view: route() });
+    if (next) { S = next; render() }
+  } catch {}
 }, 25000);
 
 boot();
