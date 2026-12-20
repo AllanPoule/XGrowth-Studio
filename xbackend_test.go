@@ -358,3 +358,175 @@ func TestAgentxBackendTweetEtErreur(t *testing.T) {
 		t.Fatal("erreur attendue pour UserPosts")
 	}
 }
+
+func TestBuildAgentxEnvAllowList(t *testing.T) {
+	environ := []string{
+		"PATH=/usr/bin:/bin",
+		"HOME=/home/user",
+		"XDG_CONFIG_HOME=/home/user/.config",
+		"XDG_DATA_HOME=/home/user/.local/share",
+		"XDG_CACHE_HOME=/home/user/.cache",
+		"HTTP_PROXY=http://proxy.local:8080",
+		"HTTPS_PROXY=http://proxy.local:8443",
+		"NO_PROXY=localhost,127.0.0.1",
+		"SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt",
+		"SSL_CERT_DIR=/etc/ssl/certs",
+		"LC_ALL=C.UTF-8",
+		"ANTHROPIC_API_KEY=sk-ant-secret",
+		"LINKEDIN_CLIENT_SECRET=li-secret",
+		"X_USER_TOKEN=xapi-secret",
+		"AGENTX_BIN=/opt/bin/agentx",
+		"TWITTER_AUTH_TOKEN=leaked-parent-auth",
+		"TWITTER_CT0=leaked-parent-ct0",
+	}
+
+	got := buildAgentxEnv(environ, nil)
+	joined := "\n" + strings.Join(got, "\n") + "\n"
+	for _, want := range []string{
+		"PATH=/usr/bin:/bin",
+		"HOME=/home/user",
+		"XDG_CONFIG_HOME=/home/user/.config",
+		"XDG_DATA_HOME=/home/user/.local/share",
+		"XDG_CACHE_HOME=/home/user/.cache",
+		"HTTP_PROXY=http://proxy.local:8080",
+		"HTTPS_PROXY=http://proxy.local:8443",
+		"NO_PROXY=localhost,127.0.0.1",
+		"SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt",
+		"SSL_CERT_DIR=/etc/ssl/certs",
+		"LC_ALL=C.UTF-8",
+	} {
+		if !strings.Contains(joined, "\n"+want+"\n") {
+			t.Errorf("variable autorisée absente : %s", want)
+		}
+	}
+	for _, bad := range []string{
+		"ANTHROPIC_API_KEY",
+		"LINKEDIN_CLIENT_SECRET",
+		"X_USER_TOKEN",
+		"AGENTX_BIN",
+		"TWITTER_AUTH_TOKEN",
+		"TWITTER_CT0",
+	} {
+		if strings.Contains(joined, bad+"=") {
+			t.Errorf("variable non autorisée présente : %s", bad)
+		}
+	}
+
+	// Les valeurs explicites passées en extra l'emportent toujours.
+	withExtra := buildAgentxEnv(environ, []string{
+		"TWITTER_AUTH_TOKEN=explicit-auth",
+		"TWITTER_CT0=explicit-ct0",
+		"HOME=/tmp/override",
+	})
+	extraJoined := "\n" + strings.Join(withExtra, "\n") + "\n"
+	for _, want := range []string{
+		"TWITTER_AUTH_TOKEN=explicit-auth",
+		"TWITTER_CT0=explicit-ct0",
+		"HOME=/tmp/override",
+	} {
+		if !strings.Contains(extraJoined, "\n"+want+"\n") {
+			t.Errorf("valeur explicite absente : %s", want)
+		}
+	}
+	if strings.Contains(extraJoined, "\nHOME=/home/user\n") {
+		t.Error("HOME du parent ne doit pas subsister après surcharge")
+	}
+
+	// Jamais nil, même si l'environnement filtré est vide (sinon os/exec hérite de os.Environ).
+	if empty := buildAgentxEnv(nil, nil); empty == nil || len(empty) != 0 {
+		t.Fatalf("buildAgentxEnv(nil, nil) = %#v, attendu slice vide non nil", empty)
+	}
+}
+
+func TestAgentxBackendEnvIsolation(t *testing.T) {
+	t.Setenv("ANTHROPIC_API_KEY", "sentinel-anthropic")
+	t.Setenv("LINKEDIN_CLIENT_SECRET", "sentinel-linkedin")
+	t.Setenv("X_USER_TOKEN", "sentinel-xapi")
+	t.Setenv("XDG_CONFIG_HOME", "/tmp/xdg-config")
+	t.Setenv("XDG_DATA_HOME", "/tmp/xdg-data")
+	t.Setenv("XDG_CACHE_HOME", "/tmp/xdg-cache")
+	t.Setenv("HTTPS_PROXY", "http://proxy.internal:8443")
+	t.Setenv("SSL_CERT_FILE", "/etc/ssl/cert.pem")
+	t.Setenv("LC_ALL", "C.UTF-8")
+
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "agentx")
+	envFile := filepath.Join(dir, "env.txt")
+	script := "#!/bin/sh\nenv > '" + envFile + "'\nprintf '%s\\n' '{\"ok\":true,\"data\":{\"screenName\":\"alice\",\"name\":\"Alice\"}}'\n"
+	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("AGENTX_BIN", bin)
+
+	b := &agentxBackend{bin: bin, account: "acc"}
+	ctx := context.Background()
+
+	// 1. Chemin run (env == nil) via Me
+	p, err := b.Me(ctx)
+	if err != nil || p == nil || p.ScreenName != "alice" {
+		t.Fatalf("Me : %+v %v", p, err)
+	}
+	gotRunBytes, err := os.ReadFile(envFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gotRun := string(gotRunBytes)
+	for _, bad := range []string{
+		"ANTHROPIC_API_KEY=", "sentinel-anthropic",
+		"LINKEDIN_CLIENT_SECRET=", "sentinel-linkedin",
+		"X_USER_TOKEN=", "sentinel-xapi",
+		"AGENTX_BIN=",
+		"TWITTER_AUTH_TOKEN=",
+		"TWITTER_CT0=",
+	} {
+		if strings.Contains(gotRun, bad) {
+			t.Errorf("run : secret ou variable non autorisée présent (%q) :\n%s", bad, gotRun)
+		}
+	}
+	for _, want := range []string{
+		"PATH=",
+		"HOME=",
+		"XDG_CONFIG_HOME=/tmp/xdg-config",
+		"XDG_DATA_HOME=/tmp/xdg-data",
+		"XDG_CACHE_HOME=/tmp/xdg-cache",
+		"HTTPS_PROXY=http://proxy.internal:8443",
+		"SSL_CERT_FILE=/etc/ssl/cert.pem",
+		"LC_ALL=C.UTF-8",
+	} {
+		if !strings.Contains(gotRun, want) {
+			t.Errorf("run : variable attendue absente (%q) :\n%s", want, gotRun)
+		}
+	}
+
+	// 2. Chemin runEnv (env != nil) avec cookies X explicites
+	extra := []string{"TWITTER_AUTH_TOKEN=aaaaaaaaaaaaaaaaaaaa", "TWITTER_CT0=bbbbbbbbbbbbbbbbbbbb"}
+	if err := b.runEnv(ctx, nil, extra, "account", "add", "--name", "testacc"); err != nil {
+		t.Fatalf("runEnv : %v", err)
+	}
+	gotRunEnvBytes, err := os.ReadFile(envFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gotRunEnv := string(gotRunEnvBytes)
+	for _, bad := range []string{
+		"ANTHROPIC_API_KEY=", "sentinel-anthropic",
+		"LINKEDIN_CLIENT_SECRET=", "sentinel-linkedin",
+		"X_USER_TOKEN=", "sentinel-xapi",
+		"AGENTX_BIN=",
+	} {
+		if strings.Contains(gotRunEnv, bad) {
+			t.Errorf("runEnv : secret ou variable non autorisée présent (%q) :\n%s", bad, gotRunEnv)
+		}
+	}
+	for _, want := range []string{
+		"PATH=",
+		"HOME=",
+		"XDG_CONFIG_HOME=/tmp/xdg-config",
+		"TWITTER_AUTH_TOKEN=aaaaaaaaaaaaaaaaaaaa",
+		"TWITTER_CT0=bbbbbbbbbbbbbbbbbbbb",
+	} {
+		if !strings.Contains(gotRunEnv, want) {
+			t.Errorf("runEnv : variable attendue absente (%q) :\n%s", want, gotRunEnv)
+		}
+	}
+}

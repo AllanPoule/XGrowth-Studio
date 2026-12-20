@@ -18,6 +18,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -163,6 +164,43 @@ type agentxEnvelope struct {
 	} `json:"error"`
 }
 
+// agentxEnvAllow : variables supplémentaires non secrètes utiles à agentx
+// (recherche de la configuration et des sessions locales).
+var agentxEnvAllow = []string{
+	"XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME",
+}
+
+// buildAgentxEnv construit l'environnement filtré d'un sous-processus agentx :
+// baseEnvAllow + agentxEnvAllow + LC_* + `extra` (qui l'emporte). Le résultat
+// est trié et toujours non nil afin de ne jamais hériter de os.Environ().
+func buildAgentxEnv(environ, extra []string) []string {
+	allow := make(map[string]bool, len(baseEnvAllow)+len(agentxEnvAllow))
+	for _, k := range baseEnvAllow {
+		allow[k] = true
+	}
+	for _, k := range agentxEnvAllow {
+		allow[k] = true
+	}
+	vals := map[string]string{}
+	for _, kv := range environ {
+		k, v, ok := strings.Cut(kv, "=")
+		if ok && v != "" && (allow[k] || strings.HasPrefix(k, "LC_")) {
+			vals[k] = v
+		}
+	}
+	for _, kv := range extra {
+		if k, v, ok := strings.Cut(kv, "="); ok {
+			vals[k] = v
+		}
+	}
+	out := make([]string, 0, len(vals))
+	for k, v := range vals {
+		out = append(out, k+"="+v)
+	}
+	sort.Strings(out)
+	return out
+}
+
 func (b *agentxBackend) run(ctx context.Context, out any, args ...string) error {
 	return b.runEnv(ctx, out, nil, args...)
 }
@@ -175,9 +213,7 @@ func (b *agentxBackend) runEnv(ctx context.Context, out any, env []string, args 
 	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, b.bin, args...)
-	if env != nil {
-		cmd.Env = append(os.Environ(), env...)
-	}
+	cmd.Env = buildAgentxEnv(os.Environ(), env)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	runErr := cmd.Run()
