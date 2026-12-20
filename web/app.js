@@ -158,16 +158,56 @@ async function api(path, body) {
   return e.data;
 }
 
-// Durées d'affichage (ms) ; une pause au survol ou au focus suspend le minuteur
-const TOAST_MS = { ok: 6000, err: 12000 };
+// Durée d'affichage (ms) des toasts de statut ; une pause au survol ou au focus suspend le minuteur.
+// Les toasts d'erreur restent affichés jusqu'à fermeture explicite (WCAG 2.2.1).
+const TOAST_MS = { ok: 6000 };
+let toastReturnFocus = null;
 function toast(msg, err) {
+  const box = $("#toasts");
+  if (!box) return;
+  const active = document.activeElement;
+  if (active && active !== document.body && !box.contains?.(active)) toastReturnFocus = active;
   const t = document.createElement("div");
   t.className = "toast" + (err ? " err" : "");
   if (err) t.setAttribute("role", "alert");
-  t.tabIndex = -1;
-  t.innerHTML = (err ? I.alert : I.check) + `<div>${esc(msg)}</div>`;
-  $("#toasts").append(t);
-  Toast.holdTimer(t, err ? TOAST_MS.err : TOAST_MS.ok, () => t.remove());
+  t.innerHTML = (err ? I.alert : I.check) + `<div class="toast-msg">${esc(msg)}</div><button type="button" class="toast-close" aria-label="Fermer la notification">${I.x.replace("<svg", '<svg aria-hidden="true"')}</button>`;
+  let cancel = null, dismissed = false;
+  const dismiss = () => {
+    if (dismissed) return;
+    dismissed = true;
+    cancel?.();
+    const hadFocus = !!t.contains?.(document.activeElement);
+    const nextToast = t.nextElementSibling || t.previousElementSibling;
+    const nextBtn = nextToast?.querySelector?.(".toast-close");
+    t.remove();
+    if (hadFocus) {
+      const opt = { preventScroll: true };
+      if (nextBtn && nextBtn.isConnected) {
+        nextBtn.focus(opt);
+      } else {
+        const ret = toastReturnFocus;
+        toastReturnFocus = null;
+        if (ret && ret.isConnected && !ret.disabled && !box.contains?.(ret)) ret.focus(opt);
+        if (!document.activeElement || document.activeElement === document.body) {
+          const fallback = $("#view") || $("#obv h1") || $("#root");
+          if (fallback) {
+            if (!fallback.matches?.("a,button,select,input,[tabindex]")) fallback.tabIndex = -1;
+            fallback.focus(opt);
+          }
+        }
+      }
+    } else if (!box.querySelector?.(".toast")) {
+      toastReturnFocus = null;
+    }
+  };
+  t._dismiss = dismiss;
+  t.addEventListener?.("focusin", e => {
+    const prev = e.relatedTarget;
+    if (prev && prev !== document.body && !box.contains?.(prev)) toastReturnFocus = prev;
+  });
+  t.querySelector?.(".toast-close")?.addEventListener("click", dismiss);
+  box.append(t);
+  if (!err) cancel = Toast.holdTimer(t, TOAST_MS.ok, dismiss);
 }
 
 // aria-pressed des boutons .seg, reflet de la classe « on » (tenu à jour à chaque rendu ou clic)
@@ -704,6 +744,11 @@ async function moveInQueue(id, delta) {
   $(`.qrow[data-id="${id}"]`)?.focus();
 }
 document.addEventListener("keydown", e => {
+  if (e.key === "Escape" && !e.altKey && !e.ctrlKey && !e.metaKey && !e.defaultPrevented) {
+    const toasts = $$("#toasts .toast");
+    const last = toasts[toasts.length - 1];
+    if (last && typeof last._dismiss === "function") { e.preventDefault(); last._dismiss(); return }
+  }
   const el = e.target.closest?.("[data-drag=planned][tabindex]");
   if (!el || e.target !== el || e.altKey || e.ctrlKey || e.metaKey) return;
   const k = e.key;
