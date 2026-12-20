@@ -153,7 +153,7 @@ func buildHandler(st *Studio, opt ServeOptions) http.Handler {
 		reply(w, st.RedditOverview(), nil)
 	})
 	mux.HandleFunc("GET /api/providers", func(w http.ResponseWriter, r *http.Request) {
-		reply(w, DetectProviders(r.URL.Query().Get("refresh") == "1"), nil)
+		reply(w, DetectProvidersContext(r.Context(), r.URL.Query().Get("refresh") == "1"), nil)
 	})
 
 	post := func(path string, h func(r *http.Request, body map[string]any) (any, error)) {

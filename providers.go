@@ -67,19 +67,33 @@ func lookPath(name string) string {
 	return ""
 }
 
-var (
-	detectMu    sync.Mutex
-	detectCache []ProviderInfo
-	detectAt    time.Time
+const (
+	detectCacheTTL     = time.Minute
+	detectProbeTimeout = 2 * time.Second
 )
 
-// DetectProviders indique quelles IA sont utilisables sur cette machine.
-func DetectProviders(force bool) []ProviderInfo {
-	detectMu.Lock()
-	defer detectMu.Unlock()
-	if !force && detectCache != nil && time.Since(detectAt) < time.Minute {
-		return detectCache
+type detectCall struct {
+	done chan struct{}
+	res  []ProviderInfo
+}
+
+var (
+	detectMu       sync.Mutex
+	detectCache    []ProviderInfo
+	detectAt       time.Time
+	detectInflight *detectCall
+)
+
+func cloneProviders(in []ProviderInfo) []ProviderInfo {
+	if in == nil {
+		return nil
 	}
+	out := make([]ProviderInfo, len(in))
+	copy(out, in)
+	return out
+}
+
+func probeProviders() []ProviderInfo {
 	out := make([]ProviderInfo, len(providerCatalog))
 	var wg sync.WaitGroup
 	for i, p := range providerCatalog {
@@ -97,7 +111,7 @@ func DetectProviders(force bool) []ProviderInfo {
 				return
 			}
 			p.Path, p.Available = path, true
-			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			ctx, cancel := context.WithTimeout(context.Background(), detectProbeTimeout)
 			defer cancel()
 			if b, err := exec.CommandContext(ctx, path, "--version").Output(); err == nil {
 				p.Version = strings.TrimSpace(strings.SplitN(string(b), "\n", 2)[0])
@@ -105,8 +119,75 @@ func DetectProviders(force bool) []ProviderInfo {
 		}(i)
 	}
 	wg.Wait()
-	detectCache, detectAt = out, time.Now()
 	return out
+}
+
+// startDetectProbeLocked lance ou rejoint la détection en cours.
+// detectMu doit être détenu par l'appelant.
+func startDetectProbeLocked() *detectCall {
+	if detectInflight != nil {
+		return detectInflight
+	}
+	c := &detectCall{done: make(chan struct{})}
+	detectInflight = c
+	go func() {
+		res := probeProviders()
+		detectMu.Lock()
+		detectCache = res
+		detectAt = time.Now()
+		c.res = res
+		if detectInflight == c {
+			detectInflight = nil
+		}
+		close(c.done)
+		detectMu.Unlock()
+	}()
+	return c
+}
+
+// DetectProviders indique quelles IA sont utilisables sur cette machine.
+func DetectProviders(force bool) []ProviderInfo {
+	return DetectProvidersContext(context.Background(), force)
+}
+
+// DetectProvidersContext indique quelles IA sont utilisables sur cette machine,
+// en permettant d'interrompre l'attente si ctx est annulé.
+func DetectProvidersContext(ctx context.Context, force bool) []ProviderInfo {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	detectMu.Lock()
+	if !force && detectCache != nil {
+		cached := cloneProviders(detectCache)
+		if time.Since(detectAt) >= detectCacheTTL {
+			startDetectProbeLocked()
+		}
+		detectMu.Unlock()
+		return cached
+	}
+	if ctx.Err() != nil {
+		fallback := detectCache
+		detectMu.Unlock()
+		if fallback != nil {
+			return cloneProviders(fallback)
+		}
+		return cloneProviders(providerCatalog)
+	}
+	c := startDetectProbeLocked()
+	detectMu.Unlock()
+
+	select {
+	case <-c.done:
+		return cloneProviders(c.res)
+	case <-ctx.Done():
+		detectMu.Lock()
+		fallback := detectCache
+		detectMu.Unlock()
+		if fallback != nil {
+			return cloneProviders(fallback)
+		}
+		return cloneProviders(providerCatalog)
+	}
 }
 
 func anthropicProfileExists() bool {
