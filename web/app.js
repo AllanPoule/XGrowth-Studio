@@ -163,11 +163,27 @@ const TOAST_MS = { ok: 6000, err: 12000 };
 function toast(msg, err) {
   const t = document.createElement("div");
   t.className = "toast" + (err ? " err" : "");
-  if (err) t.setAttribute("role", "alert");
   t.tabIndex = -1;
   t.innerHTML = (err ? I.alert : I.check) + `<div>${esc(msg)}</div>`;
-  $("#toasts").append(t);
+  const host = $(err ? "#toasts-assertive" : "#toasts-polite") || $("#toasts");
+  host?.append(t);
   Toast.holdTimer(t, err ? TOAST_MS.err : TOAST_MS.ok, () => t.remove());
+}
+
+// Annonceur centralisé hors #root : vide le nœud puis écrit au frame suivant
+// pour que les lecteurs d'écran relisent aussi les messages identiques répétés.
+const srRaf = { polite: 0, assertive: 0 };
+const nextFrame = fn => typeof requestAnimationFrame === "function" ? requestAnimationFrame(fn) : setTimeout(fn, 0);
+const cancelFrame = id => { if (!id) return; if (typeof cancelAnimationFrame === "function") cancelAnimationFrame(id); else clearTimeout(id) };
+function announce(message, politeness = "polite") {
+  const msg = String(message || "").trim();
+  if (!msg) return;
+  const mode = politeness === "assertive" ? "assertive" : "polite";
+  const el = $(mode === "assertive" ? "#sr-alert" : "#sr-status");
+  if (!el) return;
+  cancelFrame(srRaf[mode]);
+  el.textContent = "";
+  srRaf[mode] = nextFrame(() => { srRaf[mode] = 0; el.textContent = msg });
 }
 
 // aria-pressed des boutons .seg, reflet de la classe « on » (tenu à jour à chaque rendu ou clic)
@@ -254,8 +270,9 @@ const providerName = id => (P || []).find(p => p.id === id)?.name || ({ "claude-
 function ring(n, max) {
   const r = 10, c = 2 * Math.PI * r, pct = Math.min(n / max, 1);
   const cls = n > max ? "over" : n > max * 0.9 ? "warn" : "";
-  return `<svg class="ring ${cls}" viewBox="0 0 26 26"><circle class="bgc" cx="13" cy="13" r="${r}" fill="none" stroke-width="2.5"/><circle class="fg" cx="13" cy="13" r="${r}" fill="none" stroke-width="2.5" stroke-dasharray="${c}" stroke-dashoffset="${c * (1 - pct)}" transform="rotate(-90 13 13)" stroke-linecap="round"/></svg>`;
+  return `<svg class="ring ${cls}" viewBox="0 0 26 26" aria-hidden="true"><circle class="bgc" cx="13" cy="13" r="${r}" fill="none" stroke-width="2.5"/><circle class="fg" cx="13" cy="13" r="${r}" fill="none" stroke-width="2.5" stroke-dasharray="${c}" stroke-dashoffset="${c * (1 - pct)}" transform="rotate(-90 13 13)" stroke-linecap="round"/></svg>`;
 }
+const cntText = (n, max) => n > max ? `${n} / ${max} · limite dépassée (+${n - max})` : `${n} / ${max}`;
 
 const STATUS = { draft: ["Brouillon", ""], scheduled: ["Planifié", "accent"], validated: ["Validé", "ok"], publishing: ["Envoi…", "warn"], uncertain: ["Résultat incertain", "bad"], published: ["Publié", "ok"], failed: ["Échec", "bad"], rejected: ["Rejeté", "bad"], manual: ["À publier à la main", "warn"], handled: ["Traité à la main", "ok"] };
 const statusPill = s => { const [l, c] = STATUS[s] || [s, ""]; return `<span class="pill ${c}">${l}</span>` };
@@ -427,7 +444,7 @@ function render() {
 // ------------------------------------------------------------------ composants
 function tweetCard(p, mode) {
   const a = acct(p.account), h = a?.handle || p.account, li = a?.platform === "linkedin";
-  const text = edits[p.id] ?? p.text, n = len(text), max = maxLen(p.account);
+  const text = edits[p.id] ?? p.text, n = len(text), max = maxLen(p.account), over = n > max, cntId = `cnt-${esc(p.id)}`;
   const editable = mode === "edit" || mode === "hand";
   const when = p.status === "published" ? `· ${rel(p.publishedAt)}` : p.scheduledAt ? `· ${I.clock.replace("<svg", '<svg class="ico-13-va2"')} ${fmtDate(p.scheduledAt)}` : `· créé ${rel(p.createdAt)}`;
   const target = p.targetText ? `<div class="tw-target"><div class="who">${p.kind === "comment" ? "Post commenté" : p.kind === "reply" ? (isHand(p) ? "Commentaire reçu" : "En réponse à") : "Cite"}</div>${esc(p.targetText)}</div>` : "";
@@ -437,9 +454,9 @@ function tweetCard(p, mode) {
     <div class="minw-0">
       <div class="tw-head"><b>${esc(a?.displayName || h)}</b><span class="h">${li ? esc(h) : "@" + esc(h)}</span><span class="h small">${when}</span><span class="spacer"></span>${linePill(p)}${p.postType ? `<span class="pill">${esc(typeLabel(p.account, p.postType))}</span>` : ""}${KIND[p.kind] ? `<span class="pill">${KIND[p.kind]}</span>` : ""}${statusPill(p.status)}</div>
       ${target}
-      ${editable ? `<textarea aria-label="Texte du post" class="tw-edit" data-edit="${esc(p.id)}" rows="4">${esc(text)}</textarea>` : `<div class="tw-text">${markPlaceholders(text)}</div>`}
+      ${editable ? `<textarea aria-label="Texte du post" class="tw-edit" data-edit="${esc(p.id)}" rows="4"${over ? ` aria-invalid="true" aria-describedby="${cntId}"` : ""}>${esc(text)}</textarea>` : `<div class="tw-text">${markPlaceholders(text)}</div>`}
       ${placeholders(text).length ? `<div class="tw-err">${I.alert.replace("<svg", '<svg class="ico-14-va2"')} ${placeholders(text).length} repère(s) « À COMPLÉTER » à remplacer par du vécu réel avant de valider : ${placeholders(text).map(esc).join(" · ")}</div>` : ""}
-      <div class="tw-meta">${editable ? `${ring(n, max)}<span class="cnt ${n > max ? "over" : ""}" data-cnt="${esc(p.id)}">${n} / ${max}</span>` : ""}
+      <div class="tw-meta">${editable ? `${ring(n, max)}<span id="${cntId}" class="cnt ${over ? "over" : ""}" data-cnt="${esc(p.id)}">${cntText(n, max)}</span>` : ""}
         ${p.mediaFile ? `<span class="pill">🖼 image jointe</span>` : p.mediaPath ? `<span class="pill">🖼 ${esc(p.mediaPath.split("/").pop())}</span>` : ""}
         ${p.validatedBy ? `<span class="pill">${I.shield.replace("<svg", '<svg class="ico-12"')} ${esc(p.validatedBy)}</span>` : ""}
         ${li && p.status === "published" ? `<span class="small muted">Statistiques indisponibles</span>` : ""}
@@ -773,17 +790,7 @@ function vQueue(v) {
     <div class="row">${lineFilter()}<span class="small muted">Validé par</span><input aria-label="Votre nom" id="who" value="${esc(who())}" placeholder="Votre nom" class="w-150"></div></div>
     ${ps.length ? ps.map(p => tweetCard(p, "edit")).join("") : empty(I.check, "Tout est validé", "Aucun brouillon en attente.", `<a class="btn primary" href="#/compose">${I.spark} Créer des posts</a>`)}`;
   $("#who", v).oninput = e => store.set("who", e.target.value.trim());
-  $$("[data-edit]", v).forEach(ta => {
-    const id = ta.dataset.edit, p = S.posts.find(x => x.id === id);
-    autosize(ta);
-    ta.oninput = () => {
-      edits[id] = ta.value;
-      autosize(ta);
-      const n = len(ta.value), max = maxLen(p.account), c = $(`[data-cnt="${id}"]`, v);
-      c.textContent = `${n} / ${max}`; c.classList.toggle("over", n > max);
-      c.previousElementSibling.outerHTML = ring(n, max);
-    };
-  });
+  bindDraftEditors(v);
 }
 
 function vCompose(v) {
@@ -957,7 +964,13 @@ function vPublished(v) {
     <h2>Abonnés</h2>${st.followers.length ? statFollowers(st.followers) : `<p>${NA}</p>`}
     <h2>Historique</h2>${ps.length ? `<div class="card tbl-wrap"><table><tr><th>Date</th><th>Post</th><th class="num">Vues</th><th class="num">♥</th><th class="num">↻</th><th class="num">Eng.</th><th>Dernier relevé</th></tr>
       ${ps.map(p => { const u = post(p.id) ? tweetURL(post(p.id)) : ""; return `<tr><td class="small muted nowrap">${fmtDate(p.publishedAt, { dateStyle: "short", timeStyle: "short" })}</td><td>${u ? `<a href="${esc(u)}" target="_blank" rel="noopener">` : ""}${esc(p.text)}${u ? "</a>" : ""}</td><td class="num">${nOrNA(p.views)}</td><td class="num">${nOrNA(p.likes)}</td><td class="num">${nOrNA(p.retweets)}</td><td class="num">${pctOrNA(p.engagementPct)}</td><td class="small nowrap">${statFresh(p)}</td></tr>` }).join("")}</table></div>` : empty(I.chart, "Aucune publication sur cette période", "Changez de période ou de compte, ou publiez : les statistiques apparaîtront ici.")}`;
-  }).catch(e => { if (seq === statSeq && $("#statbody")) $("#statbody").innerHTML = `<p class="muted">Statistiques indisponibles : ${esc(e.message)}</p>` });
+    announce(`Statistiques chargées : ${t.posts} post${t.posts > 1 ? "s" : ""} publié${t.posts > 1 ? "s" : ""}, ${t.measured} mesuré${t.measured > 1 ? "s" : ""}`, "polite");
+  }).catch(e => {
+    if (seq === statSeq && $("#statbody")) {
+      $("#statbody").innerHTML = `<p class="muted">Statistiques indisponibles : ${esc(e.message)}</p>`;
+      announce(`Statistiques indisponibles : ${e.message}`, "assertive");
+    }
+  });
 }
 
 // ------------------------------------------------------------------ réglages
@@ -1289,7 +1302,7 @@ const actions = {
     if (route() === "queue") return render();
     render();
     const out = $("#gen-" + ctx);
-    if (out) out.innerHTML = `<h2>Tout juste écrits</h2>${ps.map(p => tweetCard(S.posts.find(x => x.id === p.id) || p, "edit")).join("")}`, vQueueBind();
+    if (out) { out.innerHTML = `<h2>Tout juste écrits</h2>${ps.map(p => tweetCard(S.posts.find(x => x.id === p.id) || p, "edit")).join("")}`; bindDraftEditors(out) }
   },
   async validate(b) { await doValidate(b, {}) },
   async now(b) { if (confirm("Publier ce post sur X dans la minute ?")) await doValidate(b, { now: true }) },
@@ -1337,6 +1350,7 @@ const actions = {
     await pushEdit(id);
     const r = await run(b, () => api(`/api/posts/${id}/hooks`, {}), null, { wait: "Accroches…", noReload: true });
     out.innerHTML = r.hooks.length ? `<div class="small muted">Choisissez une première ligne, ou aucune (rien ne change sans « Appliquer ») :</div>${r.hooks.map(h => `<div class="row mt-4"><span class="fx-1">${esc(h)}</span><button class="btn sm" data-act="li-hook-apply" data-id="${esc(id)}" data-hook="${esc(h)}">Appliquer</button></div>`).join("")}` : `<div class="small muted">Aucune accroche proposée.</div>`;
+    announce(r.hooks.length ? `${r.hooks.length} accroche${r.hooks.length > 1 ? "s" : ""} proposée${r.hooks.length > 1 ? "s" : ""}` : "Aucune accroche proposée.", "polite");
   },
   async "li-hook-apply"(b) { await run(b, () => api(`/api/posts/${b.dataset.id}/hooks/apply`, { hook: b.dataset.hook }), "Accroche appliquée : contrôle anti-tics à relancer") },
   async "li-humanize"(b) {
@@ -1347,6 +1361,7 @@ const actions = {
       ${r.changes.length ? `<ul class="small tics">${r.changes.map(c => `<li>${esc(c)}</li>`).join("")}</ul>` : `<div class="small muted">Aucun changement proposé.</div>`}
       <div class="row mt-6"><span class="spacer"></span><button class="btn sm primary" data-act="li-humanize-apply" data-id="${esc(id)}">Appliquer cette version</button></div>`;
     out.dataset.text = r.text;
+    announce(r.changes.length ? `Version humanisée proposée (${r.changes.length} changement${r.changes.length > 1 ? "s" : ""})` : "Version humanisée prête : aucun changement proposé.", "polite");
   },
   async "li-humanize-apply"(b) {
     const text = b.closest("[data-li-out]").dataset.text;
@@ -1358,12 +1373,16 @@ const actions = {
     const r = await run(b, () => api(`/api/posts/${id}/audit`, {}), null, { wait: "Audit…", noReload: true });
     out.innerHTML = `<div class="small muted">Audit (informatif, ne bloque rien) · ${r.chars} caractères, accroche de ${r.hookChars}</div>${ticsHTML(r.tics)}
       ${r.suggestions.length ? `<ul class="small tics">${r.suggestions.map(x => `<li><b>${esc(x.area)}</b> : ${esc(x.advice)}</li>`).join("")}</ul>` : `<div class="small muted">Pas de suggestion.</div>`}`;
+    const tn = (r.tics || []).length, sn = (r.suggestions || []).length;
+    announce(`Audit terminé : ${r.chars} caractères, ${tn} tic${tn > 1 ? "s" : ""}, ${sn} suggestion${sn > 1 ? "s" : ""}`, "polite");
   },
   async "li-tics"(b) {
     const id = b.dataset.id, out = $(`[data-li-out="${id}"]`);
     await pushEdit(id);
     const r = await run(b, () => api(`/api/posts/${id}/tics`, {}), null, { noReload: true });
     out.innerHTML = ticsHTML(r.tics);
+    const tn = (r.tics || []).length;
+    announce(tn ? `Contrôle anti-tics terminé : ${tn} tic${tn > 1 ? "s" : ""} repéré${tn > 1 ? "s" : ""}` : "Contrôle anti-tics terminé : aucun tic repéré.", "polite");
   },
   async "media-alt"(b) {
     const id = b.dataset.id, alt = $(`[data-alt="${id}"]`).value.trim();
@@ -1446,6 +1465,7 @@ const actions = {
   async "ai-test"(b) {
     const r = await run(b, () => api("/api/ai/test", { provider: S.ai.provider, model: $("#model").value }), null, { wait: "Test…", noReload: true });
     $("#ai-out").innerHTML = aiTestResult(r);
+    announceAiTest(r);
   },
   async "ai-save"(b) { await run(b, () => api("/api/ai/select", { provider: S.ai.provider, model: $("#model").value, effort: $("#effort")?.value || "" }), `IA : ${providerName(S.ai.provider)}`) },
   async "acc-toggle"(b) { b.closest(".card").querySelector(".acc-body").classList.toggle("hidden") },
@@ -1536,9 +1556,13 @@ function sourcesCommon() {
 
 // charge l'état des sources puis complète l'affichage des réglages
 async function loadSources() {
-  try { SRC = await api("/api/sources") } catch { return }
+  try { SRC = await api("/api/sources") } catch (e) {
+    if ($$("[data-src-status]").length) announce(`État des sources indisponible : ${e.message}`, "assertive");
+    return;
+  }
+  const seen = new Set(), errs = [], summaries = [];
   $$("[data-src-status]").forEach(el => {
-    const x = SRC.accounts?.[el.dataset.srcStatus];
+    const name = el.dataset.srcStatus, x = SRC.accounts?.[name];
     if (!x) return;
     const parts = [];
     if (x.changelogAt) parts.push(`changelog relevé ${rel(x.changelogAt)}`);
@@ -1546,7 +1570,15 @@ async function loadSources() {
     if (x.redditAt) parts.push(`Reddit relevé ${rel(x.redditAt)}`);
     if (x.newsCount) parts.push(`${x.newsCount} actualité(s) aujourd'hui`);
     el.innerHTML = esc(parts.join(" · ")) + (x.lastError ? ` <span class="txt-bad">${esc(x.lastError)}</span>` : "") + (x.redditError ? ` <span class="txt-bad">Reddit : ${esc(x.redditError)}</span>` : "");
+    if (!seen.has(name)) {
+      seen.add(name);
+      if (x.lastError) errs.push(x.lastError);
+      if (x.redditError) errs.push(`Reddit : ${x.redditError}`);
+      if (parts.length) summaries.push(parts.join(", "));
+    }
   });
+  if (errs.length) announce(`Erreur de relevé des sources : ${errs.join(" · ")}`, "assertive");
+  else if (summaries.length) announce(`État des sources chargé : ${summaries[0]}`, "polite");
   const d = SRC.defaults || {};
   $$("[data-srcg]").forEach(i => { if (!i.placeholder && d[i.dataset.srcg] != null) i.placeholder = d[i.dataset.srcg] });
 }
@@ -1577,7 +1609,37 @@ Object.assign(actions, {
 
 function autosize(ta) { ta.style.height = "auto"; ta.style.height = ta.scrollHeight + 4 + "px" }
 
-function vQueueBind() { if (route() !== "queue") { const v = $("#view"); $$("[data-edit]", v).forEach(ta => { autosize(ta); ta.oninput = () => { edits[ta.dataset.edit] = ta.value; autosize(ta) } }) } }
+function bindDraftEditors(root = $("#view")) {
+  if (!root) return;
+  $$("[data-edit]", root).forEach(ta => {
+    const id = ta.dataset.edit, p = S.posts.find(x => x.id === id);
+    const max = p ? maxLen(p.account) : 0;
+    let wasOver = max ? len(ta.value) > max : false;
+    autosize(ta);
+    ta.oninput = () => {
+      edits[id] = ta.value;
+      autosize(ta);
+      const c = $(`[data-cnt="${id}"]`, root);
+      if (!c || !max) return;
+      const n = len(ta.value), over = n > max;
+      c.textContent = cntText(n, max);
+      c.classList.toggle("over", over);
+      if (c.previousElementSibling) c.previousElementSibling.outerHTML = ring(n, max);
+      if (over) {
+        ta.setAttribute("aria-invalid", "true");
+        if (c.id) ta.setAttribute("aria-describedby", c.id);
+      } else {
+        ta.removeAttribute("aria-invalid");
+        ta.removeAttribute("aria-describedby");
+      }
+      if (over !== wasOver) {
+        wasOver = over;
+        if (over) announce(`Limite dépassée : ${n} sur ${max} caractères`, "assertive");
+        else announce(`Limite respectée : ${n} sur ${max} caractères`, "polite");
+      }
+    };
+  });
+}
 
 async function doValidate(b, extra) {
   let by = who() || $("#who")?.value.trim();
@@ -1608,6 +1670,11 @@ async function mkReply(b, quote) {
 function aiTestResult(r) {
   return r.ok ? `<div class="sample"><div class="row small muted mb-6">${I.check.replace("<svg", '<svg class="ico-14-ok"')} ${esc(providerName(r.provider))} répond en ${(r.ms / 1000).toFixed(1)} s</div>« ${esc(r.sample)} »</div>`
     : `<div class="tw-err mt-12">${esc(r.error)}</div>`;
+}
+function announceAiTest(r) {
+  if (!r) return;
+  if (r.ok) announce(`${providerName(r.provider)} répond en ${(r.ms / 1000).toFixed(1)} s`, "polite");
+  else announce(`Échec du test IA : ${r.error}`, "assertive");
 }
 
 async function dropMedia(id, file) {
@@ -1815,6 +1882,7 @@ const wizard = {
       const w = wizard.w;
       w.test = await run(b, () => api("/api/ai/test", { provider: w.provider, model: w.model }), null, { wait: "L'IA écrit…", noReload: true });
       wizard.render();
+      announceAiTest(w.test);
     },
     "ob-method": b => { wizard.readStep(); wizard.w.method = b.dataset.m; wizard.render() },
     "ob-connect": async b => {
@@ -1917,7 +1985,7 @@ function vReddit(v) {
     ${a ? `<h2>Réglages Reddit</h2>${sourcesBox(a)}` : ""}`;
   const sel = $("#rd-acc", v);
   if (sel) sel.onchange = e => { store.set("rdAcc", e.target.value); render(); }; // tout l'écran suit : listes, réglages, compteur
-  vQueueBind();
+  bindDraftEditors(v);
   setTimeout(loadSources, 0);
   if (!RDT) api("/api/reddit").then(r => { RDT = r; if (route() === "reddit" && !dirty) render() }).catch(() => {});
 }
@@ -1967,7 +2035,7 @@ function vReplies(v) {
   $("#rp-acc", v).onchange = e => store.set("liReplyAcc", e.target.value);
   $$("#rp-mode button", v).forEach(b => b.onclick = () => { store.set("rmode", b.dataset.m); render() });
   $$("#rf button", v).forEach(b => b.onclick = () => { store.set("rf", b.dataset.f); render() });
-  vQueueBind();
+  bindDraftEditors(v);
 }
 
 function vInbox(v) {
@@ -2032,7 +2100,7 @@ function vComments(v) {
       <div class="row mt-12"><span class="spacer"></span><button class="btn primary" data-act="cprompt-save">Enregistrer</button></div></div>`;
   $("#who", v).oninput = e => store.set("who", e.target.value.trim());
   $$("#cf button", v).forEach(b => b.onclick = () => { store.set("cf", b.dataset.f); render() });
-  vQueueBind();
+  bindDraftEditors(v);
 }
 
 function painRow(p = {}) {
