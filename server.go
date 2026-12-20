@@ -632,7 +632,7 @@ func reply(w http.ResponseWriter, data any, err error) {
 	_ = json.NewEncoder(w).Encode(e)
 }
 
-var agentxNameRe = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,40}$`)
+var agentxNameRe = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,39}$`)
 
 // AgentxConnect enregistre une session X dans agentx (cookies passés par
 // l'environnement, jamais en argument) puis renvoie le compte connecté.

@@ -561,7 +561,7 @@ esac
 		t.Fatalf("id=%q err=%v", id, err)
 	}
 	args, _ := os.ReadFile(logf)
-	if got := strings.TrimSpace(string(args)); got != "-a\nperso\nreply\n42\n--salut à tous" {
+	if got := strings.TrimSpace(string(args)); got != "-a\nperso\nreply\n--\n42\n--salut à tous" {
 		t.Fatalf("arguments passés à agentx :\n%s", got)
 	}
 	me, err := be.Me(context.Background())

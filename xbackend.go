@@ -18,6 +18,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -167,9 +168,24 @@ func (b *agentxBackend) run(ctx context.Context, out any, args ...string) error 
 	return b.runEnv(ctx, out, nil, args...)
 }
 
+var (
+	tweetIDRe = regexp.MustCompile(`^[0-9]{1,30}$`)
+	xHandleRe = regexp.MustCompile(`^[A-Za-z0-9_]{1,15}$`)
+)
+
+func validTweetID(id string) bool {
+	return tweetIDRe.MatchString(id)
+}
+
 func (b *agentxBackend) runEnv(ctx context.Context, out any, env []string, args ...string) error {
+	if len(args) == 0 {
+		return errors.New("agentx : sous-commande manquante")
+	}
 	sub := args[0]
 	if b.account != "" {
+		if !agentxNameRe.MatchString(b.account) {
+			return fmt.Errorf("nom de session agentx %q invalide", b.account)
+		}
 		args = append([]string{"-a", b.account}, args...)
 	}
 	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
@@ -214,18 +230,37 @@ func (b *agentxBackend) runEnv(ctx context.Context, out any, env []string, args 
 }
 
 func (b *agentxBackend) Post(ctx context.Context, r PostRequest) (string, error) {
-	var args []string
+	if strings.TrimSpace(r.Text) == "" || strings.ContainsRune(r.Text, '\x00') {
+		return "", errors.New("texte du post vide ou invalide")
+	}
+	if r.ReplyTo != "" && !validTweetID(r.ReplyTo) {
+		return "", fmt.Errorf("identifiant de post cible invalide : %q", r.ReplyTo)
+	}
+	if r.QuoteOf != "" && !validTweetID(r.QuoteOf) {
+		return "", fmt.Errorf("identifiant de post cité invalide : %q", r.QuoteOf)
+	}
+	if r.MediaPath != "" && (strings.HasPrefix(r.MediaPath, "-") || strings.ContainsRune(r.MediaPath, '\x00')) {
+		return "", fmt.Errorf("chemin média invalide : %q", r.MediaPath)
+	}
+	var sub string
+	var pos []string
 	switch {
 	case r.ReplyTo != "":
-		args = []string{"reply", r.ReplyTo, r.Text}
+		sub = "reply"
+		pos = []string{r.ReplyTo, r.Text}
 	case r.QuoteOf != "":
-		args = []string{"quote", r.QuoteOf, r.Text}
+		sub = "quote"
+		pos = []string{r.QuoteOf, r.Text}
 	default:
-		args = []string{"post", r.Text}
+		sub = "post"
+		pos = []string{r.Text}
 	}
+	args := []string{sub}
 	if r.MediaPath != "" {
 		args = append(args, "--media", r.MediaPath)
 	}
+	args = append(args, "--")
+	args = append(args, pos...)
 	var t Tweet
 	if err := b.run(ctx, &t, args...); err != nil {
 		return "", err
@@ -245,13 +280,20 @@ func (b *agentxBackend) Me(ctx context.Context) (*Profile, error) {
 }
 
 func (b *agentxBackend) Search(ctx context.Context, q string, n int) ([]Tweet, error) {
+	if strings.TrimSpace(q) == "" || strings.ContainsRune(q, '\x00') {
+		return nil, errors.New("requête de recherche vide ou invalide")
+	}
 	var ts []Tweet
-	return ts, b.run(ctx, &ts, "search", "--type", "Latest", "-n", fmt.Sprint(n), q)
+	return ts, b.run(ctx, &ts, "search", "--type", "Latest", "-n", fmt.Sprint(n), "--", q)
 }
 
 func (b *agentxBackend) UserPosts(ctx context.Context, handle string, n int) ([]Tweet, error) {
+	h := strings.TrimPrefix(strings.TrimSpace(handle), "@")
+	if !xHandleRe.MatchString(h) {
+		return nil, fmt.Errorf("nom d'utilisateur X %q invalide", handle)
+	}
 	var ts []Tweet
-	return ts, b.run(ctx, &ts, "posts", strings.TrimPrefix(handle, "@"), "-n", fmt.Sprint(n))
+	return ts, b.run(ctx, &ts, "posts", "-n", fmt.Sprint(n), "--", h)
 }
 
 func (b *agentxBackend) Bookmarks(ctx context.Context, n int) ([]Tweet, error) {
@@ -260,8 +302,11 @@ func (b *agentxBackend) Bookmarks(ctx context.Context, n int) ([]Tweet, error) {
 }
 
 func (b *agentxBackend) Tweet(ctx context.Context, id string) (*Tweet, error) {
+	if !validTweetID(id) {
+		return nil, fmt.Errorf("identifiant de post invalide : %q", id)
+	}
 	var t Tweet
-	if err := b.run(ctx, &t, "tweet", id); err != nil {
+	if err := b.run(ctx, &t, "tweet", "--", id); err != nil {
 		return nil, err
 	}
 	return &t, nil
@@ -526,7 +571,7 @@ func (manualBackend) Tweet(_ context.Context, id string) (*Tweet, error) {
 	return nil, errors.New("LinkedIn : lecture indisponible")
 }
 
-// parseTweetID accepte un identifiant ou une URL x.com/twitter.com.
+// parseTweetID accepte un identifiant numérique ou une URL x.com/twitter.com.
 func parseTweetID(s string) string {
 	s = strings.TrimSpace(s)
 	if i := strings.Index(s, "/status/"); i >= 0 {
@@ -534,6 +579,9 @@ func parseTweetID(s string) string {
 		if j := strings.IndexAny(s, "/?#"); j >= 0 {
 			s = s[:j]
 		}
+	}
+	if !tweetIDRe.MatchString(s) {
+		return ""
 	}
 	return s
 }

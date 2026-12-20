@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -327,7 +328,7 @@ func TestAgentxBackendLecture(t *testing.T) {
 	if err != nil || len(ts) != 1 || ts[0].ID != "5" || !ts[0].Metrics.ViewsKnown {
 		t.Fatalf("UserPosts : %+v %v", ts, err)
 	}
-	if args, _ := os.ReadFile(argsFile); strings.TrimSpace(string(args)) != "-a acc posts bob -n 7" {
+	if args, _ := os.ReadFile(argsFile); strings.TrimSpace(string(args)) != "-a acc posts -n 7 -- bob" {
 		t.Fatalf("arguments : %q", args)
 	}
 	if ts, err = b.Search(ctx, "q", 3); err != nil || len(ts) != 1 {
@@ -345,7 +346,7 @@ func TestAgentxBackendTweetEtErreur(t *testing.T) {
 	if err != nil || tw.ID != "88" {
 		t.Fatalf("Tweet : %+v %v", tw, err)
 	}
-	if args, _ := os.ReadFile(argsFile); strings.TrimSpace(string(args)) != "tweet 88" {
+	if args, _ := os.ReadFile(argsFile); strings.TrimSpace(string(args)) != "tweet -- 88" {
 		t.Fatalf("arguments : %q", args)
 	}
 
@@ -356,5 +357,254 @@ func TestAgentxBackendTweetEtErreur(t *testing.T) {
 	}
 	if _, err = b.UserPosts(context.Background(), "x", 1); err == nil {
 		t.Fatal("erreur attendue pour UserPosts")
+	}
+}
+
+// fauxAgentxArgs consigne chaque argument sur une ligne (ou rien si jamais appelé).
+func fauxAgentxArgs(t *testing.T, stdout string) (bin, argsFile string) {
+	t.Helper()
+	dir := t.TempDir()
+	bin = filepath.Join(dir, "agentx")
+	argsFile = filepath.Join(dir, "args")
+	script := "#!/bin/sh\nprintf '[%s] ' \"$@\" >> '" + argsFile + "'\nprintf '\\n' >> '" + argsFile + "'\ncat <<'EOF'\n" + stdout + "\nEOF\n"
+	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return bin, argsFile
+}
+
+func TestAgentxArgInjectionBlocked(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("runEnv rejects invalid account names before exec", func(t *testing.T) {
+		bin, argsFile := fauxAgentxArgs(t, `{"ok":true,"data":{}}`)
+		for _, acct := range []string{"-a", "--marker-acct", "_leading", "bad space", "bad/slash", strings.Repeat("a", 41)} {
+			b := &agentxBackend{bin: bin, account: acct}
+			if _, err := b.Me(ctx); err == nil {
+				t.Errorf("runEnv(%q) : erreur attendue", acct)
+			}
+		}
+		if _, err := os.Stat(argsFile); !os.IsNotExist(err) {
+			t.Fatalf("agentx ne doit jamais être exécuté pour un compte invalide")
+		}
+	})
+
+	t.Run("AgentxConnect rejects leading hyphen and underscore", func(t *testing.T) {
+		bin, argsFile := fauxAgentxArgs(t, `{"ok":true,"data":{"screenName":"moi"}}`)
+		t.Setenv("AGENTX_BIN", bin)
+		tok := strings.Repeat("a", 25)
+		for _, name := range []string{"-acct", "--marker-acct", "_acct", "", "a b"} {
+			if _, err := AgentxConnect(ctx, name, tok, tok); err == nil {
+				t.Errorf("AgentxConnect(%q) : erreur attendue", name)
+			}
+		}
+		if _, err := os.Stat(argsFile); !os.IsNotExist(err) {
+			t.Fatalf("agentx ne doit pas être exécuté")
+		}
+	})
+
+	t.Run("Tweet and Replies reject non-numeric IDs and use --", func(t *testing.T) {
+		bin, argsFile := fauxAgentxArgs(t, `{"ok":true,"data":{"id":"123","text":"ok"}}`)
+		b := &agentxBackend{bin: bin, account: "clean"}
+		for _, bad := range []string{"", "--marker-flag", "-n", "123abc", "123/456", strings.Repeat("9", 31)} {
+			if _, err := b.Tweet(ctx, bad); err == nil {
+				t.Errorf("Tweet(%q) : erreur attendue", bad)
+			}
+			if _, err := b.Replies(ctx, bad, 10); err == nil {
+				t.Errorf("Replies(%q) : erreur attendue", bad)
+			}
+		}
+		if _, err := os.Stat(argsFile); !os.IsNotExist(err) {
+			t.Fatalf("agentx ne doit pas être exécuté pour des IDs invalides")
+		}
+		if _, err := b.Tweet(ctx, "123456"); err != nil {
+			t.Fatalf("Tweet valide : %v", err)
+		}
+		got, _ := os.ReadFile(argsFile)
+		if strings.TrimSpace(string(got)) != "[-a] [clean] [tweet] [--] [123456]" {
+			t.Fatalf("Tweet args = %q", string(got))
+		}
+
+		bin2, argsFile2 := fauxAgentxArgs(t, `{"ok":true,"data":[{"id":"124","text":"r"}]}`)
+		b2 := &agentxBackend{bin: bin2, account: "clean"}
+		if _, err := b2.Replies(ctx, "123456", 10); err != nil {
+			t.Fatalf("Replies valide : %v", err)
+		}
+		got2, _ := os.ReadFile(argsFile2)
+		if strings.TrimSpace(string(got2)) != "[-a] [clean] [thread] [--] [123456]" {
+			t.Fatalf("Replies args = %q", string(got2))
+		}
+	})
+
+	t.Run("UserPosts rejects invalid handles and places -n before --", func(t *testing.T) {
+		bin, argsFile := fauxAgentxArgs(t, `{"ok":true,"data":[]}`)
+		b := &agentxBackend{bin: bin, account: "clean"}
+		for _, bad := range []string{"", "@", "-user", "--flag", "bad-handle", "too_long_handle_12345", "a b"} {
+			if _, err := b.UserPosts(ctx, bad, 10); err == nil {
+				t.Errorf("UserPosts(%q) : erreur attendue", bad)
+			}
+		}
+		if _, err := os.Stat(argsFile); !os.IsNotExist(err) {
+			t.Fatalf("agentx ne doit pas être exécuté pour des handles invalides")
+		}
+		if _, err := b.UserPosts(ctx, "@valid_user1", 15); err != nil {
+			t.Fatalf("UserPosts valide : %v", err)
+		}
+		got, _ := os.ReadFile(argsFile)
+		if strings.TrimSpace(string(got)) != "[-a] [clean] [posts] [-n] [15] [--] [valid_user1]" {
+			t.Fatalf("UserPosts args = %q", string(got))
+		}
+	})
+
+	t.Run("Search allows leading-hyphen queries after -- and rejects empty/NUL", func(t *testing.T) {
+		bin, argsFile := fauxAgentxArgs(t, `{"ok":true,"data":[]}`)
+		b := &agentxBackend{bin: bin, account: "clean"}
+		for _, bad := range []string{"", "   ", "foo\x00bar"} {
+			if _, err := b.Search(ctx, bad, 20); err == nil {
+				t.Errorf("Search(%q) : erreur attendue", bad)
+			}
+		}
+		if _, err := os.Stat(argsFile); !os.IsNotExist(err) {
+			t.Fatalf("agentx ne doit pas être exécuté pour une requête vide/NUL")
+		}
+		if _, err := b.Search(ctx, "-is:retweet --marker-query", 20); err != nil {
+			t.Fatalf("Search avec tiret : %v", err)
+		}
+		got, _ := os.ReadFile(argsFile)
+		if strings.TrimSpace(string(got)) != "[-a] [clean] [search] [--type] [Latest] [-n] [20] [--] [-is:retweet --marker-query]" {
+			t.Fatalf("Search args = %q", string(got))
+		}
+	})
+
+	t.Run("Post validates inputs and places --media before --", func(t *testing.T) {
+		bin, argsFile := fauxAgentxArgs(t, `{"ok":true,"data":{"id":"999","text":"ok"}}`)
+		b := &agentxBackend{bin: bin, account: "clean"}
+		badReqs := []PostRequest{
+			{Text: ""},
+			{Text: "   "},
+			{Text: "bad\x00text"},
+			{Text: "ok", ReplyTo: "--flag"},
+			{Text: "ok", QuoteOf: "-q"},
+			{Text: "ok", MediaPath: "-evil.png"},
+			{Text: "ok", MediaPath: "/tmp/a\x00.png"},
+		}
+		for _, r := range badReqs {
+			if _, err := b.Post(ctx, r); err == nil {
+				t.Errorf("Post(%+v) : erreur attendue", r)
+			}
+		}
+		if _, err := os.Stat(argsFile); !os.IsNotExist(err) {
+			t.Fatalf("agentx ne doit pas être exécuté pour des posts invalides")
+		}
+
+		// Plain post with leading-hyphen text and media
+		if _, err := b.Post(ctx, PostRequest{Text: "--leading-text", MediaPath: "/tmp/img.png"}); err != nil {
+			t.Fatalf("Post valide : %v", err)
+		}
+		// Quote with media
+		if _, err := b.Post(ctx, PostRequest{Text: "-quoted", QuoteOf: "555", MediaPath: "/tmp/q.png"}); err != nil {
+			t.Fatalf("Quote valide : %v", err)
+		}
+		// Reply without media
+		if _, err := b.Post(ctx, PostRequest{Text: "-reply", ReplyTo: "777"}); err != nil {
+			t.Fatalf("Reply valide : %v", err)
+		}
+		got, _ := os.ReadFile(argsFile)
+		lines := strings.Split(strings.TrimSpace(string(got)), "\n")
+		want := []string{
+			"[-a] [clean] [post] [--media] [/tmp/img.png] [--] [--leading-text]",
+			"[-a] [clean] [quote] [--media] [/tmp/q.png] [--] [555] [-quoted]",
+			"[-a] [clean] [reply] [--] [777] [-reply]",
+		}
+		if len(lines) != len(want) {
+			t.Fatalf("got %d lines: %q", len(lines), string(got))
+		}
+		for i := range want {
+			if strings.TrimSpace(lines[i]) != want[i] {
+				t.Errorf("line %d = %q, want %q", i, strings.TrimSpace(lines[i]), want[i])
+			}
+		}
+	})
+
+	t.Run("parseTweetID rejects non-numeric values", func(t *testing.T) {
+		for _, bad := range []string{"", "--marker-flag", "abc", "https://x.com/u/status/--flag", "https://x.com/u/status/123abc"} {
+			if got := parseTweetID(bad); got != "" {
+				t.Errorf("parseTweetID(%q) = %q, attendu vide", bad, got)
+			}
+		}
+		for in, want := range map[string]string{
+			"1234567890":                              "1234567890",
+			"https://x.com/u/status/999?s=20":         "999",
+			"https://twitter.com/u/status/42/photo/1": "42",
+		} {
+			if got := parseTweetID(in); got != want {
+				t.Errorf("parseTweetID(%q) = %q, attendu %q", in, got, want)
+			}
+		}
+	})
+}
+
+func TestAPIAgentxArgInjection(t *testing.T) {
+	bin, argsFile := fauxAgentxArgs(t, `{"ok":true,"data":[]}`)
+	t.Setenv("AGENTX_BIN", bin)
+
+	dir := t.TempDir()
+	store, err := OpenStore(filepath.Join(dir, "data.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := NewStudio(store)
+	srv := httptest.NewServer(buildHandler(st, ServeOptions{NoAuth: true}))
+	defer srv.Close()
+	c := srv.Client()
+
+	// 1. POST /api/accounts with leading-hyphen agentxAccount -> 400
+	if code, _ := call(t, c, "POST", srv.URL+"/api/accounts", `{"name":"testacc","backend":"agentx","agentxAccount":"--marker-acct"}`); code != 400 {
+		t.Fatalf("POST /api/accounts (--marker-acct) : HTTP %d, attendu 400", code)
+	}
+
+	// Create a clean agentx account
+	if code, m := call(t, c, "POST", srv.URL+"/api/accounts", `{"name":"cleanacc","backend":"agentx","agentxAccount":"clean"}`); code != 200 {
+		t.Fatalf("POST /api/accounts (clean) : HTTP %d %v", code, m)
+	}
+
+	// 2. POST /api/items, /api/reply, /api/write with non-numeric refs -> 400
+	if code, _ := call(t, c, "POST", srv.URL+"/api/items", `{"account":"cleanacc","ref":"--marker-flag"}`); code != 400 {
+		t.Fatalf("POST /api/items (--marker-flag) : HTTP %d, attendu 400", code)
+	}
+	if code, _ := call(t, c, "POST", srv.URL+"/api/reply", `{"account":"cleanacc","ref":"--marker-flag"}`); code != 400 {
+		t.Fatalf("POST /api/reply (--marker-flag) : HTTP %d, attendu 400", code)
+	}
+	if code, _ := call(t, c, "POST", srv.URL+"/api/write", `{"account":"cleanacc","text":"hello","replyTo":"--marker-flag"}`); code != 400 {
+		t.Fatalf("POST /api/write (replyTo) : HTTP %d, attendu 400", code)
+	}
+	if code, _ := call(t, c, "POST", srv.URL+"/api/write", `{"account":"cleanacc","text":"hello","quoteOf":"--marker-flag"}`); code != 400 {
+		t.Fatalf("POST /api/write (quoteOf) : HTTP %d, attendu 400", code)
+	}
+
+	// 3. POST /api/watch with leading-hyphen user handle -> 400
+	if code, _ := call(t, c, "POST", srv.URL+"/api/watch", `{"account":"cleanacc","kind":"user","value":"--marker-user"}`); code != 400 {
+		t.Fatalf("POST /api/watch (user --marker-user) : HTTP %d, attendu 400", code)
+	}
+
+	// None of the rejected requests should have invoked agentx
+	if _, err := os.Stat(argsFile); !os.IsNotExist(err) {
+		got, _ := os.ReadFile(argsFile)
+		t.Fatalf("agentx ne devrait pas avoir été appelé, logs: %q", string(got))
+	}
+
+	// 4. POST /api/watch with search query starting with -- is allowed and passed after --
+	if code, m := call(t, c, "POST", srv.URL+"/api/watch", `{"account":"cleanacc","kind":"search","value":"--marker-query"}`); code != 200 {
+		t.Fatalf("POST /api/watch (search) : HTTP %d %v", code, m)
+	}
+	if code, m := call(t, c, "POST", srv.URL+"/api/fetch", `{"account":"cleanacc"}`); code != 200 {
+		t.Fatalf("POST /api/fetch : HTTP %d %v", code, m)
+	}
+	got, err := os.ReadFile(argsFile)
+	if err != nil {
+		t.Fatalf("argsFile manquant : %v", err)
+	}
+	if want := "[-a] [clean] [search] [--type] [Latest] [-n] [20] [--] [--marker-query]"; strings.TrimSpace(string(got)) != want {
+		t.Fatalf("agentx args = %q, attendu %q", strings.TrimSpace(string(got)), want)
 	}
 }
