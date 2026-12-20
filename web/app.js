@@ -56,6 +56,7 @@ const I = {
   arrowR: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg>',
   arrowL: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5M11 6l-6 6 6 6"/></svg>',
   ext: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h6v6M10 14 21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg>',
+  more: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="5" cy="12" r="1.5" fill="currentColor"/><circle cx="12" cy="12" r="1.5" fill="currentColor"/><circle cx="19" cy="12" r="1.5" fill="currentColor"/></svg>',
 };
 
 // AGPL-3.0 : tout utilisateur du service doit pouvoir obtenir le code source.
@@ -301,8 +302,19 @@ function applyTheme() {
   const t = pref === "auto" ? (systemLight?.matches ? "light" : "dark") : pref;
   document.documentElement.dataset.theme = t;
   document.querySelector('meta[name="theme-color"]')?.setAttribute("content", t === "light" ? "#f3f5f1" : "#0b1015");
-  const b = document.querySelector('[data-act="theme"]');
-  if (b) { b.innerHTML = themeIcon(); b.title = `Thème : ${THEME_LABEL[pref]}`; b.setAttribute("aria-label", b.title) }
+  const title = `Thème : ${THEME_LABEL[pref]}`;
+  for (const b of $$('[data-act="theme"]')) {
+    b.title = title;
+    b.setAttribute("aria-label", title);
+    const ico = b.querySelector(".mnav-theme-ico");
+    if (ico) {
+      ico.innerHTML = themeIcon();
+      const lbl = b.querySelector(".mnav-theme-lbl");
+      if (lbl) lbl.textContent = title;
+    } else {
+      b.innerHTML = themeIcon();
+    }
+  }
 }
 systemLight?.addEventListener?.("change", () => { if (themePref() === "auto") applyTheme() });
 
@@ -357,7 +369,17 @@ const routesShown = () => ROUTES.filter(x => (x[0] !== "replies" || (S.accounts 
 const route = () => (location.hash.replace(/^#\/?/, "") || "home").split("/")[0];
 // titre d'onglet français propre à chaque vue : « Vue · XGrowth Studio »
 const pageTitle = (k) => { const x = ROUTES.find(y => y[0] === k); return (x ? x[1] : "Accueil") + " · XGrowth Studio" };
-window.addEventListener("hashchange", () => S && render());
+const MOBILE_PRIMARY = ["home", "queue", "compose", "calendar"];
+let mobileMenuOpen = false;
+function setMobileMenu(open, { restoreFocus = false } = {}) {
+  mobileMenuOpen = !!open;
+  const btn = $("#mnav-more-btn"), panel = $("#mnav-menu"), bd = $("#mnav-backdrop");
+  if (btn) btn.setAttribute("aria-expanded", mobileMenuOpen ? "true" : "false");
+  if (panel) panel.hidden = !mobileMenuOpen;
+  if (bd) bd.hidden = !mobileMenuOpen;
+  if (!mobileMenuOpen && restoreFocus) btn?.focus({ preventScroll: true });
+}
+window.addEventListener("hashchange", () => { mobileMenuOpen = false; if (S) render() });
 
 function counts() {
   const q = S.posts.filter(p => inCtx(p.account) && (p.status === "draft" || p.status === "failed") && !p.campaignId && !isHand(p)).length;
@@ -398,13 +420,18 @@ function render() {
   document.title = pageTitle(r);
   if (r !== "watch") watchBaseline = undefined;
   const prov = S.ai?.provider, pinfo = (P || []).find(p => p.id === prov);
+  const shown = routesShown();
+  const mPrimary = MOBILE_PRIMARY.map(k => shown.find(x => x[0] === k)).filter(Boolean);
+  const mOverflow = shown.filter(x => !MOBILE_PRIMARY.includes(x[0]));
+  const mOverflowCount = mOverflow.reduce((n, [k]) => n + (c[k] || 0), 0);
+  const mOverflowActive = mOverflow.some(([k]) => k === r);
   const navItem = ([k, l, ic], cls = "") => `<a href="#/${k}" class="${k === r ? "on" : ""} ${cls}"${k === r ? ' aria-current="page"' : ""}>${ic}<span>${l}</span>${c[k] ? `<span class="count">${c[k]}</span>` : ""}</a>`;
   $("#root").innerHTML = `<div class="app">
     <a class="skip" href="#/${esc(r)}" data-skip>Aller au contenu</a>
     <aside class="side">
       <div class="brand"><span class="mark">${I.logo}</span><span class="brandword">XGrowth<span class="brand-sub">STUDIO</span></span></div>
       ${S.accounts.length > 1 ? `<div class="ctxbox"><label for="ctx-acc">Compte</label>${ctxSelect(true)}</div>` : ""}
-      <nav class="nav">${routesShown().map(x => navItem(x)).join("")}</nav>
+      <nav class="nav" aria-label="Navigation principale">${shown.map(x => navItem(x)).join("")}</nav>
       <div class="grow"></div>
       <button class="aipill" data-go="settings">
         <span class="dot ${pinfo && !pinfo.available ? "off" : ""}"></span>
@@ -416,7 +443,12 @@ function render() {
       <div class="mtop"><span class="mark">${I.logo}</span><span class="brandword">XGrowth<span class="brand-sub">STUDIO</span></span><span class="spacer"></span>${S.accounts.length > 1 ? ctxSelect(true, "ctx-acc-m") : ""}<button class="btn ghost sm" data-go="settings">${esc(providerName(prov))}</button></div>
       <main class="main"><div class="wrap" id="view" tabindex="-1"></div></main>
     </div>
-    <nav class="mnav">${routesShown().filter(x => x[0] !== "published" && (x[0] !== "comments" || (S.campaigns || []).length)).map(([k, l, ic]) => `<a href="#/${k}" class="${k === r ? "on" : ""}"${k === r ? ' aria-current="page"' : ""}>${ic}<span>${l}</span>${c[k] ? `<span class="count">${c[k]}</span>` : ""}</a>`).join("")}</nav>
+    <nav class="mnav" aria-label="Navigation mobile">${mPrimary.map(([k, l, ic]) => `<a href="#/${k}" class="${k === r ? "on" : ""}"${k === r ? ' aria-current="page"' : ""}>${ic}<span>${l}</span>${c[k] ? `<span class="count">${c[k]}</span>` : ""}</a>`).join("")}<button type="button" id="mnav-more-btn" class="mnav-more${mOverflowActive ? " on" : ""}" data-act="mnav-toggle" aria-expanded="${mobileMenuOpen ? "true" : "false"}" aria-controls="mnav-menu">${I.more}<span>Plus</span>${mOverflowCount ? `<span class="count">${mOverflowCount}</span>` : ""}</button></nav>
+    <div id="mnav-backdrop" class="mnav-backdrop" data-act="mnav-close"${mobileMenuOpen ? "" : " hidden"}></div>
+    <div id="mnav-menu" class="mnav-panel" role="region" aria-label="Autres sections"${mobileMenuOpen ? "" : " hidden"}>
+      <nav class="mnav-links" aria-label="Autres sections">${mOverflow.map(([k, l, ic]) => `<a href="#/${k}" data-mnav-link class="${k === r ? "on" : ""}"${k === r ? ' aria-current="page"' : ""}>${ic}<span>${l}</span>${c[k] ? `<span class="count">${c[k]}</span>` : ""}</a>`).join("")}</nav>
+      <div class="mnav-foot"><button type="button" class="btn ghost sm" data-act="theme" title="Thème : ${THEME_LABEL[themePref()]}" aria-label="Thème : ${THEME_LABEL[themePref()]}"><span class="mnav-theme-ico">${themeIcon()}</span><span class="mnav-theme-lbl">Thème : ${THEME_LABEL[themePref()]}</span></button><a class="btn ghost sm" href="${SOURCE_URL}" target="_blank" rel="noopener" title="Code source (AGPL-3.0)">Code source</a><span class="spacer"></span><button type="button" class="btn ghost sm danger" data-act="logout" title="Se déconnecter" aria-label="Se déconnecter">${I.out}<span>Déconnexion</span></button></div>
+    </div>
   </div>`;
   const views = { home: vHome, queue: vQueue, compose: vCompose, calendar: vCalendar, watch: vWatch, published: vPublished, settings: vSettings, comments: vComments, inbox: vInbox, replies: vReplies, reddit: vReddit, control: vControl };
   (views[r] || vHome)($("#view"));
@@ -1280,7 +1312,9 @@ const actions = {
     const next = THEMES[(THEMES.indexOf(themePref()) + 1) % THEMES.length];
     store.set("theme", next); applyTheme(); toast(`Thème : ${THEME_LABEL[next]}`);
   },
-  async logout() { await api("/api/auth/logout", {}); S = null; boot() },
+  async logout() { mobileMenuOpen = false; await api("/api/auth/logout", {}); S = null; boot() },
+  "mnav-toggle"() { setMobileMenu(!mobileMenuOpen) },
+  "mnav-close"() { setMobileMenu(false, { restoreFocus: true }) },
   async generate(b) {
     const ctx = b.dataset.ctx, acc = $("#acc-" + ctx).value, topic = $("#brief-" + ctx).value, n = +store.get("n", 3), type = $("#type-" + ctx)?.value || "";
     const ps = await run(b, () => api("/api/draft", { account: acc, topic, n, type }), r => `${r.length} brouillon${r.length > 1 ? "s" : ""} prêt${r.length > 1 ? "s" : ""} à valider`, { wait: "Écriture…", noReload: true });
@@ -1634,7 +1668,27 @@ document.addEventListener("change", async e => {
   if (lf) { store.set("lineFilter", lf.value); render() }
 });
 
+document.addEventListener("keydown", e => {
+  if (e.key === "Escape" && mobileMenuOpen) {
+    e.preventDefault();
+    setMobileMenu(false, { restoreFocus: true });
+  }
+});
+
 document.addEventListener("click", async e => {
+  if (mobileMenuOpen) {
+    const mLink = e.target.closest("#mnav-menu a[data-mnav-link]");
+    if (mLink) {
+      const target = (mLink.getAttribute("href") || "").replace(/^#\/?/, "").split("/")[0];
+      setMobileMenu(false, { restoreFocus: target === route() });
+      return;
+    }
+    if (!e.target.closest("#mnav-menu, #mnav-more-btn")) {
+      const primaryLink = e.target.closest(".mnav a");
+      setMobileMenu(false, { restoreFocus: !primaryLink });
+      if (e.target.closest("[data-act='mnav-close']")) return;
+    }
+  }
   if (e.target.closest("[data-skip]")) { e.preventDefault(); $("#view")?.focus(); return }
   const go = e.target.closest("[data-go]");
   if (go) { location.hash = "#/" + go.dataset.go; return }
