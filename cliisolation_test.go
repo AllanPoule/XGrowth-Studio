@@ -271,3 +271,99 @@ func TestAuthCopyKeepsNewerSource(t *testing.T) {
 		t.Errorf("la source modifiée a été écrasée : %q", b)
 	}
 }
+
+func TestValidateModel(t *testing.T) {
+	valid := []string{
+		"",
+		"sonnet",
+		"claude-sonnet-4-5",
+		"claude-opus-4-5",
+		"gpt-5",
+		"o4-mini",
+		"gemini-2.5-pro",
+		"gemini-2.5-flash",
+		"models/gemini-2.5-pro",
+		"anthropic/claude-3.7-sonnet:thinking",
+		"claude-3-5-sonnet@20241022",
+		strings.Repeat("a", 128),
+	}
+	for _, m := range valid {
+		if err := validateModel(m); err != nil {
+			t.Errorf("validateModel(%q) a échoué : %v", m, err)
+		}
+	}
+
+	invalid := []string{
+		"-",
+		"-v",
+		"--version",
+		"--yolo",
+		"--dangerously-bypass-approvals-and-sandbox",
+		" gpt-5",
+		"gpt-5 ",
+		"gpt 5",
+		"gpt-5\n--yolo",
+		"gpt-5\t--version",
+		"gpt-5\x00",
+		"gpt-5;id",
+		".hidden",
+		"/etc/passwd",
+		strings.Repeat("a", 129),
+	}
+	for _, m := range invalid {
+		if err := validateModel(m); err == nil {
+			t.Errorf("validateModel(%q) aurait dû refuser ce nom de modèle", m)
+		}
+	}
+}
+
+func TestCLIArgsAndRunnersRejectInvalidModel(t *testing.T) {
+	badModels := []string{"--version", "--yolo", "gpt 5", "gemini\n--yolo", strings.Repeat("m", 129)}
+	for _, bad := range badModels {
+		if a := strings.Join(claudeArgs("SYS", bad, map[string]any{"type": "object"}), "\n"); strings.Contains(a, "--model") {
+			t.Errorf("claudeArgs ne doit pas inclure le modèle invalide %q :\n%s", bad, a)
+		}
+		if a := strings.Join(codexArgs(bad, "/w", "/s.json", "/l.json"), "\n"); strings.Contains(a, "\n-m\n") {
+			t.Errorf("codexArgs ne doit pas inclure le modèle invalide %q :\n%s", bad, a)
+		}
+		if a := strings.Join(geminiArgs(bad, "/p.toml"), "\n"); strings.Contains(a, "\n-m\n") {
+			t.Errorf("geminiArgs ne doit pas inclure le modèle invalide %q :\n%s", bad, a)
+		}
+	}
+
+	markerDir := t.TempDir()
+	for _, bin := range []string{"claude", "codex", "gemini"} {
+		marker := filepath.Join(markerDir, bin+".called")
+		fakeCLI(t, bin, "touch "+marker+"\necho '{}'\n")
+	}
+
+	runners := []struct {
+		name string
+		run  func(model string) error
+	}{
+		{"claude-code", func(m string) error {
+			var o DraftOut
+			return (&claudeCodeAI{model: m}).JSON(context.Background(), "SYS", "USER", draftSchema, &o)
+		}},
+		{"codex", func(m string) error {
+			var o DraftOut
+			return (&codexAI{model: m}).JSON(context.Background(), "SYS", "USER", draftSchema, &o)
+		}},
+		{"gemini", func(m string) error {
+			var o DraftOut
+			return (&geminiAI{model: m}).JSON(context.Background(), "SYS", "USER", draftSchema, &o)
+		}},
+	}
+	for _, r := range runners {
+		for _, bad := range badModels {
+			if err := r.run(bad); err == nil {
+				t.Errorf("%s : modèle invalide %q accepté", r.name, bad)
+			}
+		}
+	}
+	for _, bin := range []string{"claude", "codex", "gemini"} {
+		if _, err := os.Stat(filepath.Join(markerDir, bin+".called")); err == nil {
+			t.Errorf("le binaire %s ne doit jamais être lancé avec un modèle invalide", bin)
+		}
+	}
+}

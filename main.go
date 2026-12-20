@@ -599,7 +599,12 @@ func main() {
 	case "ai-test":
 		cfg := st.aiSettings()
 		if p := a.str("provider"); p != "" {
-			cfg.AIProvider, cfg.Model = p, a.str("model")
+			cfg.AIProvider, cfg.Model = p, strings.TrimSpace(a.str("model"))
+		} else if a.has("model") {
+			cfg.Model = strings.TrimSpace(a.str("model"))
+		}
+		if err := validateModel(cfg.Model); err != nil {
+			fail("invalid_input", err)
 		}
 		r := TestAI(ctx, cfg)
 		if !r.OK {

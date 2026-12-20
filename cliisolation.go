@@ -15,11 +15,27 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 )
+
+// modelNameRe : identifiant de modèle IA autorisé (aucun tiret initial, aucun espace ni caractère de contrôle).
+var modelNameRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,127}$`)
+
+// validateModel vérifie qu'un nom de modèle est vide (modèle par défaut du fournisseur) ou conforme à modelNameRe.
+func validateModel(model string) error {
+	if model == "" {
+		return nil
+	}
+	if !modelNameRe.MatchString(model) {
+		return fmt.Errorf("nom de modèle %q invalide", model)
+	}
+	return nil
+}
 
 // baseEnvAllow : variables transmises à toutes les CLI. Aucune ne porte de secret.
 var baseEnvAllow = []string{
@@ -70,7 +86,7 @@ func claudeArgs(system, model string, schema map[string]any) []string {
 	sch, _ := json.Marshal(schema)
 	args := []string{"-p", "--tools", "", "--strict-mcp-config", "--setting-sources", "", "--no-session-persistence",
 		"--output-format", "json", "--json-schema", string(sch), "--system-prompt", system}
-	if model != "" {
+	if model != "" && validateModel(model) == nil {
 		args = append(args, "--model", model)
 	}
 	return args
@@ -130,7 +146,7 @@ func codexArgs(model, cwd, schemaFile, lastFile string) []string {
 	for _, kv := range codexConfig {
 		args = append(args, "-c", kv[0]+"="+kv[1])
 	}
-	if model != "" {
+	if model != "" && validateModel(model) == nil {
 		args = append(args, "-m", model)
 	}
 	return append(args, "-")
@@ -170,7 +186,7 @@ func geminiSettings(authType string) []byte {
 
 func geminiArgs(model, adminPolicy string) []string {
 	args := []string{"--output-format", "json", "--approval-mode", "default", "--admin-policy", adminPolicy}
-	if model != "" {
+	if model != "" && validateModel(model) == nil {
 		args = append(args, "-m", model)
 	}
 	return append(args, "-p", "")

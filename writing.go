@@ -521,6 +521,9 @@ func normalizeWriting(a *Account) error {
 	if a.AIProvider != "" && !knownProvider(a.AIProvider) {
 		return fmt.Errorf("fournisseur d'IA %q inconnu", a.AIProvider)
 	}
+	if err := validateModel(a.AIModel); err != nil {
+		return err
+	}
 	var themes []string
 	for _, t := range a.Ideas.Themes {
 		themes = append(themes, SplitLines(t)...)

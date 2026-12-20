@@ -191,6 +191,13 @@ func buildHandler(st *Studio, opt ServeOptions) http.Handler {
 				return nil, err
 			}
 			cfg.AIProvider, cfg.Model = p, s(b, "model")
+		} else if m := s(b, "model"); m != "" {
+			if err := validateModel(m); err != nil {
+				return nil, err
+			}
+		}
+		if err := validateModel(cfg.Model); err != nil {
+			return nil, err
 		}
 		return TestAI(r.Context(), cfg), nil
 	})
@@ -199,8 +206,12 @@ func buildHandler(st *Studio, opt ServeOptions) http.Handler {
 		if err := providerOK(p); err != nil {
 			return nil, err
 		}
+		m := s(b, "model")
+		if err := validateModel(m); err != nil {
+			return nil, err
+		}
 		return nil, st.store.Update(func(d *Data) error {
-			d.Settings.AIProvider, d.Settings.Model = p, s(b, "model")
+			d.Settings.AIProvider, d.Settings.Model = p, m
 			if e := s(b, "effort"); e != "" {
 				d.Settings.Effort = e
 			}

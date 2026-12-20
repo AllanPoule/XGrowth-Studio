@@ -699,6 +699,10 @@ func normalizeTuning(a *Account) error {
 
 // NormalizeSettings valide les réglages d'IA communs.
 func NormalizeSettings(st *Settings) error {
+	st.Model = strings.TrimSpace(st.Model)
+	if err := validateModel(st.Model); err != nil {
+		return err
+	}
 	var rules []string
 	for _, r := range st.Rules {
 		rules = append(rules, SplitLines(r)...)
