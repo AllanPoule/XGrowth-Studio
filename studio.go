@@ -1352,19 +1352,44 @@ func hasLateMetrics(p *Post) bool {
 	return p.Metrics != nil && p.PublishedAt != nil && !p.Metrics.UpdatedAt.Before(p.PublishedAt.Add(perfMinAge))
 }
 
+func buildMetrics(t *Tweet, now time.Time) *Metrics {
+	m := &Metrics{
+		ViewsKnown: t.Metrics.ViewsKnown || t.Metrics.Views > 0,
+		Likes:      t.Metrics.Likes,
+		Retweets:   t.Metrics.Retweets,
+		Replies:    t.Metrics.Replies,
+		Quotes:     t.Metrics.Quotes,
+		Views:      t.Metrics.Views,
+		Bookmarks:  t.Metrics.Bookmarks,
+		UpdatedAt:  now,
+	}
+	if m.Views > 0 {
+		eng := m.Likes + m.Retweets + m.Replies + m.Quotes + m.Bookmarks
+		m.EngagementRate = float64(eng) / float64(m.Views) * 100
+	}
+	return m
+}
+
 // RefreshMetrics relève les statistiques des posts publiés depuis 14 jours. Un
 // post plus ancien qui n'a jamais reçu de mesure tardive est relevé une
 // dernière fois (rattrapage), au plus metricsCatchUpMax fois.
 func (s *Studio) RefreshMetrics(ctx context.Context, maxAge time.Duration) (int, error) {
 	d := s.store.Snapshot()
-	updated := 0
-	var lastErr error
+	type accountGroup struct {
+		account *Account
+		backend XBackend
+		posts   []*Post
+		catchUp []string
+	}
+	var groups []*accountGroup
+	byAccount := map[string]*accountGroup{}
+	now := s.now()
 	for _, p := range d.Posts {
 		if p.Status != StatusPublished || p.TweetID == "" || strings.HasPrefix(p.TweetID, "dry-") || p.PublishedAt == nil {
 			continue
 		}
 		catchUp := false
-		if s.now().Sub(*p.PublishedAt) > metricsWindow {
+		if now.Sub(*p.PublishedAt) > metricsWindow {
 			if hasLateMetrics(p) || p.MetricsCatchUps >= metricsCatchUpMax {
 				continue
 			}
@@ -1373,54 +1398,110 @@ func (s *Studio) RefreshMetrics(ctx context.Context, maxAge time.Duration) (int,
 			if maxAge > gap {
 				gap = maxAge
 			}
-			if !p.MetricsCatchUpAt.IsZero() && s.now().Sub(p.MetricsCatchUpAt) < gap {
+			if !p.MetricsCatchUpAt.IsZero() && now.Sub(p.MetricsCatchUpAt) < gap {
 				continue
 			}
 			catchUp = true
 		}
-		if p.Metrics != nil && s.now().Sub(p.Metrics.UpdatedAt) < maxAge {
+		if p.Metrics != nil && now.Sub(p.Metrics.UpdatedAt) < maxAge {
 			continue
 		}
 		a := d.Account(p.Account)
 		if a == nil || isLinkedIn(a) {
 			continue // LinkedIn : aucune mesure disponible (« indisponible », jamais 0)
 		}
-		be, err := s.backendFor(a)
-		if err != nil {
-			lastErr = err
-			continue
+		g := byAccount[a.Name]
+		if g == nil {
+			g = &accountGroup{account: a}
+			byAccount[a.Name] = g
+			groups = append(groups, g)
 		}
+		g.posts = append(g.posts, p)
 		if catchUp {
-			// la tentative est comptée avant l'appel : un échec ne relance pas
-			// le rattrapage à chaque passage.
-			id := p.ID
-			_ = s.store.Update(func(d *Data) error {
-				if x := d.Post(id); x != nil {
-					x.MetricsCatchUps++
-					x.MetricsCatchUpAt = s.now().UTC()
-				}
-				return nil
-			})
+			g.catchUp = append(g.catchUp, p.ID)
 		}
-		t, err := be.Tweet(ctx, p.TweetID)
+	}
+
+	var lastErr error
+	ready := make([]*accountGroup, 0, len(groups))
+	catchUpIDs := map[string]bool{}
+	for _, g := range groups {
+		be, err := s.backendFor(g.account)
 		if err != nil {
 			lastErr = err
 			continue
 		}
-		m := &Metrics{ViewsKnown: t.Metrics.ViewsKnown || t.Metrics.Views > 0, Likes: t.Metrics.Likes, Retweets: t.Metrics.Retweets, Replies: t.Metrics.Replies,
-			Quotes: t.Metrics.Quotes, Views: t.Metrics.Views, Bookmarks: t.Metrics.Bookmarks, UpdatedAt: s.now().UTC()}
-		if m.Views > 0 {
-			eng := m.Likes + m.Retweets + m.Replies + m.Quotes + m.Bookmarks
-			m.EngagementRate = float64(eng) / float64(m.Views) * 100
+		g.backend = be
+		ready = append(ready, g)
+		for _, id := range g.catchUp {
+			catchUpIDs[id] = true
 		}
-		id := p.ID
+	}
+
+	if len(catchUpIDs) > 0 {
+		// la tentative est comptée avant l'appel : un échec ne relance pas
+		// le rattrapage à chaque passage.
+		catchUpAt := s.now().UTC()
 		_ = s.store.Update(func(d *Data) error {
-			if x := d.Post(id); x != nil {
-				x.Metrics = m
+			for _, x := range d.Posts {
+				if catchUpIDs[x.ID] {
+					x.MetricsCatchUps++
+					x.MetricsCatchUpAt = catchUpAt
+				}
 			}
 			return nil
 		})
-		updated++
+	}
+
+	updates := map[string]*Metrics{}
+	updated := 0
+	for _, g := range ready {
+		if bf, ok := g.backend.(batchTweetFetcher); ok {
+			ids := make([]string, len(g.posts))
+			for i, p := range g.posts {
+				ids[i] = p.TweetID
+			}
+			tweets, err := bf.Tweets(ctx, ids)
+			if err != nil {
+				lastErr = err
+			}
+			fetchedAt := s.now().UTC()
+			for _, p := range g.posts {
+				t := tweets[p.TweetID]
+				if t == nil {
+					if err == nil {
+						lastErr = fmt.Errorf("tweet %s introuvable", p.TweetID)
+					}
+					continue
+				}
+				updates[p.ID] = buildMetrics(t, fetchedAt)
+				updated++
+			}
+			continue
+		}
+		for _, p := range g.posts {
+			t, err := g.backend.Tweet(ctx, p.TweetID)
+			if err != nil {
+				lastErr = err
+				continue
+			}
+			if t == nil {
+				continue
+			}
+			updates[p.ID] = buildMetrics(t, s.now().UTC())
+			updated++
+		}
+	}
+
+	if len(updates) > 0 {
+		_ = s.store.Update(func(d *Data) error {
+			for _, x := range d.Posts {
+				if m, ok := updates[x.ID]; ok {
+					x.Metrics = m
+				}
+			}
+			return nil
+		})
 	}
 	return updated, lastErr
 }

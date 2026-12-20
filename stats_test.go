@@ -4,8 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -352,4 +355,329 @@ func TestStatsEndpointValidatesFilters(t *testing.T) {
 			t.Errorf("%s : %d", q, st)
 		}
 	}
+}
+
+// countStoreSaves intercepte syncFile pour compter le nombre exact d'écritures
+// complètes du fichier d'état (Store.save). Non parallèle.
+func countStoreSaves(tb testing.TB, s *Store) *int {
+	tb.Helper()
+	orig := syncFile
+	tb.Cleanup(func() { syncFile = orig })
+	n := 0
+	tmp := s.path + ".tmp"
+	syncFile = func(f *os.File) error {
+		if f.Name() == tmp {
+			n++
+		}
+		return f.Sync()
+	}
+	return &n
+}
+
+func xapiBatchHandler(missing map[string]bool) func(*http.Request) (int, string) {
+	return func(r *http.Request) (int, string) {
+		if r.URL.Path == "/2/tweets" {
+			ids := strings.Split(r.URL.Query().Get("ids"), ",")
+			var data []map[string]any
+			var errs []map[string]any
+			for _, id := range ids {
+				if missing[id] {
+					errs = append(errs, map[string]any{
+						"resource_id": id,
+						"title":       "Not Found Error",
+						"detail":      "Could not find tweet with ids: [" + id + "].",
+					})
+					continue
+				}
+				data = append(data, map[string]any{
+					"id": id,
+					"public_metrics": map[string]any{
+						"like_count":       25,
+						"retweet_count":    5,
+						"reply_count":      3,
+						"quote_count":      2,
+						"impression_count": 1000,
+						"bookmark_count":   5,
+					},
+				})
+			}
+			body := map[string]any{"data": data}
+			if len(errs) > 0 {
+				body["errors"] = errs
+			}
+			raw, _ := json.Marshal(body)
+			return 200, string(raw)
+		}
+		// Fallback GET /2/tweets/{id} pour le benchmark baseline.
+		id := strings.TrimPrefix(r.URL.Path, "/2/tweets/")
+		raw, _ := json.Marshal(map[string]any{
+			"data": map[string]any{
+				"id": id,
+				"public_metrics": map[string]any{
+					"like_count":       25,
+					"retweet_count":    5,
+					"reply_count":      3,
+					"quote_count":      2,
+					"impression_count": 1000,
+					"bookmark_count":   5,
+				},
+			},
+		})
+		return 200, string(raw)
+	}
+}
+
+func TestRefreshMetricsBatchAndWriteCounts(t *testing.T) {
+	// 1. Aucun post éligible : 0 backendFor, 0 requête HTTP, 0 écriture Store.
+	e := newEnv(t)
+	backendCalls := 0
+	var httpReqs int
+	rt := rtFunc(func(r *http.Request) (*http.Response, error) {
+		httpReqs++
+		code, body := xapiBatchHandler(nil)(r)
+		return &http.Response{StatusCode: code, Body: io.NopCloser(strings.NewReader(body)), Header: http.Header{}, Request: r}, nil
+	})
+	e.st.backendFor = func(*Account) (XBackend, error) {
+		backendCalls++
+		return &xapiBackend{token: "tok", hc: &http.Client{Transport: rt}}, nil
+	}
+	saves := countStoreSaves(t, e.st.store)
+	n, err := e.st.RefreshMetrics(context.Background(), 0)
+	if err != nil || n != 0 || backendCalls != 0 || httpReqs != 0 || *saves != 0 {
+		t.Fatalf("aucun éligible : n=%d err=%v backend=%d http=%d saves=%d", n, err, backendCalls, httpReqs, *saves)
+	}
+
+	// 2. 50 posts récents : 1 backendFor, 1 requête GET /2/tweets, 1 écriture Store.
+	for i := 0; i < 50; i++ {
+		addPublished(t, e, fmt.Sprintf("r%02d", i), 2*24*time.Hour, nil, nil)
+	}
+	*saves = 0
+	n, err = e.st.RefreshMetrics(context.Background(), 0)
+	if err != nil || n != 50 {
+		t.Fatalf("50 récents : n=%d err=%v", n, err)
+	}
+	if backendCalls != 1 || httpReqs != 1 || *saves != 1 {
+		t.Fatalf("50 récents : backend=%d http=%d saves=%d (attendu 1, 1, 1)", backendCalls, httpReqs, *saves)
+	}
+	d := e.st.store.Snapshot()
+	if m := d.Post("r00").Metrics; m == nil || m.Views != 1000 || !m.ViewsKnown || m.Likes != 25 || m.EngagementRate != 4 {
+		t.Fatalf("métriques r00 inattendues : %+v", m)
+	}
+
+	// 3. 50 posts dont 5 en rattrapage (> 14j) : 1 backendFor, 1 requête HTTP, 2 écritures Store.
+	e2 := newEnv(t)
+	backendCalls = 0
+	httpReqs = 0
+	e2.st.backendFor = func(*Account) (XBackend, error) {
+		backendCalls++
+		return &xapiBackend{token: "tok", hc: &http.Client{Transport: rt}}, nil
+	}
+	for i := 0; i < 45; i++ {
+		addPublished(t, e2, fmt.Sprintf("c%02d", i), 3*24*time.Hour, nil, nil)
+	}
+	for i := 0; i < 5; i++ {
+		addPublished(t, e2, fmt.Sprintf("old%d", i), 20*24*time.Hour, nil, nil)
+	}
+	saves2 := countStoreSaves(t, e2.st.store)
+	n, err = e2.st.RefreshMetrics(context.Background(), 0)
+	if err != nil || n != 50 {
+		t.Fatalf("45+5 rattrapage : n=%d err=%v", n, err)
+	}
+	if backendCalls != 1 || httpReqs != 1 || *saves2 != 2 {
+		t.Fatalf("45+5 rattrapage : backend=%d http=%d saves=%d (attendu 1, 1, 2)", backendCalls, httpReqs, *saves2)
+	}
+	d2 := e2.st.store.Snapshot()
+	for i := 0; i < 5; i++ {
+		p := d2.Post(fmt.Sprintf("old%d", i))
+		if p.MetricsCatchUps != 1 || !hasLateMetrics(p) {
+			t.Fatalf("old%d : catchUps=%d metrics=%+v", i, p.MetricsCatchUps, p.Metrics)
+		}
+	}
+
+	// 4. Rattrapage uniquement avec échec réseau : 1 écriture pré-appel, 0 écriture post-appel.
+	e3 := newEnv(t)
+	failRT := rtFunc(func(r *http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: 503, Body: io.NopCloser(strings.NewReader(`{"title":"down"}`)), Header: http.Header{}, Request: r}, nil
+	})
+	e3.st.backendFor = func(*Account) (XBackend, error) {
+		return &xapiBackend{token: "tok", hc: &http.Client{Transport: failRT}}, nil
+	}
+	addPublished(t, e3, "oldfail", 25*24*time.Hour, nil, nil)
+	saves3 := countStoreSaves(t, e3.st.store)
+	n, err = e3.st.RefreshMetrics(context.Background(), 0)
+	if err == nil || n != 0 || *saves3 != 1 {
+		t.Fatalf("échec rattrapage : n=%d err=%v saves=%d (attendu 0, non-nil, 1)", n, err, *saves3)
+	}
+	if got := e3.st.store.Snapshot().Post("oldfail").MetricsCatchUps; got != 1 {
+		t.Fatalf("MetricsCatchUps = %d, attendu 1", got)
+	}
+}
+
+func TestRefreshMetricsMultiAccountPartialAndFallback(t *testing.T) {
+	e := newEnv(t)
+	_ = e.st.SaveAccount(&Account{Name: "broken", Handle: "@b", Backend: "xapi", Timezone: "UTC", Slots: []string{"09:00"}, DailyLimit: 1})
+	_ = e.st.SaveAccount(&Account{Name: "legacy", Handle: "@l", Backend: "agentx", Timezone: "UTC", Slots: []string{"09:00"}, DailyLimit: 1})
+
+	// main (xapi) : 3 posts, dont 1 supprimé dans errors
+	addPublished(t, e, "m1", 2*24*time.Hour, nil, nil)
+	addPublished(t, e, "m2", 2*24*time.Hour, nil, nil)
+	addPublished(t, e, "m3", 2*24*time.Hour, nil, nil)
+	// broken (backendFor en erreur) : 1 récent + 1 rattrapage
+	addPublished(t, e, "b1", 2*24*time.Hour, nil, func(p *Post) { p.Account = "broken" })
+	addPublished(t, e, "b2", 20*24*time.Hour, nil, func(p *Post) { p.Account = "broken" })
+	// legacy (fallback non-batch) : 4 posts
+	for i := 0; i < 4; i++ {
+		addPublished(t, e, fmt.Sprintf("l%d", i), 2*24*time.Hour, nil, func(p *Post) { p.Account = "legacy" })
+	}
+
+	var xapiReqs int
+	rt := rtFunc(func(r *http.Request) (*http.Response, error) {
+		xapiReqs++
+		code, body := xapiBatchHandler(map[string]bool{"77m2": true})(r)
+		return &http.Response{StatusCode: code, Body: io.NopCloser(strings.NewReader(body)), Header: http.Header{}, Request: r}, nil
+	})
+	fallback := &countingX{}
+	backendCalls := map[string]int{}
+	e.st.backendFor = func(a *Account) (XBackend, error) {
+		backendCalls[a.Name]++
+		switch a.Name {
+		case "main":
+			return &xapiBackend{token: "tok", hc: &http.Client{Transport: rt}}, nil
+		case "broken":
+			return nil, errors.New("jeton absent")
+		case "legacy":
+			return fallback, nil
+		}
+		return nil, errors.New("inconnu")
+	}
+
+	saves := countStoreSaves(t, e.st.store)
+	n, err := e.st.RefreshMetrics(context.Background(), 0)
+	if err == nil {
+		t.Fatal("erreur attendue (compte broken + tweet supprimé)")
+	}
+	if n != 6 { // 2 de main + 4 de legacy
+		t.Fatalf("n=%d, attendu 6", n)
+	}
+	for _, acc := range []string{"main", "broken", "legacy"} {
+		if backendCalls[acc] != 1 {
+			t.Fatalf("backendFor(%s) appelé %d fois, attendu 1", acc, backendCalls[acc])
+		}
+	}
+	if xapiReqs != 1 {
+		t.Fatalf("xapiReqs=%d, attendu 1", xapiReqs)
+	}
+	if fallback.tweetCalls != 4 {
+		t.Fatalf("fallback.tweetCalls=%d, attendu 4", fallback.tweetCalls)
+	}
+	if *saves != 1 {
+		t.Fatalf("saves=%d, attendu 1 (aucun rattrapage retenu, 1 écriture de métriques)", *saves)
+	}
+	d := e.st.store.Snapshot()
+	if d.Post("m1").Metrics == nil || d.Post("m3").Metrics == nil || d.Post("m2").Metrics != nil {
+		t.Fatalf("main partiel : m1=%v m2=%v m3=%v", d.Post("m1").Metrics, d.Post("m2").Metrics, d.Post("m3").Metrics)
+	}
+	if d.Post("b2").MetricsCatchUps != 0 {
+		t.Fatalf("le compte en erreur backendFor ne doit pas incrémenter MetricsCatchUps : %d", d.Post("b2").MetricsCatchUps)
+	}
+	if d.Post("l3").Metrics == nil {
+		t.Fatal("fallback legacy non mis à jour")
+	}
+}
+
+func setupMetricsBenchStudio(b *testing.B, postCount int, rt http.RoundTripper) *Studio {
+	b.Helper()
+	store, err := OpenStore(b.TempDir())
+	if err != nil {
+		b.Fatal(err)
+	}
+	now := time.Date(2026, 11, 18, 8, 0, 0, 0, time.UTC)
+	s := NewStudio(store)
+	s.now = func() time.Time { return now }
+	s.logf = func(string, ...any) {}
+	if err := s.SaveAccount(&Account{Name: "main", Handle: "@main", Backend: "xapi", Timezone: "UTC", Slots: []string{"09:00"}, DailyLimit: 5}); err != nil {
+		b.Fatal(err)
+	}
+	s.backendFor = func(*Account) (XBackend, error) {
+		return &xapiBackend{token: "tok", hc: &http.Client{Transport: rt}}, nil
+	}
+	pub := now.Add(-2 * 24 * time.Hour)
+	if err := store.Update(func(d *Data) error {
+		for i := 0; i < postCount; i++ {
+			id := fmt.Sprintf("p%03d", i)
+			d.Posts = append(d.Posts, &Post{
+				ID: id, Account: "main", Kind: "post", Text: "texte " + id,
+				Status: StatusPublished, PublishedAt: &pub, TweetID: "99" + id,
+				CreatedAt: pub, UpdatedAt: pub,
+			})
+		}
+		return nil
+	}); err != nil {
+		b.Fatal(err)
+	}
+	return s
+}
+
+// BenchmarkRefreshMetricsSerialBaseline mesure le comportement historique
+// (1 backendFor, 1 requête GET /2/tweets/{id} et 1 Store.Update par post) pour
+// comparer directement avec BenchmarkRefreshMetricsBatched.
+func BenchmarkRefreshMetricsSerialBaseline(b *testing.B) {
+	var reqs int
+	rt := rtFunc(func(r *http.Request) (*http.Response, error) {
+		reqs++
+		code, body := xapiBatchHandler(nil)(r)
+		return &http.Response{StatusCode: code, Body: io.NopCloser(strings.NewReader(body)), Header: http.Header{}, Request: r}, nil
+	})
+	s := setupMetricsBenchStudio(b, 50, rt)
+	saves := countStoreSaves(b, s.store)
+	ctx := context.Background()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		d := s.store.Snapshot()
+		for _, p := range d.Posts {
+			a := d.Account(p.Account)
+			be, err := s.backendFor(a)
+			if err != nil {
+				b.Fatal(err)
+			}
+			t, err := be.Tweet(ctx, p.TweetID)
+			if err != nil {
+				b.Fatal(err)
+			}
+			m := buildMetrics(t, s.now().UTC())
+			id := p.ID
+			_ = s.store.Update(func(d *Data) error {
+				if x := d.Post(id); x != nil {
+					x.Metrics = m
+				}
+				return nil
+			})
+		}
+	}
+	b.StopTimer()
+	b.ReportMetric(float64(reqs)/float64(b.N), "http-reqs/op")
+	b.ReportMetric(float64(*saves)/float64(b.N), "store-writes/op")
+}
+
+// BenchmarkRefreshMetricsBatched mesure RefreshMetrics après regroupement par
+// compte, requête groupée GET /2/tweets?ids=... et écriture Store groupée.
+func BenchmarkRefreshMetricsBatched(b *testing.B) {
+	var reqs int
+	rt := rtFunc(func(r *http.Request) (*http.Response, error) {
+		reqs++
+		code, body := xapiBatchHandler(nil)(r)
+		return &http.Response{StatusCode: code, Body: io.NopCloser(strings.NewReader(body)), Header: http.Header{}, Request: r}, nil
+	})
+	s := setupMetricsBenchStudio(b, 50, rt)
+	saves := countStoreSaves(b, s.store)
+	ctx := context.Background()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if n, err := s.RefreshMetrics(ctx, 0); err != nil || n != 50 {
+			b.Fatalf("n=%d err=%v", n, err)
+		}
+	}
+	b.StopTimer()
+	b.ReportMetric(float64(reqs)/float64(b.N), "http-reqs/op")
+	b.ReportMetric(float64(*saves)/float64(b.N), "store-writes/op")
 }

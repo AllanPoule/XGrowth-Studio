@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -356,5 +358,160 @@ func TestAgentxBackendTweetEtErreur(t *testing.T) {
 	}
 	if _, err = b.UserPosts(context.Background(), "x", 1); err == nil {
 		t.Fatal("erreur attendue pour UserPosts")
+	}
+}
+
+func TestXAPITweetsBatch(t *testing.T) {
+	b, seen := xapiServe(t, func(r *http.Request) (int, string) {
+		return 200, `{"data":[` +
+			`{"id":"10","text":"dix","created_at":"2026-01-01T00:00:00Z","public_metrics":{"like_count":4,"retweet_count":1,"reply_count":2,"quote_count":0,"impression_count":200,"bookmark_count":3}},` +
+			`{"id":"20","text":"vingt","public_metrics":{"like_count":1,"impression_count":0}},` +
+			`{"id":"30","text":"trente","public_metrics":{"like_count":2}}` +
+			`]}`
+	})
+	ctx := context.Background()
+
+	// Liste vide : aucune requête HTTP.
+	empty, err := b.Tweets(ctx, nil)
+	if err != nil || len(empty) != 0 || len(*seen) != 0 {
+		t.Fatalf("liste vide : %v %v reqs=%d", empty, err, len(*seen))
+	}
+
+	// 3 identifiants uniques + doublon + vide : 1 seule requête HTTP.
+	got, err := b.Tweets(ctx, []string{"10", "20", "10", "", "30"})
+	if err != nil {
+		t.Fatalf("erreur inattendue : %v", err)
+	}
+	if len(*seen) != 1 {
+		t.Fatalf("%d requêtes, attendu 1", len(*seen))
+	}
+	r := (*seen)[0]
+	if r.URL.Path != "/2/tweets" {
+		t.Fatalf("chemin : %s", r.URL.Path)
+	}
+	if ids := r.URL.Query().Get("ids"); ids != "10,20,30" {
+		t.Fatalf("ids = %q, attendu 10,20,30", ids)
+	}
+	if tf := r.URL.Query().Get("tweet.fields"); tf != "created_at,public_metrics,author_id" {
+		t.Fatalf("tweet.fields = %q", tf)
+	}
+	if r.Header.Get("Authorization") != "Bearer "+testToken {
+		t.Fatalf("Authorization = %q", r.Header.Get("Authorization"))
+	}
+	if len(got) != 3 {
+		t.Fatalf("%d tweets, attendu 3", len(got))
+	}
+	if tw := got["10"]; tw == nil || tw.Metrics.Likes != 4 || tw.Metrics.Views != 200 || !tw.Metrics.ViewsKnown || tw.Metrics.Bookmarks != 3 {
+		t.Fatalf("tweet 10 : %+v", tw)
+	}
+	if tw := got["20"]; tw == nil || tw.Metrics.Views != 0 || !tw.Metrics.ViewsKnown {
+		t.Fatalf("tweet 20 (vues à 0 connues) : %+v", tw)
+	}
+	if tw := got["30"]; tw == nil || tw.Metrics.ViewsKnown {
+		t.Fatalf("tweet 30 (vues absentes) : %+v", tw)
+	}
+
+	// Les autres backends ne doivent pas implémenter batchTweetFetcher.
+	for _, be := range []XBackend{&agentxBackend{}, &dryrunBackend{}, manualBackend{}, &linkedinBackend{}} {
+		if _, ok := be.(batchTweetFetcher); ok {
+			t.Errorf("%T ne doit pas implémenter batchTweetFetcher", be)
+		}
+	}
+}
+
+func TestXAPITweetsBatchChunking(t *testing.T) {
+	var chunkSizes []int
+	b, seen := xapiServe(t, func(r *http.Request) (int, string) {
+		ids := strings.Split(r.URL.Query().Get("ids"), ",")
+		chunkSizes = append(chunkSizes, len(ids))
+		type pm struct {
+			Likes int `json:"like_count"`
+			Views int `json:"impression_count"`
+		}
+		type item struct {
+			ID string `json:"id"`
+			PM pm     `json:"public_metrics"`
+		}
+		items := make([]item, len(ids))
+		for i, id := range ids {
+			items[i] = item{ID: id, PM: pm{Likes: 1, Views: 10}}
+		}
+		raw, _ := json.Marshal(map[string]any{"data": items})
+		return 200, string(raw)
+	})
+
+	ids := make([]string, 205)
+	for i := range ids {
+		ids[i] = fmt.Sprintf("t%d", i)
+	}
+	got, err := b.Tweets(context.Background(), ids)
+	if err != nil {
+		t.Fatalf("erreur inattendue : %v", err)
+	}
+	if len(*seen) != 3 {
+		t.Fatalf("%d requêtes, attendu 3", len(*seen))
+	}
+	if len(chunkSizes) != 3 || chunkSizes[0] != 100 || chunkSizes[1] != 100 || chunkSizes[2] != 5 {
+		t.Fatalf("tailles de lots inattendues : %v", chunkSizes)
+	}
+	if len(got) != 205 {
+		t.Fatalf("%d tweets, attendu 205", len(got))
+	}
+}
+
+func TestXAPITweetsBatchPartialErrors(t *testing.T) {
+	ctx := context.Background()
+
+	// 1. Réponse 200 avec data + errors : les tweets valides sont renvoyés avec une erreur.
+	b, _ := xapiServe(t, func(*http.Request) (int, string) {
+		return 200, `{"data":[{"id":"1","public_metrics":{"like_count":5,"impression_count":100}}],"errors":[{"resource_id":"2","title":"Not Found Error","detail":"Could not find tweet with ids: [2]."}]}`
+	})
+	got, err := b.Tweets(ctx, []string{"1", "2"})
+	if err == nil {
+		t.Fatal("erreur attendue sur réponse partielle")
+	}
+	if len(got) != 1 || got["1"] == nil || got["1"].Metrics.Likes != 5 || got["2"] != nil {
+		t.Fatalf("tweets inattendus : %+v", got)
+	}
+
+	// 2. Lot intermédiaire en HTTP 500 : les autres lots s'exécutent quand même et le jeton ne fuit pas.
+	call := 0
+	b2, seen := xapiServe(t, func(r *http.Request) (int, string) {
+		call++
+		if call == 2 {
+			return 500, `{"title":"Internal Server Error"}`
+		}
+		ids := strings.Split(r.URL.Query().Get("ids"), ",")
+		var parts []string
+		for _, id := range ids {
+			parts = append(parts, fmt.Sprintf(`{"id":%q,"public_metrics":{"like_count":2,"impression_count":50}}`, id))
+		}
+		return 200, `{"data":[` + strings.Join(parts, ",") + `]}`
+	})
+	ids := make([]string, 205)
+	for i := range ids {
+		ids[i] = fmt.Sprintf("p%d", i)
+	}
+	got, err = b2.Tweets(ctx, ids)
+	if err == nil {
+		t.Fatal("erreur attendue sur lot HTTP 500")
+	}
+	if strings.Contains(err.Error(), testToken) {
+		t.Fatalf("le jeton fuit dans l'erreur : %v", err)
+	}
+	if len(*seen) != 3 {
+		t.Fatalf("%d requêtes, attendu 3 (les lots suivants ne doivent pas être abandonnés)", len(*seen))
+	}
+	if len(got) != 105 { // 100 du lot 1 + 5 du lot 3
+		t.Fatalf("%d tweets récupérés, attendu 105", len(got))
+	}
+
+	// 3. Tweet absent sans tableau errors : les tweets valides sont renvoyés + erreur.
+	b3, _ := xapiServe(t, func(*http.Request) (int, string) {
+		return 200, `{"data":[{"id":"1","public_metrics":{"like_count":3}}]}`
+	})
+	got, err = b3.Tweets(ctx, []string{"1", "missing"})
+	if err == nil || len(got) != 1 || got["1"] == nil {
+		t.Fatalf("tweet manquant silencieux : got=%v err=%v", got, err)
 	}
 }

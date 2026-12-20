@@ -97,6 +97,12 @@ type XBackend interface {
 	Tweet(ctx context.Context, id string) (*Tweet, error)
 }
 
+// batchTweetFetcher : capacité facultative d'un backend à relever plusieurs
+// tweets en un appel (xapi via GET /2/tweets?ids=...).
+type batchTweetFetcher interface {
+	Tweets(ctx context.Context, ids []string) (map[string]*Tweet, error)
+}
+
 func BackendFor(a *Account) (XBackend, error) {
 	if isLinkedIn(a) {
 		switch a.Backend {
@@ -467,6 +473,34 @@ func (b *xapiBackend) Bookmarks(ctx context.Context, n int) ([]Tweet, error) {
 	return l.tweets(), err
 }
 
+const xapiTweetBatchMax = 100
+
+type xapiError struct {
+	Title      string `json:"title"`
+	Detail     string `json:"detail"`
+	ResourceID string `json:"resource_id"`
+	Value      string `json:"value"`
+}
+
+func (e xapiError) message() string {
+	switch {
+	case e.Detail != "":
+		return e.Detail
+	case e.Title != "" && e.ResourceID != "":
+		return fmt.Sprintf("%s (%s)", e.Title, e.ResourceID)
+	case e.Title != "" && e.Value != "":
+		return fmt.Sprintf("%s (%s)", e.Title, e.Value)
+	case e.Title != "":
+		return e.Title
+	case e.ResourceID != "":
+		return fmt.Sprintf("tweet %s introuvable", e.ResourceID)
+	case e.Value != "":
+		return fmt.Sprintf("tweet %s introuvable", e.Value)
+	default:
+		return "erreur partielle"
+	}
+}
+
 func (b *xapiBackend) Tweet(ctx context.Context, id string) (*Tweet, error) {
 	var out struct {
 		Data xapiTweet `json:"data"`
@@ -476,6 +510,63 @@ func (b *xapiBackend) Tweet(ctx context.Context, id string) (*Tweet, error) {
 	}
 	t := out.Data.toTweet([2]string{})
 	return &t, nil
+}
+
+func (b *xapiBackend) Tweets(ctx context.Context, ids []string) (map[string]*Tweet, error) {
+	unique := make([]string, 0, len(ids))
+	seenReq := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		if id == "" || seenReq[id] {
+			continue
+		}
+		seenReq[id] = true
+		unique = append(unique, id)
+	}
+	res := make(map[string]*Tweet, len(unique))
+	if len(unique) == 0 {
+		return res, nil
+	}
+	var lastErr error
+	for start := 0; start < len(unique); start += xapiTweetBatchMax {
+		if err := ctx.Err(); err != nil {
+			lastErr = err
+			break
+		}
+		end := start + xapiTweetBatchMax
+		if end > len(unique) {
+			end = len(unique)
+		}
+		chunk := unique[start:end]
+		escaped := make([]string, len(chunk))
+		for i, id := range chunk {
+			escaped[i] = url.QueryEscape(id)
+		}
+		path := "/tweets?ids=" + strings.Join(escaped, ",") + "&tweet.fields=created_at,public_metrics,author_id"
+		var out struct {
+			Data   []xapiTweet `json:"data"`
+			Errors []xapiError `json:"errors"`
+		}
+		if err := b.do(ctx, "GET", path, nil, &out); err != nil {
+			lastErr = err
+			continue
+		}
+		found := make(map[string]bool, len(out.Data))
+		for _, x := range out.Data {
+			t := x.toTweet([2]string{})
+			res[t.ID] = &t
+			found[t.ID] = true
+		}
+		if len(out.Errors) > 0 {
+			lastErr = fmt.Errorf("API X GET /tweets : %s", out.Errors[len(out.Errors)-1].message())
+			continue
+		}
+		for _, id := range chunk {
+			if !found[id] {
+				lastErr = fmt.Errorf("API X GET /tweets : tweet %s introuvable", id)
+			}
+		}
+	}
+	return res, lastErr
 }
 
 // ---------------------------------------------------------------- dryrun
