@@ -25,16 +25,18 @@ var arcticShiftAPI = "https://arctic-shift.photon-reddit.com"
 
 // Cadence et limites du relevé.
 const (
-	defaultRedditEvery   = 120 // minutes entre deux relevés
-	minRedditEvery       = 30
-	maxRedditSubs        = 40
-	maxRedditKeywords    = 10
-	redditPerRequest     = 50              // fils demandés par requête (et au premier relevé)
-	redditFirstWindow    = 48 * time.Hour  // fenêtre du premier relevé d'un sub
-	redditExcerptRunes   = 1500            // titre + extrait du fil
-	redditMaxBody        = 4 << 20         // corps de réponse lu au plus
-	redditMaxFailures    = 3               // échecs consécutifs avant d'arrêter le relevé
-	redditRequestSpacing = 2 * time.Second // espacement global entre deux requêtes
+	defaultRedditEvery       = 120 // minutes entre deux relevés
+	minRedditEvery           = 30
+	maxRedditSubs            = 40
+	maxRedditKeywords        = 10
+	redditPerRequest         = 50              // fils demandés par requête (et au premier relevé)
+	redditFirstWindow        = 48 * time.Hour  // fenêtre du premier relevé d'un sub
+	redditExcerptRunes       = 1500            // titre + extrait du fil
+	redditMaxBody            = 4 << 20         // corps de réponse lu au plus
+	redditMaxFailures        = 3               // échecs consécutifs avant d'arrêter le relevé
+	redditRequestSpacing     = 2 * time.Second // espacement global entre deux requêtes
+	redditMaxRequestsPerPoll = 5               // budget maximal de requêtes par passage PollSources
+	redditUnbounded          = -1              // budget illimité (CLI --all)
 )
 
 // DefaultRedditSubs : subs proposés, dans l'ordre de réchauffement conseillé.
@@ -134,17 +136,35 @@ var (
 )
 
 // redditWait garantit au moins redditGap entre deux requêtes, tous comptes confondus.
+// Il réserve un créneau sous verrou puis dort hors verrou, afin de ne jamais
+// bloquer les appels interactifs (ajout manuel d'un fil) derrière une attente.
 func redditWait(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	redditMu.Lock()
-	defer redditMu.Unlock()
+	now := redditNow()
+	prev := redditLast
+	slot := now
 	if !redditLast.IsZero() {
-		if w := redditLast.Add(redditGap).Sub(redditNow()); w > 0 {
-			if err := redditSleep(ctx, w); err != nil {
-				return err
-			}
+		if next := redditLast.Add(redditGap); next.After(slot) {
+			slot = next
 		}
 	}
-	redditLast = redditNow()
+	redditLast = slot
+	wait := slot.Sub(now)
+	redditMu.Unlock()
+
+	if wait > 0 {
+		if err := redditSleep(ctx, wait); err != nil {
+			redditMu.Lock()
+			if redditLast.Equal(slot) {
+				redditLast = prev
+			}
+			redditMu.Unlock()
+			return err
+		}
+	}
 	return nil
 }
 
@@ -246,65 +266,42 @@ func redditRemoved(p redditPost) bool {
 	return strings.TrimSpace(p.Title) == "" || strings.TrimSpace(p.Title) == "[removed]" || strings.TrimSpace(p.Title) == "[deleted]"
 }
 
-// redditPoll relève les subs d'un compte. Il renvoie les contenus trouvés, l'état
-// mis à jour (curseurs, dernière erreur) et si un relevé a bien eu lieu.
-func redditPoll(ctx context.Context, a *Account, st *SourceState, now time.Time, force bool) (items []*Item, ran bool) {
+// redditPoll relève les subs d'un compte dans la limite du budget de requêtes
+// (redditUnbounded = sans limite). Il renvoie les contenus trouvés, si au moins
+// une requête a eu lieu, et le nombre de requêtes consommées.
+func redditPoll(ctx context.Context, a *Account, st *SourceState, now time.Time, force bool, budget int) (items []*Item, ran bool, used int) {
 	cfg := a.Sources.Reddit
 	if len(cfg.Subs) == 0 {
 		// plus de veille Reddit : l'ancienne erreur et les curseurs n'ont plus lieu d'être
-		st.RedditError, st.RedditAfter = "", nil
-		return nil, false
+		st.RedditError, st.RedditAfter, st.RedditPollCursor, st.RedditQueryCursor = "", nil, 0, 0
+		return nil, false, 0
 	}
-	if !force && !st.RedditTriedAt.IsZero() && now.Sub(st.RedditTriedAt) < cfg.every() {
-		return nil, false
-	}
-	st.RedditTriedAt = now
-	if st.RedditAfter == nil {
-		st.RedditAfter = map[string]int64{}
+	if st.RedditPollCursor < 0 || st.RedditPollCursor >= len(cfg.Subs) {
+		st.RedditPollCursor = 0
+		st.RedditQueryCursor = 0
 	}
 	queries := cfg.Keywords
 	if len(queries) == 0 {
 		queries = []string{""}
 	}
+	if st.RedditQueryCursor < 0 || st.RedditQueryCursor >= len(queries) {
+		st.RedditQueryCursor = 0
+	}
+	inProgress := st.RedditPollCursor > 0 || st.RedditQueryCursor > 0
+	if !inProgress && !force && !st.RedditTriedAt.IsZero() && now.Sub(st.RedditTriedAt) < cfg.every() {
+		return nil, false, 0
+	}
+	if budget == 0 {
+		return nil, false, 0
+	}
+	if st.RedditAfter == nil {
+		st.RedditAfter = map[string]int64{}
+	}
 	inBatch := map[string]bool{}
 	var lastErr string
 	succeeded, failures := 0, 0
-subs:
-	for _, sub := range cfg.Subs {
-		key := strings.ToLower(sub)
-		after, hadCursor := st.RedditAfter[key]
-		if !hadCursor {
-			after = now.Add(-redditFirstWindow).Unix()
-		}
-		newest, cappedMin := after, int64(0) // cappedMin : plus petit maximum des requêtes pleines
-		var found []redditPost
-		for _, q := range queries {
-			posts, err := redditSource.SearchPosts(ctx, sub, q, after)
-			if err != nil {
-				if errors.Is(err, errRedditStopped) {
-					lastErr = err.Error()
-					break subs
-				}
-				lastErr = err.Error()
-				failures++
-				if failures >= redditMaxFailures {
-					break subs
-				}
-				continue subs // ce sub reste au même curseur ; les autres continuent
-			}
-			qmax := after
-			for _, p := range posts {
-				if ts := int64(p.CreatedUTC); ts > qmax {
-					qmax = ts
-				}
-			}
-			if len(posts) >= redditPerRequest && (cappedMin == 0 || qmax < cappedMin) {
-				cappedMin = qmax
-			}
-			found = append(found, posts...)
-		}
-		failures = 0
-		succeeded++
+	stoppedByOutage := false
+	collect := func(sub string, found []redditPost, newest int64) int64 {
 		for _, p := range found {
 			if ts := int64(p.CreatedUTC); ts > newest {
 				newest = ts
@@ -321,16 +318,93 @@ subs:
 			}
 			items = append(items, it)
 		}
+		return newest
+	}
+subs:
+	for i := st.RedditPollCursor; i < len(cfg.Subs); i++ {
+		qStart := 0
+		if i == st.RedditPollCursor {
+			qStart = st.RedditQueryCursor
+		}
+		if budget > 0 {
+			rem := budget - used
+			if rem <= 0 {
+				break subs
+			}
+			// Ne coupe pas un sub au milieu de ses mots-clés si un sub entier a déjà
+			// été relevé et que le budget restant ne suffit pas pour ce sub.
+			if used > 0 && rem < len(queries)-qStart {
+				break subs
+			}
+		}
+		sub := cfg.Subs[i]
+		key := strings.ToLower(sub)
+		after, hadCursor := st.RedditAfter[key]
+		if !hadCursor {
+			after = now.Add(-redditFirstWindow).Unix()
+		}
+		newest, cappedMin := after, int64(0) // cappedMin : plus petit maximum des requêtes pleines
+		var found []redditPost
+		for qi := qStart; qi < len(queries); qi++ {
+			if budget > 0 && used >= budget {
+				if len(found) > 0 {
+					collect(sub, found, newest)
+					succeeded++
+				}
+				st.RedditPollCursor = i
+				st.RedditQueryCursor = qi
+				break subs
+			}
+			used++
+			posts, err := redditSource.SearchPosts(ctx, sub, queries[qi], after)
+			if err != nil {
+				if errors.Is(err, errRedditStopped) {
+					lastErr = err.Error()
+					st.RedditPollCursor = i
+					st.RedditQueryCursor = qi
+					break subs
+				}
+				lastErr = err.Error()
+				failures++
+				if failures >= redditMaxFailures {
+					stoppedByOutage = true
+					break subs
+				}
+				st.RedditPollCursor = i + 1
+				st.RedditQueryCursor = 0
+				continue subs // ce sub reste au même curseur ; les autres continuent
+			}
+			qmax := after
+			for _, p := range posts {
+				if ts := int64(p.CreatedUTC); ts > qmax {
+					qmax = ts
+				}
+			}
+			if len(posts) >= redditPerRequest && (cappedMin == 0 || qmax < cappedMin) {
+				cappedMin = qmax
+			}
+			found = append(found, posts...)
+		}
+		failures = 0
+		succeeded++
+		newest = collect(sub, found, newest)
 		if cappedMin > 0 {
 			// une requête a rendu sa page pleine : le curseur ne dépasse pas son dernier fil,
 			// le reste sera relevé au passage suivant (dédoublonné par URL)
 			newest = cappedMin
 		}
 		st.RedditAfter[key] = newest
+		st.RedditPollCursor = i + 1
+		st.RedditQueryCursor = 0
+	}
+	if stoppedByOutage || st.RedditPollCursor >= len(cfg.Subs) {
+		st.RedditTriedAt = now
+		st.RedditPollCursor = 0
+		st.RedditQueryCursor = 0
 	}
 	st.RedditError = lastErr
 	if succeeded > 0 {
 		st.RedditAt = now
 	}
-	return items, true
+	return items, used > 0, used
 }

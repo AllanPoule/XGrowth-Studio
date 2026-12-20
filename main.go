@@ -73,7 +73,7 @@ var boolFlags = map[string]bool{
 	"pretty": true, "now": true, "quote": true, "draft": true, "premium": true, "auto-triage": true,
 	"auto-draft": true, "no-scheduler": true, "help": true, "no-auth": true,
 	"rules-auto-accept": true, "auto-synthesis": true, "auto-perf-analysis": true, "automated": true, "ideas-enabled": true,
-	"ideas-auto-draft": true, "ignore": true, "comment": true,
+	"ideas-auto-draft": true, "ignore": true, "comment": true, "all": true,
 }
 
 type args struct {
@@ -212,6 +212,10 @@ func main() {
 		}
 		if a.arg(0) == "status" {
 			emit(st.sourcesStatus())
+			break
+		}
+		if a.boolean("all") {
+			emit(st.PollSourcesAll(ctx, a.str("account"), true))
 			break
 		}
 		emit(st.PollSources(ctx, a.str("account"), true))
@@ -1205,7 +1209,7 @@ SOURCES (changelog du produit, dépôts GitHub étoilés, actualités des source
   account set <nom> [--changelog URL|/chemin] [--github-user login] [--news on|off] [--news-prompt "..."]
                     [--method "méthode de récupération (consignes libres)"]
   watch primary <id> on|off              un compte suivi devient une source primaire (ses posts sont des actualités)
-  sources [--account c]                  relève changelog et étoiles maintenant (les nouveautés vont dans la veille)
+  sources [--account c] [--all]          relève changelog, étoiles et Reddit maintenant (--all : tous les subs)
   sources news                           rédige les actualités dont le fil s'est calmé
   sources status
   settings [--news-quiet 4] [--news-max-age 12] [--news-per-day 8] [--sources-every 60] [--news-prompt "..."]

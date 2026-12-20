@@ -47,10 +47,12 @@ type SourceState struct {
 	NewsCount     int       `json:"newsCount,omitempty"`
 	LastError     string    `json:"lastError,omitempty"`
 
-	RedditAfter   map[string]int64 `json:"redditAfter,omitempty"` // par sub : dernier created_utc vu
-	RedditAt      time.Time        `json:"redditAt,omitzero"`     // dernier relevé réussi
-	RedditTriedAt time.Time        `json:"redditTriedAt,omitzero"`
-	RedditError   string           `json:"redditError,omitempty"`
+	RedditAfter       map[string]int64 `json:"redditAfter,omitempty"` // par sub : dernier created_utc vu
+	RedditAt          time.Time        `json:"redditAt,omitzero"`     // dernier relevé réussi
+	RedditTriedAt     time.Time        `json:"redditTriedAt,omitzero"`
+	RedditError       string           `json:"redditError,omitempty"`
+	RedditPollCursor  int              `json:"redditPollCursor,omitempty"`  // index du prochain sub à relever dans le cycle courant
+	RedditQueryCursor int              `json:"redditQueryCursor,omitempty"` // index du prochain mot-clé si un sub dépasse le budget
 }
 
 // Valeurs par défaut des réglages communs des actualités (comme Timon).
@@ -102,6 +104,18 @@ func (m sourceStates) get(account string) SourceState {
 	return SourceState{}
 }
 
+func (s *Studio) writeSourceStates(all sourceStates) error {
+	b, err := json.MarshalIndent(all, "", "  ")
+	if err != nil {
+		return err
+	}
+	tmp := s.sourcesPath() + ".tmp"
+	if err := os.WriteFile(tmp, b, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, s.sourcesPath())
+}
+
 // updateSources modifie l'état des sources d'un compte (et les données du
 // studio, par exemple pour ajouter des contenus de veille) sous le même verrou.
 func (s *Studio) updateSources(account string, fn func(d *Data, st *SourceState)) error {
@@ -112,15 +126,7 @@ func (s *Studio) updateSources(account string, fn func(d *Data, st *SourceState)
 			all[k] = &SourceState{}
 		}
 		fn(d, all[k])
-		b, err := json.MarshalIndent(all, "", "  ")
-		if err != nil {
-			return err
-		}
-		tmp := s.sourcesPath() + ".tmp"
-		if err := os.WriteFile(tmp, b, 0o600); err != nil {
-			return err
-		}
-		return os.Rename(tmp, s.sourcesPath())
+		return s.writeSourceStates(all)
 	})
 }
 
@@ -167,6 +173,7 @@ func (s *Studio) SaveSources(account string, src SourceSettings, primary []strin
 		if isLinkedIn(a) && len(src.Reddit.Subs) > 0 {
 			return errors.New("Reddit : pas de sub pour un compte LinkedIn")
 		}
+		prevSubs, prevKeywords := a.Sources.Reddit.Subs, a.Sources.Reddit.Keywords
 		a.Sources = src
 		refreshRedditWarnings(d, a.Name) // réchauffement, domaine, prénoms : les brouillons ouverts sont rejugés
 		if primary != nil {
@@ -178,10 +185,34 @@ func (s *Studio) SaveSources(account string, src SourceSettings, primary []strin
 				a.Watch[i].Primary = keep[a.Watch[i].ID] && a.Watch[i].Kind == "user"
 			}
 		}
+		all := s.readSourceStates()
+		if x := all[strings.ToLower(a.Name)]; x != nil && (x.RedditPollCursor != 0 || x.RedditQueryCursor != 0) {
+			subsChanged := !sameStringSlice(prevSubs, src.Reddit.Subs)
+			kwChanged := !sameStringSlice(prevKeywords, src.Reddit.Keywords)
+			if len(src.Reddit.Subs) == 0 || x.RedditPollCursor < 0 || x.RedditPollCursor >= len(src.Reddit.Subs) || subsChanged || kwChanged {
+				x.RedditPollCursor = 0
+				x.RedditQueryCursor = 0
+				if err := s.writeSourceStates(all); err != nil {
+					return err
+				}
+			}
+		}
 		out = *a
 		return nil
 	})
 	return &out, err
+}
+
+func sameStringSlice(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
 }
 
 // ---------------------------------------------------------------- relevés
@@ -265,14 +296,26 @@ type SourcesResult struct {
 	Error     string `json:"error,omitempty"`
 }
 
-// PollSources relève le changelog et les dépôts étoilés des comptes. Le premier
-// relevé sert de référence (rien n'est ajouté) ; ensuite, seules les nouveautés
-// arrivent dans la veille. Hors relevé forcé, au plus une fois par intervalle.
+// PollSources relève le changelog, les dépôts étoilés et un lot borné de subs
+// Reddit des comptes. Le premier relevé sert de référence (rien n'est ajouté) ;
+// ensuite, seules les nouveautés arrivent dans la veille. Hors relevé forcé,
+// au plus une fois par intervalle.
 func (s *Studio) PollSources(ctx context.Context, account string, force bool) []SourcesResult {
+	return s.pollSources(ctx, account, force, redditMaxRequestsPerPoll)
+}
+
+// PollSourcesAll relève toutes les sources dues sans borner le nombre de
+// requêtes Reddit (utilisé par la CLI `xgrowth sources --all`).
+func (s *Studio) PollSourcesAll(ctx context.Context, account string, force bool) []SourcesResult {
+	return s.pollSources(ctx, account, force, redditUnbounded)
+}
+
+func (s *Studio) pollSources(ctx context.Context, account string, force bool, redditBudget int) []SourcesResult {
 	d := s.store.Snapshot()
 	states := s.sourceStatesSnapshot()
 	every := time.Duration(orDefault(d.Settings.SourcesEveryMinutes, defaultSourcesEvery)) * time.Minute
 	out := []SourcesResult{} // toujours une liste, même vide
+	remaining := redditBudget
 	for _, a := range d.Accounts {
 		if isLinkedIn(a) || (account != "" && !strings.EqualFold(a.Name, account)) || (a.Sources.Changelog == "" && a.Sources.GitHubUser == "" && len(a.Sources.Reddit.Subs) == 0) {
 			continue
@@ -358,7 +401,13 @@ func (s *Studio) PollSources(ctx context.Context, account string, force bool) []
 		}
 		r.Error = strings.Join(errs, " ; ")
 		st.LastError = r.Error
-		redditItems, redditRan := redditPoll(ctx, a, &st, now, force)
+		redditItems, redditRan, redditUsed := redditPoll(ctx, a, &st, now, force, remaining)
+		if remaining > 0 {
+			remaining -= redditUsed
+			if remaining < 0 {
+				remaining = 0
+			}
+		}
 		_ = s.updateSources(a.Name, func(d *Data, x *SourceState) {
 			*x = st
 			d.Items = append(d.Items, items...)

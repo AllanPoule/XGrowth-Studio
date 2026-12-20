@@ -191,7 +191,10 @@ func TestRedditRateLimit2s(t *testing.T) {
 	if len(DefaultRedditSubs) != 28 {
 		t.Fatalf("28 subs attendus : %d", len(DefaultRedditSubs))
 	}
-	e.st.PollSources(context.Background(), "", true)
+	ctx := context.Background()
+	for i := 0; i < 6; i++ {
+		e.st.PollSources(ctx, "", false)
+	}
 	if len(f.times) != 28 {
 		t.Fatalf("requêtes : %d", len(f.times))
 	}
@@ -468,7 +471,9 @@ func TestRedditErrorClearedWhenSubsRemoved(t *testing.T) {
 func TestRedditNonConsecutiveFailuresDoNotStop(t *testing.T) {
 	e, f := newRedditEnv(t, "aaa", "bbb", "ccc", "ddd", "eee", "fff")
 	f.failSub = map[string]bool{"aaa": true, "ccc": true, "eee": true}
-	e.st.PollSources(context.Background(), "", true)
+	ctx := context.Background()
+	e.st.PollSources(ctx, "", true)
+	e.st.PollSources(ctx, "", true)
 	if f.count() != 6 {
 		t.Fatalf("échec/succès/échec/succès/échec/succès : les 6 subs sont demandés (%d)", f.count())
 	}
@@ -500,4 +505,416 @@ func TestRedditCappedQueryHoldsCursor(t *testing.T) {
 	if f.reqs[0].URL.Query().Get("sort") != "asc" {
 		t.Fatal("sort=asc attendu")
 	}
+}
+
+func TestRedditWaitSlotReservationConcurrent(t *testing.T) {
+	_, f := newRedditEnv(t)
+	f.srv.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		f.reqs = append(f.reqs, r)
+		f.mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"data": []map[string]any{
+			thread("selfhosted", "t1", "Titre", "Corps", 1700000000),
+		}})
+	})
+
+	base := time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC)
+	var clockMu sync.Mutex
+	clock := base
+	redditNow = func() time.Time {
+		clockMu.Lock()
+		defer clockMu.Unlock()
+		return clock
+	}
+
+	firstInSleep := make(chan time.Duration, 1)
+	releaseFirst := make(chan struct{})
+	secondInSleep := make(chan time.Duration, 1)
+	var sleepCalls int
+	var sleepMu sync.Mutex
+
+	redditSleep = func(ctx context.Context, d time.Duration) error {
+		// Vérifie que redditMu n'est PAS tenu pendant redditSleep.
+		if !redditMu.TryLock() {
+			t.Errorf("redditMu tenu pendant redditSleep")
+		} else {
+			redditMu.Unlock()
+		}
+		sleepMu.Lock()
+		sleepCalls++
+		call := sleepCalls
+		sleepMu.Unlock()
+		if call == 1 {
+			firstInSleep <- d
+			select {
+			case <-releaseFirst:
+				return nil
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
+		secondInSleep <- d
+		return nil
+	}
+
+	// Première requête : créneau immédiat à base (redditLast = base).
+	if err := redditWait(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+
+	// Deuxième appelant (arrière-plan) : réserve base+2s et bloque dans redditSleep.
+	errCh := make(chan error, 1)
+	go func() {
+		errCh <- redditWait(context.Background())
+	}()
+
+	d1 := <-firstInSleep
+	if d1 != 2*time.Second {
+		t.Fatalf("attente du 1er appelant = %v, attendu 2s", d1)
+	}
+
+	// Appel interactif concurrent (PostsByIDs) pendant que l'arrière-plan dort :
+	// doit réserver le créneau suivant (base+4s) sans attendre releaseFirst.
+	postsCh := make(chan []redditPost, 1)
+	postsErrCh := make(chan error, 1)
+	go func() {
+		ps, err := arcticSource{}.PostsByIDs(context.Background(), []string{"t1"})
+		postsCh <- ps
+		postsErrCh <- err
+	}()
+
+	select {
+	case d2 := <-secondInSleep:
+		if d2 != 4*time.Second {
+			t.Fatalf("attente de PostsByIDs = %v, attendu 4s", d2)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("PostsByIDs bloqué derrière le sommeil de redditWait (redditMu tenu ?)")
+	}
+	if err := <-postsErrCh; err != nil {
+		t.Fatalf("PostsByIDs : %v", err)
+	}
+	if ps := <-postsCh; len(ps) != 1 || ps[0].ID != "t1" {
+		t.Fatalf("PostsByIDs : %+v", ps)
+	}
+
+	close(releaseFirst)
+	if err := <-errCh; err != nil {
+		t.Fatalf("appelant 1 : %v", err)
+	}
+
+	// Vérifie l'annulation : rollback seulement si aucun appelant plus récent n'a avancé redditLast.
+	redditMu.Lock()
+	redditLast = base
+	redditMu.Unlock()
+
+	cancelCtx, cancel := context.WithCancel(context.Background())
+	redditSleep = func(ctx context.Context, _ time.Duration) error {
+		cancel()
+		return ctx.Err()
+	}
+	if err := redditWait(cancelCtx); err == nil {
+		t.Fatal("erreur d'annulation attendue")
+	}
+	redditMu.Lock()
+	afterRollback := redditLast
+	redditMu.Unlock()
+	if !afterRollback.Equal(base) {
+		t.Fatalf("redditLast doit revenir à %v après annulation, reçu %v", base, afterRollback)
+	}
+
+	// Si un appelant plus récent avance redditLast avant l'annulation, pas de rollback.
+	slotAdvanced := make(chan struct{})
+	cancelCtx2, cancel2 := context.WithCancel(context.Background())
+	redditSleep = func(ctx context.Context, _ time.Duration) error {
+		<-slotAdvanced
+		cancel2()
+		return ctx.Err()
+	}
+	go func() {
+		// Attend que le premier ait réservé base+2s, puis avance à base+4s.
+		for {
+			redditMu.Lock()
+			ok := redditLast.Equal(base.Add(2 * time.Second))
+			if ok {
+				redditLast = base.Add(4 * time.Second)
+			}
+			redditMu.Unlock()
+			if ok {
+				close(slotAdvanced)
+				return
+			}
+			time.Sleep(time.Millisecond)
+		}
+	}()
+	if err := redditWait(cancelCtx2); err == nil {
+		t.Fatal("erreur d'annulation attendue")
+	}
+	redditMu.Lock()
+	afterNoRollback := redditLast
+	redditMu.Unlock()
+	if !afterNoRollback.Equal(base.Add(4 * time.Second)) {
+		t.Fatalf("redditLast ne doit pas reculer quand un autre appelant l'a avancé : %v", afterNoRollback)
+	}
+}
+
+func TestRedditBatchPollingCursorAndInterval(t *testing.T) {
+	e, f := newRedditEnv(t, DefaultRedditSubs...)
+	ctx := context.Background()
+
+	expectedBatches := []int{5, 5, 5, 5, 5, 3}
+	expectedCursors := []int{5, 10, 15, 20, 25, 0}
+	total := 0
+	for i, wantBatch := range expectedBatches {
+		before := f.count()
+		e.st.PollSources(ctx, "", false)
+		gotBatch := f.count() - before
+		if gotBatch != wantBatch {
+			t.Fatalf("passage %d : %d requêtes, attendu %d", i+1, gotBatch, wantBatch)
+		}
+		total += gotBatch
+		st := e.st.sourceStatesSnapshot().get("main")
+		if st.RedditPollCursor != expectedCursors[i] {
+			t.Fatalf("passage %d : cursor=%d, attendu %d", i+1, st.RedditPollCursor, expectedCursors[i])
+		}
+		if i < len(expectedBatches)-1 && !st.RedditTriedAt.IsZero() {
+			t.Fatalf("passage %d : RedditTriedAt ne doit pas être posé avant la fin du cycle", i+1)
+		}
+		if i == len(expectedBatches)-1 && st.RedditTriedAt.IsZero() {
+			t.Fatalf("passage %d : RedditTriedAt doit être posé en fin de cycle", i+1)
+		}
+		// Vérifie la persistance dans sources.json.
+		raw, err := os.ReadFile(e.st.sourcesPath())
+		if err != nil {
+			t.Fatalf("sources.json : %v", err)
+		}
+		if expectedCursors[i] > 0 && !strings.Contains(string(raw), fmt.Sprintf(`"redditPollCursor": %d`, expectedCursors[i])) {
+			t.Fatalf("passage %d : redditPollCursor non persisté dans sources.json : %s", i+1, string(raw))
+		}
+		e.now = e.now.Add(time.Minute)
+	}
+	if total != 28 {
+		t.Fatalf("total requêtes = %d, attendu 28", total)
+	}
+
+	// Après la fin du cycle, l'intervalle de 2 h est respecté.
+	e.now = e.now.Add(110 * time.Minute)
+	e.st.PollSources(ctx, "", false)
+	if f.count() != 28 {
+		t.Fatalf("pas de relevé avant 2 h : %d requêtes", f.count())
+	}
+
+	// Après 2 h, un nouveau cycle repart du sub 0 (lot de 5).
+	e.now = e.now.Add(15 * time.Minute)
+	e.st.PollSources(ctx, "", false)
+	if f.count() != 33 {
+		t.Fatalf("nouveau cycle après 2 h : %d requêtes, attendu 33", f.count())
+	}
+	if got := e.st.sourceStatesSnapshot().get("main").RedditPollCursor; got != 5 {
+		t.Fatalf("curseur du nouveau cycle = %d, attendu 5", got)
+	}
+}
+
+func TestRedditMultiAccountSharedBudget(t *testing.T) {
+	e, f := newRedditEnv(t, "sub1", "sub2", "sub3")
+	if err := e.st.SaveAccount(&Account{Name: "deux", Handle: "deux", Backend: "dryrun", Timezone: "UTC", Slots: []string{"09:00"}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.st.SaveSources("deux", SourceSettings{Reddit: RedditSettings{Subs: []string{"sub4", "sub5", "sub6", "sub7"}}}, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx := context.Background()
+	// Passage 1 : main (3 subs) + deux (2 subs) = 5 requêtes au total.
+	e.st.PollSources(ctx, "", false)
+	if f.count() != 5 {
+		t.Fatalf("passage 1 : %d requêtes, attendu 5", f.count())
+	}
+	if c := e.st.sourceStatesSnapshot().get("main").RedditPollCursor; c != 0 {
+		t.Fatalf("main fini : cursor=%d, attendu 0", c)
+	}
+	if c := e.st.sourceStatesSnapshot().get("deux").RedditPollCursor; c != 2 {
+		t.Fatalf("deux partiel : cursor=%d, attendu 2", c)
+	}
+
+	// Passage 2 (1 min plus tard) : main est en pause 2 h, deux termine ses 2 derniers subs.
+	e.now = e.now.Add(time.Minute)
+	e.st.PollSources(ctx, "", false)
+	if f.count() != 7 {
+		t.Fatalf("passage 2 : %d requêtes, attendu 7", f.count())
+	}
+	if c := e.st.sourceStatesSnapshot().get("deux").RedditPollCursor; c != 0 {
+		t.Fatalf("deux fini : cursor=%d, attendu 0", c)
+	}
+}
+
+func TestRedditCursorResetOnSaveSources(t *testing.T) {
+	e, f := newRedditEnv(t, "sub1", "sub2", "sub3", "sub4", "sub5", "sub6", "sub7")
+	ctx := context.Background()
+
+	// Passage 1 : avance le curseur à 5.
+	e.st.PollSources(ctx, "", false)
+	if got := e.st.sourceStatesSnapshot().get("main").RedditPollCursor; got != 5 {
+		t.Fatalf("cursor = %d, attendu 5", got)
+	}
+
+	// Réduction de la liste (3 subs < cursor 5) : le curseur repart à 0 sans panique ni sub sauté.
+	saveReddit(t, e, RedditSettings{Subs: []string{"sub2", "sub6", "sub7"}})
+	if got := e.st.sourceStatesSnapshot().get("main").RedditPollCursor; got != 0 {
+		t.Fatalf("cursor après réduction = %d, attendu 0", got)
+	}
+	before := f.count()
+	e.st.PollSources(ctx, "", false)
+	if got := f.count() - before; got != 3 {
+		t.Fatalf("les 3 subs restants doivent être relevés sans saut : %d", got)
+	}
+
+	// Suppression totale des subs : le curseur est remis à 0.
+	saveReddit(t, e, RedditSettings{Subs: []string{"sub1", "sub2", "sub3", "sub4", "sub5", "sub6"}})
+	e.st.PollSources(ctx, "", true)
+	if got := e.st.sourceStatesSnapshot().get("main").RedditPollCursor; got != 5 {
+		t.Fatalf("cursor = %d, attendu 5", got)
+	}
+	saveReddit(t, e, RedditSettings{})
+	if got := e.st.sourceStatesSnapshot().get("main").RedditPollCursor; got != 0 {
+		t.Fatalf("cursor après vidage = %d, attendu 0", got)
+	}
+}
+
+func TestRedditPollSourcesAllUnbounded(t *testing.T) {
+	e, f := newRedditEnv(t, DefaultRedditSubs...)
+	e.st.PollSourcesAll(context.Background(), "", true)
+	if f.count() != 28 {
+		t.Fatalf("PollSourcesAll doit relever les 28 subs : %d", f.count())
+	}
+	st := e.st.sourceStatesSnapshot().get("main")
+	if st.RedditPollCursor != 0 || st.RedditTriedAt.IsZero() {
+		t.Fatalf("état après PollSourcesAll : cursor=%d triedAt=%v", st.RedditPollCursor, st.RedditTriedAt)
+	}
+}
+
+func TestRedditBatchPollingKeywordsCap(t *testing.T) {
+	subs := make([]string, maxRedditSubs)
+	for i := range subs {
+		subs[i] = fmt.Sprintf("sub%02d", i)
+	}
+	kws := make([]string, maxRedditKeywords)
+	for i := range kws {
+		kws[i] = fmt.Sprintf("kw%d", i)
+	}
+	e, f := newRedditEnv(t)
+	saveReddit(t, e, RedditSettings{Subs: subs, Keywords: kws})
+	ctx := context.Background()
+
+	// Passage 1 : 5 requêtes (sub00, kw0..kw4), durée virtuelle 8s.
+	e.st.PollSources(ctx, "", true)
+	if f.count() != redditMaxRequestsPerPoll {
+		t.Fatalf("passage 1 : %d requêtes, attendu %d", f.count(), redditMaxRequestsPerPoll)
+	}
+	if dur := f.times[len(f.times)-1].Sub(f.times[0]); dur > 8*time.Second {
+		t.Fatalf("durée virtuelle passage 1 = %v, attendu <= 8s", dur)
+	}
+	st := e.st.sourceStatesSnapshot().get("main")
+	if st.RedditPollCursor != 0 || st.RedditQueryCursor != 5 {
+		t.Fatalf("curseurs après passage 1 : sub=%d query=%d", st.RedditPollCursor, st.RedditQueryCursor)
+	}
+
+	// Passage 2 : 5 requêtes (sub00, kw5..kw9) -> avance à sub01, query 0.
+	e.st.PollSources(ctx, "", false)
+	if f.count() != 2*redditMaxRequestsPerPoll {
+		t.Fatalf("passage 2 : %d requêtes, attendu %d", f.count(), 2*redditMaxRequestsPerPoll)
+	}
+	st = e.st.sourceStatesSnapshot().get("main")
+	if st.RedditPollCursor != 1 || st.RedditQueryCursor != 0 {
+		t.Fatalf("curseurs après passage 2 : sub=%d query=%d", st.RedditPollCursor, st.RedditQueryCursor)
+	}
+}
+
+func TestRedditRegressionBudgetAndMutexRelease(t *testing.T) {
+	e, f := newRedditEnv(t, DefaultRedditSubs...)
+	baseSleep := redditSleep
+	mutexHeldDuringSleep := false
+	redditSleep = func(ctx context.Context, d time.Duration) error {
+		if !redditMu.TryLock() {
+			mutexHeldDuringSleep = true
+		} else {
+			redditMu.Unlock()
+		}
+		return baseSleep(ctx, d)
+	}
+
+	e.st.PollSources(context.Background(), "", true)
+	if f.count() > redditMaxRequestsPerPoll {
+		t.Fatalf("PollSources a dépassé le budget (%d > %d)", f.count(), redditMaxRequestsPerPoll)
+	}
+	if mutexHeldDuringSleep {
+		t.Fatal("redditMu était tenu pendant redditSleep")
+	}
+}
+
+func benchRedditPollSources(b *testing.B, subs, keywords []string) {
+	b.Helper()
+	store, err := OpenStore(b.TempDir())
+	if err != nil {
+		b.Fatal(err)
+	}
+	now := time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC)
+	st := NewStudio(store)
+	st.now = func() time.Time { return now }
+	st.logf = func(string, ...any) {}
+	if err := st.SaveAccount(&Account{Name: "main", Handle: "main", Backend: "dryrun", Timezone: "UTC", Slots: []string{"09:00"}}); err != nil {
+		b.Fatal(err)
+	}
+	if _, err := st.SaveSources("main", SourceSettings{Reddit: RedditSettings{Subs: subs, Keywords: keywords}}, nil); err != nil {
+		b.Fatal(err)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"data":[]}`))
+	}))
+	b.Cleanup(srv.Close)
+
+	oldAPI, oldNow, oldSleep, oldGap := arcticShiftAPI, redditNow, redditSleep, redditGap
+	clock := now
+	arcticShiftAPI = srv.URL
+	redditNow = func() time.Time { return clock }
+	redditSleep = func(_ context.Context, d time.Duration) error { clock = clock.Add(d); return nil }
+	redditGap = redditRequestSpacing
+	b.Cleanup(func() {
+		arcticShiftAPI, redditNow, redditSleep, redditGap = oldAPI, oldNow, oldSleep, oldGap
+	})
+
+	ctx := context.Background()
+	var totalVirt time.Duration
+	b.ResetTimer()
+	for b.Loop() {
+		redditMu.Lock()
+		redditLast = time.Time{}
+		redditMu.Unlock()
+		start := clock
+		st.PollSources(ctx, "", true)
+		dur := clock.Sub(start)
+		if dur > 8*time.Second {
+			b.Fatalf("durée virtuelle par appel PollSources = %v > 8s", dur)
+		}
+		totalVirt += dur
+	}
+	b.ReportMetric(totalVirt.Seconds()/float64(b.N), "virt-s/op")
+}
+
+func BenchmarkRedditPollSources28Subs(b *testing.B) {
+	benchRedditPollSources(b, DefaultRedditSubs, nil)
+}
+
+func BenchmarkRedditPollSources40Subs10Keywords(b *testing.B) {
+	subs := make([]string, maxRedditSubs)
+	for i := range subs {
+		subs[i] = fmt.Sprintf("sub%02d", i)
+	}
+	kws := make([]string, maxRedditKeywords)
+	for i := range kws {
+		kws[i] = fmt.Sprintf("kw%d", i)
+	}
+	benchRedditPollSources(b, subs, kws)
 }
