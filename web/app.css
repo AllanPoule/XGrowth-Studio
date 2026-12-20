@@ -336,6 +336,7 @@ svg.ico-14-va2{width:14px;height:14px;vertical-align:-2px}
 .fx-1{flex:1}
 .fx-1-min0{flex:1;min-width:0}
 .media-drop{position:relative;display:block;margin-top:8px;padding:12px;border:2px dashed var(--line,#888);border-radius:8px;text-align:center;cursor:pointer}
+.skip-wrap{position:fixed;left:0;top:0;z-index:60}
 .skip{position:fixed;left:12px;top:12px;z-index:60;padding:10px 16px;border-radius:var(--r2);background:var(--panel);color:var(--ink);font-weight:600;box-shadow:0 4px 16px rgba(0,0,0,.3)}
 .skip:not(:focus){width:1px;height:1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);clip-path:inset(50%);white-space:nowrap;box-shadow:none}
 .skip:focus{text-decoration:none}

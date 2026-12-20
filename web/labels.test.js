@@ -48,13 +48,32 @@ test("liens icône ✕ : nom accessible présent y compris sur ob-unwatch (KIN-1
   assert.deepEqual(bad, []);
 });
 
-test("tableaux de données : en-têtes <thead>/<th> sur Règles apprises et Journal, et <th> sur chaque <table> (KIN-1168)", () => {
+test("tableaux de données : dataTable() avec <thead>, <tbody> et <th scope=\"col\"> utilisé partout (KIN-1168)", () => {
   const s = fs.readFileSync("web/app.js", "utf8");
-  const rulesThead = s.match(/<thead><tr><th>Portée<\/th><th>Règle<\/th><th>Actions<\/th><\/tr><\/thead><tbody>/g) || [];
-  assert.equal(rulesThead.length, 2);
-  assert.match(s, /<thead><tr><th>Date<\/th><th>Niveau<\/th><th>Message<\/th><\/tr><\/thead><tbody>/);
-  const tablesWithoutTh = [...s.matchAll(/<table\b[^>]*>([\s\S]*?)<\/table>/g)].filter(m => !/<th\b/.test(m[1]));
-  assert.deepEqual(tablesWithoutTh, []);
+  assert.match(s, /function dataTable\(headers, rowsHtml, opts = \{\}\)/);
+  assert.match(s, /<th scope="col"/);
+  assert.match(s, /return `<table\$\{cls\}><thead><tr>\$\{ths\}<\/tr><\/thead><tbody>\$\{rowsHtml\}<\/tbody><\/table>`/);
+  // Aucun <table> brut en dehors de dataTable()
+  const rawTables = [...s.matchAll(/<table\b/g)];
+  assert.equal(rawTables.length, 1);
+  // Les 5 tableaux (statCompare, vPublished, rulesBlock x2, vSettings journal) passent par dataTable()
+  const calls = [...s.matchAll(/\bdataTable\(/g)];
+  assert.ok(calls.length >= 6, `attendu >= 6 occurrences (1 def + 5 appels), trouvé ${calls.length}`);
+});
+
+test("coquille et régions accessibles : landmarks, titres, scrollRegion, barre d'étapes", () => {
+  const s = fs.readFileSync("web/app.js", "utf8");
+  assert.match(s, /function scrollRegion\(label, inner, className = ""\)/);
+  assert.match(s, /role="region" aria-label="\$\{esc\(label\)\}" tabindex="0"/);
+  assert.match(s, /<nav class="skip-wrap" aria-label="Accès rapide"><a class="skip"/);
+  assert.match(s, /<nav class="nav" aria-label="Navigation principale">/);
+  assert.match(s, /<header class="mtop">/);
+  assert.match(s, /<nav class="mnav" aria-label="Navigation mobile">/);
+  assert.match(s, /<main class="authbox">/);
+  assert.match(s, /<header class="ob-top">/);
+  assert.match(s, /<main id="obv"><\/main>/);
+  assert.match(s, /class="steps" role="progressbar"/);
+  assert.match(s, /providerCards\(w\.provider, "ob-", "h2"\)/);
 });
 
 test("baseline-ui CSS : 100dvh, #toasts safe-area + mobile, tabular-nums sur .kpi .v (KIN-1168)", () => {

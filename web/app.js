@@ -275,7 +275,7 @@ async function boot() {
     render();
     liReturn();
   } catch (e) {
-    $("#root").innerHTML = `<div class="authbox"><div class="card"><h3>Studio injoignable</h3><p class="muted">${esc(e.message)}</p><button class="btn" id="retry">Réessayer</button></div></div>`;
+    authShell("Studio injoignable", `<h1>Studio injoignable</h1><p class="muted">${esc(e.message)}</p><button class="btn" id="retry">Réessayer</button>`);
     $("#retry").addEventListener("click", () => location.reload());
   }
 }
@@ -306,16 +306,32 @@ function applyTheme() {
 }
 systemLight?.addEventListener?.("change", () => { if (themePref() === "auto") applyTheme() });
 
-// ------------------------------------------------------------------ écrans d'accès
-function authShell(inner) {
-  $("#root").innerHTML = `<div class="overlay"><div class="authbox">
+// ------------------------------------------------------------------ écrans d'accès et aides structurelles
+const setTitle = (label) => { document.title = `${label} · XGrowth Studio` };
+
+function scrollRegion(label, inner, className = "") {
+  return `<div${className ? ` class="${esc(className)}"` : ""} role="region" aria-label="${esc(label)}" tabindex="0">${inner}</div>`;
+}
+
+function dataTable(headers, rowsHtml, opts = {}) {
+  const ths = headers.map(h => {
+    const [label, cls] = Array.isArray(h) ? h : [h, ""];
+    return `<th scope="col"${cls ? ` class="${esc(cls)}"` : ""}>${esc(label)}</th>`;
+  }).join("");
+  const cls = opts.className ? ` class="${esc(opts.className)}"` : "";
+  return `<table${cls}><thead><tr>${ths}</tr></thead><tbody>${rowsHtml}</tbody></table>`;
+}
+
+function authShell(title, inner) {
+  setTitle(title);
+  $("#root").innerHTML = `<div class="overlay"><main class="authbox">
     <div class="brand brand-auth"><span class="mark">${I.logo}</span><span class="brandword">XGrowth<span class="brand-sub">STUDIO</span></span></div>
     <div class="card">${inner}</div>
-    <p class="small faint ta-c mt-16">Logiciel libre sous AGPL-3.0 · <a href="${SOURCE_URL}" target="_blank" rel="noopener">code source</a></p></div></div>`;
+    <p class="small faint ta-c mt-16">Logiciel libre sous AGPL-3.0 · <a href="${SOURCE_URL}" target="_blank" rel="noopener">code source</a></p></main></div>`;
 }
 
 function renderSetup() {
-  authShell(`<h3>Sécurisez votre studio</h3><p class="muted small">Entrez le code d'installation affiché par le serveur au démarrage (aussi dans <code>~/.xgrowth/setup-code.txt</code>), puis choisissez votre mot de passe.</p>
+  authShell("Sécurisez votre studio", `<h1>Sécurisez votre studio</h1><p class="muted small">Entrez le code d'installation affiché par le serveur au démarrage (aussi dans <code>~/.xgrowth/setup-code.txt</code>), puis choisissez votre mot de passe.</p>
     <form id="f"><label class="l">Code d'installation</label><input aria-label="Code d'installation" name="code" placeholder="XXXXX-XXXXX" autocomplete="one-time-code" required>
     <label class="l">Mot de passe (10 caractères min.)</label><input aria-label="Mot de passe" name="pw" type="password" autocomplete="new-password" minlength="10" required>
     <label class="l">Confirmez</label><input aria-label="Confirmez" name="pw2" type="password" autocomplete="new-password" required>
@@ -329,7 +345,7 @@ function renderSetup() {
 }
 
 function renderLogin() {
-  authShell(`<h3>Connexion</h3><p class="muted small">Votre studio est protégé par mot de passe.</p>
+  authShell("Connexion", `<h1>Connexion</h1><p class="muted small">Votre studio est protégé par mot de passe.</p>
     <form id="f"><label class="l">Mot de passe</label><input aria-label="Mot de passe" name="pw" type="password" autocomplete="current-password" autofocus required>
     <div class="row mt-18"><button class="btn primary w-100">Entrer</button></div></form>`);
   $("#f").onsubmit = async e => {
@@ -400,11 +416,11 @@ function render() {
   const prov = S.ai?.provider, pinfo = (P || []).find(p => p.id === prov);
   const navItem = ([k, l, ic], cls = "") => `<a href="#/${k}" class="${k === r ? "on" : ""} ${cls}"${k === r ? ' aria-current="page"' : ""}>${ic}<span>${l}</span>${c[k] ? `<span class="count">${c[k]}</span>` : ""}</a>`;
   $("#root").innerHTML = `<div class="app">
-    <a class="skip" href="#/${esc(r)}" data-skip>Aller au contenu</a>
+    <nav class="skip-wrap" aria-label="Accès rapide"><a class="skip" href="#/${esc(r)}" data-skip>Aller au contenu</a></nav>
     <aside class="side">
       <div class="brand"><span class="mark">${I.logo}</span><span class="brandword">XGrowth<span class="brand-sub">STUDIO</span></span></div>
       ${S.accounts.length > 1 ? `<div class="ctxbox"><label for="ctx-acc">Compte</label>${ctxSelect(true)}</div>` : ""}
-      <nav class="nav">${routesShown().map(x => navItem(x)).join("")}</nav>
+      <nav class="nav" aria-label="Navigation principale">${routesShown().map(x => navItem(x)).join("")}</nav>
       <div class="grow"></div>
       <button class="aipill" data-go="settings">
         <span class="dot ${pinfo && !pinfo.available ? "off" : ""}"></span>
@@ -413,10 +429,10 @@ function render() {
       <div class="sidefoot"><button class="btn ghost sm" data-act="theme" title="Thème : ${THEME_LABEL[themePref()]}" aria-label="Thème : ${THEME_LABEL[themePref()]}">${themeIcon()}</button><a class="btn ghost sm" href="${SOURCE_URL}" target="_blank" rel="noopener" title="Code source (AGPL-3.0)">Code source</a><span class="spacer"></span><button class="btn ghost sm" data-act="logout" title="Se déconnecter" aria-label="Se déconnecter">${I.out}</button></div>
     </aside>
     <div>
-      <div class="mtop"><span class="mark">${I.logo}</span><span class="brandword">XGrowth<span class="brand-sub">STUDIO</span></span><span class="spacer"></span>${S.accounts.length > 1 ? ctxSelect(true, "ctx-acc-m") : ""}<button class="btn ghost sm" data-go="settings">${esc(providerName(prov))}</button></div>
+      <header class="mtop"><span class="mark">${I.logo}</span><span class="brandword">XGrowth<span class="brand-sub">STUDIO</span></span><span class="spacer"></span>${S.accounts.length > 1 ? ctxSelect(true, "ctx-acc-m") : ""}<button class="btn ghost sm" data-go="settings">${esc(providerName(prov))}</button></header>
       <main class="main"><div class="wrap" id="view" tabindex="-1"></div></main>
     </div>
-    <nav class="mnav">${routesShown().filter(x => x[0] !== "published" && (x[0] !== "comments" || (S.campaigns || []).length)).map(([k, l, ic]) => `<a href="#/${k}" class="${k === r ? "on" : ""}"${k === r ? ' aria-current="page"' : ""}>${ic}<span>${l}</span>${c[k] ? `<span class="count">${c[k]}</span>` : ""}</a>`).join("")}</nav>
+    <nav class="mnav" aria-label="Navigation mobile">${routesShown().filter(x => x[0] !== "published" && (x[0] !== "comments" || (S.campaigns || []).length)).map(([k, l, ic]) => `<a href="#/${k}" class="${k === r ? "on" : ""}"${k === r ? ' aria-current="page"' : ""}>${ic}<span>${l}</span>${c[k] ? `<span class="count">${c[k]}</span>` : ""}</a>`).join("")}</nav>
   </div>`;
   const views = { home: vHome, queue: vQueue, compose: vCompose, calendar: vCalendar, watch: vWatch, published: vPublished, settings: vSettings, comments: vComments, inbox: vInbox, replies: vReplies, reddit: vReddit, control: vControl };
   (views[r] || vHome)($("#view"));
@@ -834,8 +850,8 @@ function vCalendar(v) {
     : tweetCard(p, "planned");
   v.innerHTML = `<div class="head"><div><h1>Calendrier</h1><p>${planned.length} post${planned.length > 1 ? "s" : ""} planifié${planned.length > 1 ? "s" : ""} pour ${isLI(a.name) ? "" : "@"}${esc(a.handle || a.name)}. <span class="tzlabel" title="Les jours et les heures suivent le fuseau du compte, pas celui de votre navigateur">Heures : ${esc(TZ.zoneLabel(zone))}${zone !== TZ.browserZone() ? ` · votre navigateur : ${esc(TZ.zoneLabel(TZ.browserZone()))}` : ""}</span></p></div>
     <div class="row">${S.accounts.length > 1 ? ctxSelect(false, "cal-acc") : ""}${lineFilter()}<button class="btn sm" data-act="week" data-d="-1" aria-label="Semaine précédente">${I.arrowL}</button><button class="btn sm" data-act="week" data-d="0">Cette semaine</button><button class="btn sm" data-act="week" data-d="1" aria-label="Semaine suivante">${I.arrowR}</button><button class="btn sm" data-act="publish-due">${I.send} Publier ce qui est dû</button></div></div>
-    <div class="week">${days.map(k => `<div class="day ${k === today ? "today" : ""}" data-dropday="${k}"><div class="d">${TZ.dayLabel(k)}<b>${TZ.dayNum(k)}</b></div>
-      ${evs.filter(e => e.day === k).sort((x, y) => x.t - y.t).map(ev).join("")}</div>`).join("")}</div>
+    ${scrollRegion("Calendrier de la semaine", days.map(k => `<div class="day ${k === today ? "today" : ""}" data-dropday="${k}"><div class="d">${TZ.dayLabel(k)}<b>${TZ.dayNum(k)}</b></div>
+      ${evs.filter(e => e.day === k).sort((x, y) => x.t - y.t).map(ev).join("")}</div>`).join(""), "week")}
     <h2>File de publication</h2>${planned.length ? `<p class="hint mt-n6">Glissez un post sur un jour pour le caler au premier créneau libre de ce jour, ou dans la file pour changer l'ordre. Au clavier ou sur mobile : les boutons ‹ › d'un post changent son jour, ↑ ↓ changent son rang dans la file.</p>
       <div data-dropqueue>${planned.map(q).join("")}</div>` : empty(I.cal, "Rien de planifié", "Les posts validés apparaissent ici.")}`;
   bindDnD(v);
@@ -921,8 +937,10 @@ function statFresh(p) {
 
 function statCompare(title, groups) {
   if (!groups?.length) return "";
-  return `<div class="card tbl-wrap"><table><tr><th>${esc(title)}</th><th class="num">Posts</th><th class="num">Eng. médian</th><th class="num">Vues</th></tr>
-    ${groups.map(g => `<tr><td>${esc(g.label)}</td><td class="num">${g.posts}</td><td class="num">${pctOrNA(g.medianEngagement)}${g.withEngagement && g.withEngagement < g.posts ? ` <span class="small muted">(${g.withEngagement}/${g.posts})</span>` : ""}</td><td class="num">${nOrNA(g.views)}${g.views != null && g.viewsPosts < g.posts ? ` <span class="small muted">(${g.viewsPosts}/${g.posts})</span>` : ""}</td></tr>`).join("")}</table></div>`;
+  return scrollRegion(`Performances par ${title.toLowerCase()}`, dataTable(
+    [title, ["Posts", "num"], ["Eng. médian", "num"], ["Vues", "num"]],
+    groups.map(g => `<tr><td>${esc(g.label)}</td><td class="num">${g.posts}</td><td class="num">${pctOrNA(g.medianEngagement)}${g.withEngagement && g.withEngagement < g.posts ? ` <span class="small muted">(${g.withEngagement}/${g.posts})</span>` : ""}</td><td class="num">${nOrNA(g.views)}${g.views != null && g.viewsPosts < g.posts ? ` <span class="small muted">(${g.viewsPosts}/${g.posts})</span>` : ""}</td></tr>`).join("")
+  ), "card tbl-wrap");
 }
 
 function statFollowers(list) {
@@ -955,19 +973,22 @@ function vPublished(v) {
     <h2>Comparaisons</h2><p class="small muted">${esc(st.note)}</p>
     ${statCompare("Type de post", st.compare.kind)}${statCompare("Longueur", st.compare.length)}${statCompare("Visuel", st.compare.media)}${statCompare("Origine", st.compare.origin)}
     <h2>Abonnés</h2>${st.followers.length ? statFollowers(st.followers) : `<p>${NA}</p>`}
-    <h2>Historique</h2>${ps.length ? `<div class="card tbl-wrap"><table><tr><th>Date</th><th>Post</th><th class="num">Vues</th><th class="num">♥</th><th class="num">↻</th><th class="num">Eng.</th><th>Dernier relevé</th></tr>
-      ${ps.map(p => { const u = post(p.id) ? tweetURL(post(p.id)) : ""; return `<tr><td class="small muted nowrap">${fmtDate(p.publishedAt, { dateStyle: "short", timeStyle: "short" })}</td><td>${u ? `<a href="${esc(u)}" target="_blank" rel="noopener">` : ""}${esc(p.text)}${u ? "</a>" : ""}</td><td class="num">${nOrNA(p.views)}</td><td class="num">${nOrNA(p.likes)}</td><td class="num">${nOrNA(p.retweets)}</td><td class="num">${pctOrNA(p.engagementPct)}</td><td class="small nowrap">${statFresh(p)}</td></tr>` }).join("")}</table></div>` : empty(I.chart, "Aucune publication sur cette période", "Changez de période ou de compte, ou publiez : les statistiques apparaîtront ici.")}`;
+    <h2>Historique</h2>${ps.length ? scrollRegion("Historique des publications", dataTable(
+      ["Date", "Post", ["Vues", "num"], ["♥", "num"], ["↻", "num"], ["Eng.", "num"], "Dernier relevé"],
+      ps.map(p => { const u = post(p.id) ? tweetURL(post(p.id)) : ""; return `<tr><td class="small muted nowrap">${fmtDate(p.publishedAt, { dateStyle: "short", timeStyle: "short" })}</td><td>${u ? `<a href="${esc(u)}" target="_blank" rel="noopener">` : ""}${esc(p.text)}${u ? "</a>" : ""}</td><td class="num">${nOrNA(p.views)}</td><td class="num">${nOrNA(p.likes)}</td><td class="num">${nOrNA(p.retweets)}</td><td class="num">${pctOrNA(p.engagementPct)}</td><td class="small nowrap">${statFresh(p)}</td></tr>` }).join("")
+    ), "card tbl-wrap") : empty(I.chart, "Aucune publication sur cette période", "Changez de période ou de compte, ou publiez : les statistiques apparaîtront ici.")}`;
   }).catch(e => { if (seq === statSeq && $("#statbody")) $("#statbody").innerHTML = `<p class="muted">Statistiques indisponibles : ${esc(e.message)}</p>` });
 }
 
 // ------------------------------------------------------------------ réglages
-function providerCards(selected, prefix = "") {
+function providerCards(selected, prefix = "", tag = "h3") {
+  const hCls = tag === "h2" ? ' class="h-sub"' : "";
   return `<div class="prov">${(P || []).map(p => {
     const st = PROVIDER_STYLE[p.id] || {};
     const status = p.available ? `<span class="pill ok">${p.kind === "cli" ? "Installé" : "Configuré"}</span>` : `<span class="pill">${p.kind === "cli" ? "Non installé" : "Clé absente"}</span>`;
     return `<button class="pcard ${p.id === selected ? "on" : ""} ${p.available ? "" : "na"}" data-act="${prefix}pick" data-p="${esc(p.id)}">
       <span class="check">${I.check}</span><div class="logo ${st.c || ""}">${st.l}</div>
-      <h3>${esc(p.name)}</h3><div class="small muted">${esc(p.vendor)} · ${p.kind === "cli" ? "CLI locale" : "API"}${p.experimental ? " · expérimental" : ""}</div>
+      <${tag}${hCls}>${esc(p.name)}</${tag}><div class="small muted">${esc(p.vendor)} · ${p.kind === "cli" ? "CLI locale" : "API"}${p.experimental ? " · expérimental" : ""}</div>
       <div class="row mt-10">${status}${p.version ? `<span class="small faint">${esc(p.version.slice(0, 28))}</span>` : ""}</div>
       <p class="small muted m-10-b0">${esc(p.hint)}</p></button>`;
   }).join("")}</div>`;
@@ -1104,8 +1125,8 @@ function rulesBlock() {
     <div class="row mt-8"><label class="toggle"><input type="checkbox" data-setting="autoPerfAnalysis" ${S.settings.autoPerfAnalysis ? "checked" : ""}><span class="sw"></span>Analyse hebdomadaire des performances</label>
       <span class="spacer"></span><span class="small muted">Les règles de performance restent à valider.</span>
       <button class="btn sm" data-act="perf-analyze">${I.spark} Analyser les performances</button></div>
-    ${live.length ? `<table class="mt-12"><thead><tr><th>Portée</th><th>Règle</th><th>Actions</th></tr></thead><tbody>${live.map(row).join("")}</tbody></table>` : `<p class="hint">Aucune règle apprise pour l'instant.</p>`}
-    ${old.length ? `<details class="tune mt-10"><summary>Règles refusées ou retirées (${old.length})</summary><table><thead><tr><th>Portée</th><th>Règle</th><th>Actions</th></tr></thead><tbody>${old.map(row).join("")}</tbody></table></details>` : ""}`;
+    ${live.length ? dataTable(["Portée", "Règle", "Actions"], live.map(row).join(""), { className: "mt-12" }) : `<p class="hint">Aucune règle apprise pour l'instant.</p>`}
+    ${old.length ? `<details class="tune mt-10"><summary>Règles refusées ou retirées (${old.length})</summary>${dataTable(["Portée", "Règle", "Actions"], old.map(row).join(""))}</details>` : ""}`;
 }
 
 // bilan de POST /api/rules/analyze : nombre de règles proposées, suivi de
@@ -1156,7 +1177,10 @@ function vSettings(v) {
       ${feedbackList()}
       ${rulesBlock()}</div>
     <h2>Journal</h2>
-    <div class="card log-box"><table><thead><tr><th>Date</th><th>Niveau</th><th>Message</th></tr></thead><tbody>${(S.log || []).slice().reverse().map(e => `<tr><td class="small muted nowrap">${fmtDate(e.at, { dateStyle: "short", timeStyle: "short" })}</td><td><span class="pill ${e.level === "error" ? "bad" : ""}">${e.level}</span></td><td class="small">${esc(e.message)}</td></tr>`).join("") || `<tr><td colspan="3" class="muted">Rien pour l'instant.</td></tr>`}</tbody></table></div>`;
+    ${scrollRegion("Journal d'activité", dataTable(
+      ["Date", "Niveau", "Message"],
+      (S.log || []).slice().reverse().map(e => `<tr><td class="small muted nowrap">${fmtDate(e.at, { dateStyle: "short", timeStyle: "short" })}</td><td><span class="pill ${e.level === "error" ? "bad" : ""}">${e.level}</span></td><td class="small">${esc(e.message)}</td></tr>`).join("") || `<tr><td colspan="3" class="muted">Rien pour l'instant.</td></tr>`
+    ), "card log-box")}`;
   $$("[data-setting]", v).forEach(i => i.onchange = () => run(null, () => api("/api/settings", { [i.dataset.setting]: i.type === "number" ? Number(i.value) : i.checked }), "Réglage enregistré"));
   $$("[data-fb-cat]", v).forEach(sel => sel.onchange = () => run(null, () => api(`/api/learnings/${sel.dataset.fbCat}`, { category: sel.value }), "Catégorie enregistrée"));
   $$("[data-timing-mode]", v).forEach(sel => sel.onchange = () => {
@@ -1669,9 +1693,13 @@ const wizard = {
     // run() a désactivé le bouton focalisé : le focus est retombé sur BODY, on le pose sur le h1 de l'étape
     const lost = !snap && !!$("#root .ob") && (!document.activeElement || document.activeElement === document.body);
     const first = w.addOnly ? 2 : 0;
+    const shown = st.slice(first), total = shown.length, cur = Math.min(total, Math.max(1, w.step - first + 1));
+    const stepName = st[w.step] || "Bienvenue";
+    setTitle(stepName);
+    const stepLabel = `Étape ${cur} sur ${total} : ${stepName}`;
     $("#root").innerHTML = `<div class="overlay"><div class="ob">
-      <div class="ob-top"><span class="mark">${I.logo}</span><span class="brandword">XGrowth<span class="brand-sub">STUDIO</span></span><div class="steps">${st.slice(first).map((_, i) => `<i class="${i + first === w.step ? "on" : i + first < w.step ? "done" : ""}"></i>`).join("")}</div></div>
-      <div id="obv"></div></div></div>`;
+      <header class="ob-top"><span class="mark">${I.logo}</span><span class="brandword">XGrowth<span class="brand-sub">STUDIO</span></span><div class="steps" role="progressbar" aria-label="Progression de la configuration" aria-valuemin="1" aria-valuemax="${total}" aria-valuenow="${cur}" aria-valuetext="${esc(stepLabel)}"><span class="sr-only">${esc(stepLabel)}</span>${shown.map((_, i) => `<i aria-hidden="true" class="${i + first === w.step ? "on" : i + first < w.step ? "done" : ""}"></i>`).join("")}</div></header>
+      <main id="obv"></main></div></div>`;
     this["s" + w.step]($("#obv"));
     focusRestore(snap, lost);
   },
@@ -1694,7 +1722,7 @@ const wizard = {
     const w = this.w;
     v.innerHTML = `<h1>Quelle IA écrit pour vous ?</h1>
       <p class="lead">XGrowth a détecté les IA disponibles sur ce serveur. Les CLI utilisent vos abonnements existants (Claude, ChatGPT) : rien à payer en plus.</p>
-      ${providerCards(w.provider, "ob-")}
+      ${providerCards(w.provider, "ob-", "h2")}
       <div class="row mt-16"><input aria-label="Modèle" id="obm" value="${esc(w.model)}" placeholder="Modèle (facultatif) — ${esc((P || []).find(p => p.id === w.provider)?.defaultModel || "")}" class="fx-1 w-auto">
         <button class="btn" data-act="ob-test">${I.spark} Tester cette IA</button><button class="btn ghost sm" data-act="ob-redetect" aria-label="Relancer la détection de l'IA" title="Relancer la détection de l'IA">${I.refresh.replace("<svg ", '<svg aria-hidden="true" ')}</button></div>
       <div id="obt">${w.test && w.test.provider === w.provider ? aiTestResult(w.test) : ""}</div>
@@ -1740,7 +1768,7 @@ const wizard = {
   s4(v) {
     const w = this.w;
     v.innerHTML = `<h1>Votre rythme et vos garde-fous</h1><p class="lead">Validez un brouillon : il prend automatiquement le prochain créneau libre.</p>
-      <div class="prov">${RHYTHMS.map(([t, slots, n], i) => `<button class="pcard ${w.rhythm === i ? "on" : ""}" data-act="ob-rhythm" data-i="${i}"><span class="check">${I.check}</span><h3>${t}</h3><div class="small muted">${n} post${n > 1 ? "s" : ""} par jour</div><div class="chips mt-10">${slots.map(s => `<span class="pill">${s}</span>`).join("")}</div></button>`).join("")}</div>
+      <div class="prov">${RHYTHMS.map(([t, slots, n], i) => `<button class="pcard ${w.rhythm === i ? "on" : ""}" data-act="ob-rhythm" data-i="${i}"><span class="check">${I.check}</span><h2 class="h-sub">${t}</h2><div class="small muted">${n} post${n > 1 ? "s" : ""} par jour</div><div class="chips mt-10">${slots.map(s => `<span class="pill">${s}</span>`).join("")}</div></button>`).join("")}</div>
       <div class="grid"><div><label class="l">Fuseau horaire</label><input aria-label="Fuseau horaire" id="otz" value="${esc(w.tz)}"></div><div><label class="l">Votre nom (signe les validations)</label><input aria-label="Votre nom" id="owho" value="${esc(w.validator)}" placeholder="Prénom"></div></div>
       <label class="l">Concurrents à ne jamais nommer (facultatif)</label><input aria-label="Concurrents à ne jamais nommer" id="ocomp" value="${esc(w.competitors)}" placeholder="Acme, Globex">
       ${this.nav()}`;
@@ -2009,7 +2037,7 @@ function vComments(v) {
   const campName = id => camps.find(c => c.id === id)?.name || "campagne supprimée";
   const body = f === "out"
     ? (lists.out.length || dismissed.length ? `${lists.out.map(p => tweetCard(p, "view")).join("")}
-        ${dismissed.length ? `<h3 class="mt-18">Écartés par l'IA</h3>${dismissed.slice(0, 60).map(c => { const url = safeURL(c.url); return `<div class="card cand"><div class="row"><b>@${esc(c.author)}</b>${c.followers ? `<span class="small muted">${nf(c.followers)} abonnés</span>` : ""}<span class="spacer"></span><span class="pill">${esc(campName(c.campaignId))}</span>${c.score ? `<span class="pill">${c.score}/5</span>` : ""}</div>
+        ${dismissed.length ? `<h2 class="h-sub mt-18">Écartés par l'IA</h2>${dismissed.slice(0, 60).map(c => { const url = safeURL(c.url); return `<div class="card cand"><div class="row"><b>@${esc(c.author)}</b>${c.followers ? `<span class="small muted">${nf(c.followers)} abonnés</span>` : ""}<span class="spacer"></span><span class="pill">${esc(campName(c.campaignId))}</span>${c.score ? `<span class="pill">${c.score}/5</span>` : ""}</div>
           <div class="tw-text small">${esc(c.text)}</div>${c.reason ? `<div class="hint">${esc(c.reason)}</div>` : ""}${url ? `<a class="small" href="${esc(url)}" target="_blank" rel="noopener">Voir sur X</a>` : ""}</div>`; }).join("")}` : ""}`
       : empty(I.x, "Rien d'écarté", "Les posts écartés par l'IA et les réponses rejetées apparaîtront ici."))
     : lists[f].length ? lists[f].map(p => tweetCard(p, f === "todo" ? "edit" : p.status === "published" ? "view" : "planned")).join("")

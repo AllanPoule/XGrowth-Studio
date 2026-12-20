@@ -227,7 +227,7 @@ td {padding:13px}
 .authbox {margin-top:clamp(60px,12vh,120px)}
 .authbox .brand {justify-content:center;padding-bottom:27px}
 .authbox .card {padding:32px;border-radius:22px;box-shadow:var(--shadow)}
-.authbox h3 {font-size:19px;letter-spacing:-.035em}
+.authbox h1,.authbox h3 {font-size:19px;font-weight:740;letter-spacing:-.035em;margin:0 0 4px}
 .ob {max-width:870px;padding-top:42px}
 .ob-top {margin-bottom:50px}
 .ob-top .brandword {font-size:19px}
