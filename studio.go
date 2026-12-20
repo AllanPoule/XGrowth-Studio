@@ -1157,8 +1157,13 @@ type FetchResult struct {
 
 // PollWatch interroge les cibles de veille arrivées à échéance (toutes si force).
 func (s *Studio) PollWatch(ctx context.Context, account string, force bool) []FetchResult {
-	d := s.store.Snapshot()
+	res, _ := s.pollWatch(ctx, s.store.Snapshot(), account, force)
+	return res
+}
+
+func (s *Studio) pollWatch(ctx context.Context, d *Data, account string, force bool) ([]FetchResult, bool) {
 	var res []FetchResult
+	mutated := false
 	for _, a := range d.Accounts {
 		if account != "" && !strings.EqualFold(a.Name, account) {
 			continue
@@ -1189,6 +1194,7 @@ func (s *Studio) PollWatch(ctx context.Context, account string, force bool) []Fe
 				r.Added = s.addItems(a.Name, src, ts, 20)
 			}
 			wid := w.ID
+			mutated = true
 			_ = s.store.Update(func(d *Data) error {
 				if acc := d.Account(a.Name); acc != nil {
 					for i := range acc.Watch {
@@ -1205,7 +1211,7 @@ func (s *Studio) PollWatch(ctx context.Context, account string, force bool) []Fe
 			res = append(res, r)
 		}
 	}
-	return res
+	return res, mutated
 }
 
 func (s *Studio) ImportBookmarks(ctx context.Context, account string, n int) (FetchResult, error) {
@@ -1275,8 +1281,13 @@ type TriageResult struct {
 // exception, voulue par l'utilisateur : avec AutoDraft (ou draft=true), un
 // brouillon est rédigé pour chaque contenu suggéré, qui passe en « rédigé ».
 func (s *Studio) TriagePending(ctx context.Context, account string, onlyAuto, draft bool) []TriageResult {
-	d := s.store.Snapshot()
+	res, _ := s.triagePending(ctx, s.store.Snapshot(), account, onlyAuto, draft)
+	return res
+}
+
+func (s *Studio) triagePending(ctx context.Context, d *Data, account string, onlyAuto, draft bool) ([]TriageResult, bool) {
 	var res []TriageResult
+	mutated := false
 	for _, a := range d.Accounts {
 		if account != "" && !strings.EqualFold(a.Name, account) {
 			continue
@@ -1302,6 +1313,7 @@ func (s *Studio) TriagePending(ctx context.Context, account string, onlyAuto, dr
 				break
 			}
 			var kept []string
+			mutated = true
 			_ = s.store.Update(func(d *Data) error {
 				for _, o := range outs {
 					it := d.Item(o.ID)
@@ -1331,7 +1343,7 @@ func (s *Studio) TriagePending(ctx context.Context, account string, onlyAuto, dr
 		}
 		res = append(res, r)
 	}
-	return res
+	return res, mutated
 }
 
 // ---------------------------------------------------------------- statistiques
@@ -1356,8 +1368,13 @@ func hasLateMetrics(p *Post) bool {
 // post plus ancien qui n'a jamais reçu de mesure tardive est relevé une
 // dernière fois (rattrapage), au plus metricsCatchUpMax fois.
 func (s *Studio) RefreshMetrics(ctx context.Context, maxAge time.Duration) (int, error) {
-	d := s.store.Snapshot()
+	updated, err, _ := s.refreshMetrics(ctx, s.store.Snapshot(), maxAge)
+	return updated, err
+}
+
+func (s *Studio) refreshMetrics(ctx context.Context, d *Data, maxAge time.Duration) (int, error, bool) {
 	updated := 0
+	mutated := false
 	var lastErr error
 	for _, p := range d.Posts {
 		if p.Status != StatusPublished || p.TweetID == "" || strings.HasPrefix(p.TweetID, "dry-") || p.PublishedAt == nil {
@@ -1394,6 +1411,7 @@ func (s *Studio) RefreshMetrics(ctx context.Context, maxAge time.Duration) (int,
 			// la tentative est comptée avant l'appel : un échec ne relance pas
 			// le rattrapage à chaque passage.
 			id := p.ID
+			mutated = true
 			_ = s.store.Update(func(d *Data) error {
 				if x := d.Post(id); x != nil {
 					x.MetricsCatchUps++
@@ -1414,6 +1432,7 @@ func (s *Studio) RefreshMetrics(ctx context.Context, maxAge time.Duration) (int,
 			m.EngagementRate = float64(eng) / float64(m.Views) * 100
 		}
 		id := p.ID
+		mutated = true
 		_ = s.store.Update(func(d *Data) error {
 			if x := d.Post(id); x != nil {
 				x.Metrics = m
@@ -1422,7 +1441,7 @@ func (s *Studio) RefreshMetrics(ctx context.Context, maxAge time.Duration) (int,
 		})
 		updated++
 	}
-	return updated, lastErr
+	return updated, lastErr, mutated
 }
 
 // Tick est un passage complet (publication puis traitements IA), pour la
@@ -1468,38 +1487,86 @@ func (s *Studio) TickAI(ctx context.Context) map[string]any {
 	}
 	defer s.endLoop(schedulerLoopAI)
 	ctx = schedulerCtx(ctx)
-	if r := s.PollWatch(ctx, "", false); len(r) > 0 {
-		out["watch"] = r
+	var d *Data
+	snap := func() *Data {
+		if d == nil {
+			d = s.store.Snapshot()
+		}
+		return d
 	}
-	if r := s.TriagePending(ctx, "", true, false); len(r) > 0 {
-		out["triage"] = r
+	if r, mutated := s.pollWatch(ctx, snap(), "", false); len(r) > 0 || mutated {
+		if len(r) > 0 {
+			out["watch"] = r
+		}
+		if mutated {
+			d = nil
+		}
 	}
-	if r := s.PollSources(ctx, "", false); len(r) > 0 {
-		out["sources"] = r
+	if r, mutated := s.triagePending(ctx, snap(), "", true, false); len(r) > 0 || mutated {
+		if len(r) > 0 {
+			out["triage"] = r
+		}
+		if mutated {
+			d = nil
+		}
 	}
-	if r := s.DraftNews(ctx); len(r) > 0 {
-		out["news"] = r
+	if r, mutated := s.pollSources(ctx, snap(), "", false); len(r) > 0 || mutated {
+		if len(r) > 0 {
+			out["sources"] = r
+		}
+		if mutated {
+			d = nil
+		}
 	}
-	if n, _ := s.RefreshMetrics(ctx, 6*time.Hour); n > 0 {
-		out["metrics"] = n
+	if r, mutated := s.draftNews(ctx, snap()); len(r) > 0 || mutated {
+		if len(r) > 0 {
+			out["news"] = r
+		}
+		if mutated {
+			d = nil
+		}
 	}
-	if n, _ := s.RecordFollowers(ctx); n > 0 {
-		out["followers"] = n
+	if n, _, mutated := s.refreshMetrics(ctx, snap(), 6*time.Hour); n > 0 || mutated {
+		if n > 0 {
+			out["metrics"] = n
+		}
+		if mutated {
+			d = nil
+		}
 	}
-	if r := s.SyncInbox(ctx, "", false); len(r) > 0 {
-		out["inbox"] = r
+	if n, _, mutated := s.recordFollowers(ctx, snap()); n > 0 || mutated {
+		if n > 0 {
+			out["followers"] = n
+		}
+		if mutated {
+			d = nil
+		}
 	}
-	if r := s.RunCampaigns(ctx); len(r) > 0 {
-		out["campaigns"] = r
+	if r, mutated := s.syncInbox(ctx, snap(), "", false); len(r) > 0 || mutated {
+		if len(r) > 0 {
+			out["inbox"] = r
+		}
+		if mutated {
+			d = nil
+		}
 	}
-	if synthesisDue(s.store.Snapshot(), s.now()) {
+	if r, mutated := s.runCampaigns(ctx, snap()); len(r) > 0 || mutated {
+		if len(r) > 0 {
+			out["campaigns"] = r
+		}
+		if mutated {
+			d = nil
+		}
+	}
+	if synthesisDue(snap(), s.now()) {
 		if r, err := s.Synthesize(ctx, ""); err == nil {
 			out["synthesis"] = r
 		} else {
 			_ = s.store.Update(func(d *Data) error { d.AddLog("error", "synthèse des retours : %s", perfErrorKind(err)); return nil })
 		}
+		d = nil
 	}
-	if perfAnalysisDue(s.store.Snapshot(), s.now()) {
+	if perfAnalysisDue(snap(), s.now()) {
 		// seuls les comptes dus sont analysés, chacun selon son propre état
 		// (perfAccountDue). En cas d'échec de l'IA, analyzePerformance a déjà
 		// journalisé l'erreur (par catégorie fixe) et le prochain essai dans

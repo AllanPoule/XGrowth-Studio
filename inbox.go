@@ -171,8 +171,13 @@ func (s *Studio) SetInboxSettings(account string, in InboxSettings) (*Account, e
 // dont la boîte est activée. account vide = tous ; force ignore la fréquence
 // (jamais le plafond). Appelée par TickAI et jamais par TickPublish.
 func (s *Studio) SyncInbox(ctx context.Context, account string, force bool) []InboxResult {
-	d := s.store.Snapshot()
+	res, _ := s.syncInbox(ctx, s.store.Snapshot(), account, force)
+	return res
+}
+
+func (s *Studio) syncInbox(ctx context.Context, d *Data, account string, force bool) ([]InboxResult, bool) {
 	var res []InboxResult
+	mutated := false
 	for _, a := range d.Accounts {
 		if account != "" && !strings.EqualFold(a.Name, account) {
 			continue
@@ -180,13 +185,22 @@ func (s *Studio) SyncInbox(ctx context.Context, account string, force bool) []In
 		if isLinkedIn(a) || !a.Inbox.Enabled {
 			continue
 		}
-		s.markInboxAnswered(a.Name)
+		if s.markInboxAnswered(d, a.Name) {
+			mutated = true
+		}
 		if r, ran := s.syncInboxAccount(ctx, d, a, force); ran {
 			res = append(res, r)
+			mutated = true
 		}
 	}
-	s.pruneInbox()
-	return res
+	var pruneSnap *Data
+	if !mutated {
+		pruneSnap = d
+	}
+	if s.pruneInboxWith(pruneSnap) {
+		mutated = true
+	}
+	return res, mutated
 }
 
 func (s *Studio) syncInboxAccount(ctx context.Context, d *Data, a *Account, force bool) (InboxResult, bool) {
@@ -356,7 +370,23 @@ func (d *Data) addInbox(a *Account, p *Post, ts []Tweet, me string, now time.Tim
 
 // markInboxAnswered : une réponse dont le brouillon a été publié (par l'action
 // habituelle de l'utilisateur) passe à « Répondu ».
-func (s *Studio) markInboxAnswered(account string) {
+func (s *Studio) markInboxAnswered(snap *Data, account string) bool {
+	if snap != nil {
+		hasPending := false
+		for _, e := range snap.Inbox {
+			if e.Account != account || e.Status != InboxTodo || e.DraftPostID == "" {
+				continue
+			}
+			if p := snap.Post(e.DraftPostID); p != nil && p.Status == StatusPublished {
+				hasPending = true
+				break
+			}
+		}
+		if !hasPending {
+			return false
+		}
+	}
+	changed := false
 	_ = s.store.Update(func(d *Data) error {
 		for _, e := range d.Inbox {
 			if e.Account != account || e.Status != InboxTodo || e.DraftPostID == "" {
@@ -364,17 +394,54 @@ func (s *Studio) markInboxAnswered(account string) {
 			}
 			if p := d.Post(e.DraftPostID); p != nil && p.Status == StatusPublished {
 				e.Status, e.UpdatedAt = InboxAnswered, s.now().UTC()
+				changed = true
 			}
+		}
+		if !changed {
+			return errors.New("rien à faire")
 		}
 		return nil
 	})
+	return changed
+}
+
+func inboxNeedsPrune(d *Data, now time.Time) bool {
+	if len(d.Inbox) == 0 {
+		return false
+	}
+	if len(d.Inbox) > inboxMax {
+		return true
+	}
+	cut := now.Add(-inboxKeepDays * 24 * time.Hour)
+	for _, e := range d.Inbox {
+		if e.Status != InboxTodo && e.UpdatedAt.Before(cut) {
+			return true
+		}
+	}
+	return false
 }
 
 // pruneInbox purge les réponses traitées anciennes et borne la liste.
 func (s *Studio) pruneInbox() {
+	s.pruneInboxWith(nil)
+}
+
+func (s *Studio) pruneInboxWith(snap *Data) bool {
+	if snap != nil {
+		if !inboxNeedsPrune(snap, s.now()) {
+			return false
+		}
+	} else {
+		var needed bool
+		s.store.View(func(d *Data) { needed = inboxNeedsPrune(d, s.now()) })
+		if !needed {
+			return false
+		}
+	}
+	pruned := false
 	_ = s.store.Update(func(d *Data) error {
-		if len(d.Inbox) == 0 {
-			return nil
+		if !inboxNeedsPrune(d, s.now()) {
+			return errors.New("rien à faire")
 		}
 		cut := s.now().Add(-inboxKeepDays * 24 * time.Hour)
 		kept := d.Inbox[:0]
@@ -388,8 +455,10 @@ func (s *Studio) pruneInbox() {
 			kept = kept[len(kept)-inboxMax:]
 		}
 		d.Inbox = kept
+		pruned = true
 		return nil
 	})
+	return pruned
 }
 
 // SetInboxStatus : « À traiter », « Répondu » ou « Ignoré », par décision de l'utilisateur.

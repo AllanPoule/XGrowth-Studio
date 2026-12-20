@@ -332,16 +332,31 @@ type CampaignRun struct {
 
 // RunCampaigns : passage du planificateur sur toutes les campagnes actives.
 func (s *Studio) RunCampaigns(ctx context.Context) []CampaignRun {
+	out, _ := s.runCampaigns(ctx, s.store.Snapshot())
+	return out
+}
+
+func (s *Studio) runCampaigns(ctx context.Context, d *Data) ([]CampaignRun, bool) {
 	var out []CampaignRun
-	for _, c := range s.store.Snapshot().Campaigns {
+	mutated := false
+	cur := d
+	for _, c := range d.Campaigns {
 		if !c.Active {
 			continue
 		}
-		if r := s.RunCampaign(ctx, c.ID, false); r.Skipped == "" {
+		if cur == nil {
+			cur = s.store.Snapshot()
+		}
+		r, m := s.runCampaign(ctx, cur, c.ID, false)
+		if m {
+			mutated = true
+			cur = nil
+		}
+		if r.Skipped == "" {
 			out = append(out, r)
 		}
 	}
-	return out
+	return out, mutated
 }
 
 func authorKey(h string) string {
@@ -352,20 +367,24 @@ func authorKey(h string) string {
 // du jour), puis fait qualifier les candidats et rédiger les réponses. Hors
 // passage forcé, une campagne tourne au plus une fois par heure, dans sa fenêtre.
 func (s *Studio) RunCampaign(ctx context.Context, id string, force bool) CampaignRun {
-	d := s.store.Snapshot()
+	r, _ := s.runCampaign(ctx, s.store.Snapshot(), id, force)
+	return r
+}
+
+func (s *Studio) runCampaign(ctx context.Context, d *Data, id string, force bool) (CampaignRun, bool) {
 	c := d.Campaign(id)
 	if c == nil {
-		return CampaignRun{Campaign: id, Error: "campagne inconnue"}
+		return CampaignRun{Campaign: id, Error: "campagne inconnue"}, false
 	}
 	r := CampaignRun{Campaign: c.ID, Name: c.Name}
 	a := d.Account(c.Account)
 	if a == nil {
 		r.Error = fmt.Sprintf("compte %q inconnu", c.Account)
-		return r
+		return r, false
 	}
 	if isLinkedIn(a) {
 		r.Skipped = "campagnes indisponibles sur LinkedIn"
-		return r
+		return r, false
 	}
 	now := s.now()
 	loc := location(a)
@@ -381,7 +400,7 @@ func (s *Studio) RunCampaign(ctx context.Context, id string, force bool) Campaig
 			r.Skipped = "passage récent"
 		}
 		if r.Skipped != "" {
-			return r
+			return r, false
 		}
 	}
 	day := now.In(loc).Format("2006-01-02")
@@ -474,7 +493,7 @@ func (s *Studio) RunCampaign(ctx context.Context, id string, force bool) Campaig
 			return nil
 		})
 	}
-	return r
+	return r, true
 }
 
 func campaignBlock(c *Campaign, prompt string) string {

@@ -269,20 +269,30 @@ type SourcesResult struct {
 // relevé sert de référence (rien n'est ajouté) ; ensuite, seules les nouveautés
 // arrivent dans la veille. Hors relevé forcé, au plus une fois par intervalle.
 func (s *Studio) PollSources(ctx context.Context, account string, force bool) []SourcesResult {
-	d := s.store.Snapshot()
-	states := s.sourceStatesSnapshot()
+	out, _ := s.pollSources(ctx, s.store.Snapshot(), account, force)
+	return out
+}
+
+func (s *Studio) pollSources(ctx context.Context, d *Data, account string, force bool) ([]SourcesResult, bool) {
+	var states sourceStates
 	every := time.Duration(orDefault(d.Settings.SourcesEveryMinutes, defaultSourcesEvery)) * time.Minute
 	out := []SourcesResult{} // toujours une liste, même vide
+	mutated := false
 	for _, a := range d.Accounts {
 		if isLinkedIn(a) || (account != "" && !strings.EqualFold(a.Name, account)) || (a.Sources.Changelog == "" && a.Sources.GitHubUser == "" && len(a.Sources.Reddit.Subs) == 0) {
 			continue
+		}
+		if states == nil {
+			states = s.sourceStatesSnapshot()
 		}
 		st := states.get(a.Name)
 		r := SourcesResult{Account: a.Name}
 		now := s.now().UTC()
 		var items []*Item
 		var errs []string
-		if c := a.Sources.Changelog; c != "" && (force || now.Sub(st.ChangelogAt) >= every) {
+		changelogDue := a.Sources.Changelog != "" && (force || now.Sub(st.ChangelogAt) >= every)
+		if changelogDue {
+			c := a.Sources.Changelog
 			text, err := fetchText(ctx, c)
 			if err != nil {
 				errs = append(errs, "changelog : "+err.Error())
@@ -321,7 +331,9 @@ func (s *Studio) PollSources(ctx context.Context, account string, force bool) []
 				}
 			}
 		}
-		if u := a.Sources.GitHubUser; u != "" && (force || now.Sub(st.StarsAt) >= every) {
+		starsDue := a.Sources.GitHubUser != "" && (force || now.Sub(st.StarsAt) >= every)
+		if starsDue {
+			u := a.Sources.GitHubUser
 			repos, err := fetchStars(ctx, u)
 			if err != nil {
 				errs = append(errs, err.Error())
@@ -356,39 +368,47 @@ func (s *Studio) PollSources(ctx context.Context, account string, force bool) []
 				st.StarsSeen, st.StarsAt = keepLast(st.StarsSeen, 2000), now
 			}
 		}
-		r.Error = strings.Join(errs, " ; ")
-		st.LastError = r.Error
+		prevRedditErr := st.RedditError
+		prevRedditAfterLen := len(st.RedditAfter)
 		redditItems, redditRan := redditPoll(ctx, a, &st, now, force)
-		_ = s.updateSources(a.Name, func(d *Data, x *SourceState) {
-			*x = st
-			d.Items = append(d.Items, items...)
-			// dédoublonnage par URL contre tous les contenus, y compris traités
-			known := map[string]bool{}
-			for _, it := range d.Items {
-				if it.Account == a.Name && it.URL != "" {
-					known[it.URL] = true
+		redditCleared := len(a.Sources.Reddit.Subs) == 0 && (prevRedditErr != "" || prevRedditAfterLen > 0)
+		if changelogDue || starsDue || redditRan || redditCleared {
+			r.Error = strings.Join(errs, " ; ")
+			if changelogDue || starsDue {
+				st.LastError = r.Error
+			}
+			mutated = true
+			_ = s.updateSources(a.Name, func(d *Data, x *SourceState) {
+				*x = st
+				d.Items = append(d.Items, items...)
+				// dédoublonnage par URL contre tous les contenus, y compris traités
+				known := map[string]bool{}
+				for _, it := range d.Items {
+					if it.Account == a.Name && it.URL != "" {
+						known[it.URL] = true
+					}
 				}
-			}
-			for _, it := range redditItems {
-				if !known[it.URL] {
-					known[it.URL] = true
-					d.Items = append(d.Items, it)
-					r.Reddit++
+				for _, it := range redditItems {
+					if !known[it.URL] {
+						known[it.URL] = true
+						d.Items = append(d.Items, it)
+						r.Reddit++
+					}
 				}
-			}
-			if redditRan {
-				r.RedditErr = st.RedditError
-				if st.RedditError != "" {
-					d.AddLog("error", "Reddit de @%s : %s", a.Handle, st.RedditError)
+				if redditRan {
+					r.RedditErr = st.RedditError
+					if st.RedditError != "" {
+						d.AddLog("error", "Reddit de @%s : %s", a.Handle, st.RedditError)
+					}
 				}
-			}
-			if r.Error != "" {
-				d.AddLog("error", "sources de @%s : %s", a.Handle, r.Error)
-			}
-		})
+				if r.Error != "" {
+					d.AddLog("error", "sources de @%s : %s", a.Handle, r.Error)
+				}
+			})
+		}
 		out = append(out, r)
 	}
-	return out
+	return out, mutated
 }
 
 // ---------------------------------------------------------------- actualités
@@ -415,13 +435,18 @@ func newsPrompt(a *Account, st Settings) string {
 // s'est calmé (aucun nouveau post depuis N minutes), tant qu'il est récent et
 // dans la limite du jour. Le fil entier est donné à l'IA.
 func (s *Studio) DraftNews(ctx context.Context) []NewsResult {
-	d := s.store.Snapshot()
-	states := s.sourceStatesSnapshot()
+	out, _ := s.draftNews(ctx, s.store.Snapshot())
+	return out
+}
+
+func (s *Studio) draftNews(ctx context.Context, d *Data) ([]NewsResult, bool) {
+	var states sourceStates
 	now := s.now()
 	quiet := time.Duration(orDefault(d.Settings.NewsQuietMinutes, defaultNewsQuiet)) * time.Minute
 	maxAge := time.Duration(orDefault(d.Settings.NewsMaxAgeHours, defaultNewsMaxAge)) * time.Hour
 	perDay := orDefault(d.Settings.NewsMaxPerDay, defaultNewsPerDay)
 	out := []NewsResult{} // toujours une liste, même vide
+	mutated := false
 	for _, a := range d.Accounts {
 		if isLinkedIn(a) || !a.Sources.News {
 			continue
@@ -434,6 +459,9 @@ func (s *Studio) DraftNews(ctx context.Context) []NewsResult {
 		}
 		if len(primary) == 0 {
 			continue
+		}
+		if states == nil {
+			states = s.sourceStatesSnapshot()
 		}
 		st := states.get(a.Name)
 		done := map[string]bool{}
@@ -490,6 +518,7 @@ func (s *Studio) DraftNews(ctx context.Context) []NewsResult {
 			for _, p := range ps {
 				r.Posts = append(r.Posts, p.ID)
 			}
+			mutated = true
 			_ = s.updateSources(a.Name, func(d *Data, x *SourceState) {
 				x.NewsDone = keepLast(append(x.NewsDone, ids...), 1000)
 				x.NewsDay, x.NewsCount = day, count
@@ -500,7 +529,7 @@ func (s *Studio) DraftNews(ctx context.Context) []NewsResult {
 			out = append(out, r)
 		}
 	}
-	return out
+	return out, mutated
 }
 
 // SourceStatus : état des sources d'un compte, pour l'interface et la CLI.

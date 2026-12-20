@@ -368,6 +368,19 @@ func (s *Studio) ControlReport(d *Data) ControlReport {
 // recoverStuckPublishing : un post resté « publishing » trop longtemps (arrêt du
 // processus pendant l'envoi) est rangé en « uncertain » : il n'est jamais relancé.
 func (s *Studio) recoverStuckPublishing() {
+	var hasStuck bool
+	s.store.View(func(d *Data) {
+		now := s.now().UTC()
+		for _, p := range d.Posts {
+			if p.Status == StatusPublishing && (p.UpdatedAt.IsZero() || now.Sub(p.UpdatedAt) >= publishingStuckAfter) {
+				hasStuck = true
+				return
+			}
+		}
+	})
+	if !hasStuck {
+		return
+	}
 	_ = s.store.Update(func(d *Data) error {
 		now := s.now().UTC()
 		changed := false

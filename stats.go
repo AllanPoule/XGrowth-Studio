@@ -287,8 +287,13 @@ func followerSeries(d *Data, a *Account, since time.Time) FollowerSeries {
 // nombre d'abonnés des comptes dont le backend le renvoie. Un nombre nul ou
 // une erreur ne produisent aucune ligne : jamais de faux zéro.
 func (s *Studio) RecordFollowers(ctx context.Context) (int, error) {
-	d := s.store.Snapshot()
+	n, err, _ := s.recordFollowers(ctx, s.store.Snapshot())
+	return n, err
+}
+
+func (s *Studio) recordFollowers(ctx context.Context, d *Data) (int, error, bool) {
 	n := 0
+	mutated := false
 	var lastErr error
 	for _, a := range d.Accounts {
 		if !followersSupported(a) {
@@ -310,6 +315,7 @@ func (s *Studio) RecordFollowers(ctx context.Context) (int, error) {
 		}
 		// la tentative est mémorisée AVANT l'appel
 		name := a.Name
+		mutated = true
 		_ = s.store.Update(func(d *Data) error {
 			if d.FollowersTriedAt == nil {
 				d.FollowersTriedAt = map[string]time.Time{}
@@ -346,5 +352,5 @@ func (s *Studio) RecordFollowers(ctx context.Context) (int, error) {
 		})
 		n++
 	}
-	return n, lastErr
+	return n, lastErr, mutated
 }
