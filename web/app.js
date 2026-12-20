@@ -172,12 +172,12 @@ function toast(msg, err) {
 
 // aria-pressed des boutons .seg, reflet de la classe « on » (tenu à jour à chaque rendu ou clic)
 function syncSeg(root = document) {
+  if (!root) return;
   root.querySelectorAll(".seg button").forEach(b => {
     const v = String(b.classList.contains("on"));
     if (b.getAttribute("aria-pressed") !== v) b.setAttribute("aria-pressed", v);
   });
 }
-new MutationObserver(() => syncSeg()).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["class"] });
 
 // exécute une action avec un bouton en attente puis recharge l'état
 async function run(btn, fn, okMsg, opts = {}) {
@@ -196,7 +196,15 @@ async function run(btn, fn, okMsg, opts = {}) {
 async function refresh() { S = await api("/api/state"); render() }
 
 // ------------------------------------------------------------------ formats
-const fmtDate = (t, opts = { dateStyle: "medium", timeStyle: "short" }) => t ? new Intl.DateTimeFormat("fr-FR", opts).format(new Date(t)) : "";
+const dtfCache = new Map();
+const DEFAULT_DATE_OPTS = { dateStyle: "medium", timeStyle: "short" };
+function fmtDate(t, opts = DEFAULT_DATE_OPTS) {
+  if (!t) return "";
+  const k = opts === DEFAULT_DATE_OPTS ? "default" : JSON.stringify(opts);
+  let f = dtfCache.get(k);
+  if (!f) { f = new Intl.DateTimeFormat("fr-FR", opts); dtfCache.set(k, f); }
+  return f.format(new Date(t));
+}
 const rtf = new Intl.RelativeTimeFormat("fr", { numeric: "auto" });
 function rel(t) {
   if (!t) return "";
@@ -207,7 +215,9 @@ function rel(t) {
   if (a < 86400 * 30) return rtf.format(Math.round(s / 86400), "day");
   return fmtDate(t, { dateStyle: "medium" });
 }
-const nf = n => new Intl.NumberFormat("fr-FR", { notation: n >= 10000 ? "compact" : "standard", maximumFractionDigits: 1 }).format(n || 0);
+const nfStandard = new Intl.NumberFormat("fr-FR", { notation: "standard", maximumFractionDigits: 1 });
+const nfCompact = new Intl.NumberFormat("fr-FR", { notation: "compact", maximumFractionDigits: 1 });
+const nf = n => (n >= 10000 ? nfCompact : nfStandard).format(n || 0);
 const acct = n => (S.accounts || []).find(a => a.name === n);
 const handleOf = n => acct(n)?.handle || n;
 // contexte de compte, commun à tout le studio : un compte, ou « tous » ("*"), mémorisé
@@ -360,12 +370,20 @@ const pageTitle = (k) => { const x = ROUTES.find(y => y[0] === k); return (x ? x
 window.addEventListener("hashchange", () => S && render());
 
 function counts() {
-  const q = S.posts.filter(p => inCtx(p.account) && (p.status === "draft" || p.status === "failed") && !p.campaignId && !isHand(p)).length;
-  const rp = S.posts.filter(p => inCtx(p.account) && p.status === "draft" && isHand(p) && p.kind !== "reddit_reply").length;
-  const rd = S.posts.filter(p => inCtx(p.account) && p.status === "draft" && p.kind === "reddit_reply").length;
-  const w = (S.items || []).filter(i => inCtx(i.account) && i.status === "pending").length;
-  const cm = S.posts.filter(p => inCtx(p.account) && (p.status === "draft" || p.status === "failed") && p.campaignId).length;
-  const ib = (S.inbox || []).filter(e => inCtx(e.account) && e.status === "todo").length;
+  let q = 0, rp = 0, rd = 0, cm = 0, w = 0, ib = 0;
+  for (const p of (S.posts || [])) {
+    if (!inCtx(p.account)) continue;
+    if (p.status === "draft" || p.status === "failed") {
+      if (p.campaignId) cm++;
+      else if (!isHand(p)) q++;
+    }
+    if (p.status === "draft") {
+      if (p.kind === "reddit_reply") rd++;
+      else if (isHand(p)) rp++;
+    }
+  }
+  for (const i of (S.items || [])) if (inCtx(i.account) && i.status === "pending") w++;
+  for (const e of (S.inbox || [])) if (inCtx(e.account) && e.status === "todo") ib++;
   return { queue: q, watch: w, comments: cm, replies: rp, reddit: rd, inbox: ib, control: S.control?.attention || 0 };
 }
 
@@ -389,6 +407,7 @@ function focusRestore(snap, routeChanged) {
 
 function render() {
   if (!S) return;
+  lastStateFp = stateFingerprint(S);
   // sortie de l'assistant : lastRoute est encore indéfini, mais le focus doit atterrir sur le h1 de la vue d'arrivée
   const snap = focusSnap(), r0 = route(), routeChanged = (lastRoute !== undefined && r0 !== lastRoute) || !!$("#root .ob");
   lastRoute = r0;
@@ -419,8 +438,9 @@ function render() {
     <nav class="mnav">${routesShown().filter(x => x[0] !== "published" && (x[0] !== "comments" || (S.campaigns || []).length)).map(([k, l, ic]) => `<a href="#/${k}" class="${k === r ? "on" : ""}"${k === r ? ' aria-current="page"' : ""}>${ic}<span>${l}</span>${c[k] ? `<span class="count">${c[k]}</span>` : ""}</a>`).join("")}</nav>
   </div>`;
   const views = { home: vHome, queue: vQueue, compose: vCompose, calendar: vCalendar, watch: vWatch, published: vPublished, settings: vSettings, comments: vComments, inbox: vInbox, replies: vReplies, reddit: vReddit, control: vControl };
-  (views[r] || vHome)($("#view"));
+  (views[r] || vHome)($("#view"), c);
   $("#view").insertAdjacentHTML("afterbegin", liBanner());
+  syncSeg($("#root"));
   focusRestore(snap, routeChanged);
 }
 
@@ -597,7 +617,7 @@ function vControl(v) {
     <p class="hint">Mis à jour ${fmtDate(c.at)}. Aucune notification n'est envoyée ailleurs : cette page est le tableau de bord.</p>`;
 }
 
-function vHome(v) {
+function vHome(v, c = counts()) {
   const now = Date.now(), d30 = now - 30 * 864e5, d7 = now + 7 * 864e5;
   const pub = S.posts.filter(p => inCtx(p.account) && p.status === "published");
   const pub30 = pub.filter(p => new Date(p.publishedAt) > d30);
@@ -605,7 +625,6 @@ function vHome(v) {
   const views = pub30.reduce((s, p) => s + (p.metrics?.views || 0), 0);
   const withM = pub30.filter(p => p.metrics?.views);
   const eng = withM.length ? withM.reduce((s, p) => s + p.metrics.engagementRatePct, 0) / withM.length : 0;
-  const c = counts();
   const hour = new Date().getHours();
   const hello = hour < 6 ? "Bonne nuit" : hour < 18 ? "Bonjour" : "Bonsoir";
   const next = planned[0];
@@ -743,7 +762,7 @@ function bindComposer(v, ctx) {
   if (!ta) return;
   ta.oninput = () => store.set("brief", ta.value);
   ta.onkeydown = e => { if ((e.metaKey || e.ctrlKey) && e.key === "Enter") $(`[data-act=generate][data-ctx=${ctx}]`, v).click() };
-  $$(`#n-${ctx} button`, v).forEach(b => b.onclick = () => { store.set("n", b.dataset.n); $$(`#n-${ctx} button`, v).forEach(x => x.classList.toggle("on", x === b)) });
+  $$(`#n-${ctx} button`, v).forEach(b => b.onclick = () => { store.set("n", b.dataset.n); $$(`#n-${ctx} button`, v).forEach(x => x.classList.toggle("on", x === b)); syncSeg(b.closest(".seg")) });
   $("#acc-" + ctx, v).onchange = e => {
     store.set("acc", e.target.value);
     $$("[data-ctx]").forEach(x => { x.value = e.target.value });
@@ -773,9 +792,11 @@ function vQueue(v) {
     <div class="row">${lineFilter()}<span class="small muted">Validé par</span><input aria-label="Votre nom" id="who" value="${esc(who())}" placeholder="Votre nom" class="w-150"></div></div>
     ${ps.length ? ps.map(p => tweetCard(p, "edit")).join("") : empty(I.check, "Tout est validé", "Aucun brouillon en attente.", `<a class="btn primary" href="#/compose">${I.spark} Créer des posts</a>`)}`;
   $("#who", v).oninput = e => store.set("who", e.target.value.trim());
-  $$("[data-edit]", v).forEach(ta => {
-    const id = ta.dataset.edit, p = S.posts.find(x => x.id === id);
-    autosize(ta);
+  const tas = $$("[data-edit]", v);
+  const postsById = new Map((S.posts || []).map(x => [x.id, x]));
+  autosizeAll(tas);
+  tas.forEach(ta => {
+    const id = ta.dataset.edit, p = postsById.get(id);
     ta.oninput = () => {
       edits[id] = ta.value;
       autosize(ta);
@@ -823,8 +844,18 @@ function vCalendar(v) {
   const zone = TZ.zoneOf(a), off = +store.get("weekOff", 0);
   const today = TZ.dayKeyIn(Date.now(), zone), days = TZ.weekDays(today, off);
   const lf = store.get("lineFilter", ""), mine = p => p.account === a.name && (!lf || p.line === lf);
-  const evs = S.posts.filter(p => mine(p) && ["scheduled", "validated", "publishing", "manual", "published"].includes(p.status))
-    .map(p => { const t = p.status === "published" ? p.publishedAt : p.scheduledAt; return { p, t: new Date(t), day: TZ.dayKeyIn(t, zone) } });
+  const calStatuses = new Set(["scheduled", "validated", "publishing", "manual", "published"]);
+  const [y0, m0, d0] = days[0].split("-").map(Number), [y1, m1, d1] = days[6].split("-").map(Number);
+  const minMs = Date.UTC(y0, m0 - 1, d0) - 86400000, maxMs = Date.UTC(y1, m1 - 1, d1 + 1) + 86400000;
+  const evs = [];
+  for (const p of S.posts) {
+    if (!mine(p) || !calStatuses.has(p.status)) continue;
+    const raw = p.status === "published" ? p.publishedAt : p.scheduledAt;
+    if (!raw) continue;
+    const t = new Date(raw), ms = t.getTime();
+    if (Number.isNaN(ms) || ms < minMs || ms > maxMs) continue;
+    evs.push({ p, t, day: TZ.dayKeyIn(ms, zone) });
+  }
   const planned = S.posts.filter(p => mine(p) && (p.status === "scheduled" || p.status === "validated" || p.status === "manual")).sort((a, b) => new Date(a.scheduledAt) - new Date(b.scheduledAt));
   const movable = p => p.status === "scheduled" && !p.campaignId;
   const ev = (e, i) => `<div class="ev ${e.p.status === "published" ? "pub" : ""}" title="${esc(e.p.text)}"${movable(e.p) ? ` draggable="true" data-drag="planned" data-id="${esc(e.p.id)}" data-day="${e.day}" tabindex="0" aria-label="Post de ${TZ.timeIn(e.t, zone)} : flèches gauche et droite pour changer de jour"` : ""}><div class="t">${TZ.timeIn(e.t, zone)} · ${isLI(e.p.account) ? "" : "@"}${esc(handleOf(e.p.account))} ${linePill(e.p)}</div><div class="x">${esc(e.p.text)}</div>
@@ -869,7 +900,7 @@ function vWatch(v) {
     <div class="row my-seg"><div class="seg">${Object.entries(lab).map(([k, l]) => `<button data-act="wf" data-f="${k}" class="${k === f ? "on" : ""}">${l}</button>`).join("")}</div></div>
     ${f === "pending" && items.some(i => i.suggestion) ? `<p class="small muted m-hint">L'IA classe les contenus et signale ceux qui méritent un post. Rien n'est ignoré sans votre clic.</p>` : ""}
     ${items.length ? `<div class="items-grid">${items.slice(0, 120).map(itemCard).join("")}</div>` : empty(I.radar, "Rien ici", f === "pending" ? "Actualisez la veille ou ajoutez des cibles." : "Aucun contenu dans cette catégorie.")}`;
-  $$("#wk button", v).forEach(b => b.onclick = () => { $$("#wk button", v).forEach(x => x.classList.toggle("on", x === b)); $("#wv", v).placeholder = b.dataset.k === "user" ? "@handle à suivre" : "Requête X : agents IA lang:fr -is:retweet" });
+  $$("#wk button", v).forEach(b => b.onclick = () => { $$("#wk button", v).forEach(x => x.classList.toggle("on", x === b)); syncSeg(b.closest(".seg")); $("#wv", v).placeholder = b.dataset.k === "user" ? "@handle à suivre" : "Requête X : agents IA lang:fr -is:retweet" });
 }
 
 // Ordre « à trier » : suggérés par l'IA (meilleur score d'abord), puis pas encore
@@ -913,6 +944,8 @@ const nOrNA = n => n == null ? NA : nf(n);
 const pctOrNA = n => n == null ? NA : n.toFixed(1) + " %";
 const STAT_DAYS = [["7", "7 derniers jours"], ["30", "30 derniers jours"], ["90", "90 derniers jours"], ["0", "Tout l'historique"]];
 let statSeq = 0;
+const statsCache = new Map();
+function invalidateStatsCache() { statsCache.clear() }
 
 function statFresh(p) {
   if (!p.measured) return `<span class="muted">${esc(p.unavailable || "indisponible")}</span>`;
@@ -934,29 +967,36 @@ function statFollowers(list) {
   }).join("");
 }
 
-function vPublished(v) {
-  const acc = ctxName(), days = store.get("statDays", "30"), seq = ++statSeq;
-  v.innerHTML = `<div class="head"><div><h1>Performances</h1><p>Les statistiques se rafraîchissent toutes les 6 h ; un post plus ancien que 14 jours sans mesure tardive est relevé une dernière fois.</p></div><button class="btn sm" data-act="metrics">${I.refresh} Rafraîchir</button></div>
-    <div class="row mb-12">${S.accounts.length > 1 ? ctxSelect(true, "stats-acc") : ""}<select data-stat-days aria-label="Période">${STAT_DAYS.map(([k, l]) => `<option value="${k}" ${k === days ? "selected" : ""}>${l}</option>`).join("")}</select></div>
-    <div id="statbody"><p class="muted">Chargement…</p></div>`;
-  api(`/api/stats?days=${encodeURIComponent(days)}${acc === ALL ? "" : "&account=" + encodeURIComponent(acc)}`).then(st => {
-    if (seq !== statSeq || !$("#statbody")) return;
-    const t = st.totals, ps = st.posts;
-    const withM = ps.filter(p => p.engagementPct != null).sort((a, b) => b.engagementPct - a.engagementPct).slice(0, 3);
-    const last = ps.filter(p => p.views != null).slice(0, 20).reverse(), maxV = Math.max(1, ...last.map(p => p.views));
-    const post = id => S.posts.find(x => x.id === id);
-    $("#statbody").innerHTML = `
+function renderStatsBody(st) {
+  const t = st.totals, ps = st.posts;
+  const withM = ps.filter(p => p.engagementPct != null).sort((a, b) => b.engagementPct - a.engagementPct).slice(0, 3);
+  const last = ps.filter(p => p.views != null).slice(0, 20).reverse(), maxV = Math.max(1, ...last.map(p => p.views));
+  const postsById = new Map((S.posts || []).map(x => [x.id, x]));
+  return `
     <p class="small muted">${t.posts} post${t.posts > 1 ? "s" : ""} publié${t.posts > 1 ? "s" : ""} sur la période, ${t.measured} mesuré${t.measured > 1 ? "s" : ""}${t.neverMeasured ? `, ${t.neverMeasured} jamais relevé${t.neverMeasured > 1 ? "s" : ""}` : ""}. Dernier relevé : ${st.lastMeasure ? fmtDate(st.lastMeasure, { dateStyle: "short", timeStyle: "short" }) : NA}.</p>
     <div class="kpis"><div class="kpi"><div class="k">Vues</div><div class="v">${nOrNA(t.views)}</div></div><div class="kpi"><div class="k">J'aime</div><div class="v">${nOrNA(t.likes)}</div></div>
       <div class="kpi"><div class="k">Reposts</div><div class="v">${nOrNA(t.retweets)}</div></div><div class="kpi"><div class="k">Réponses</div><div class="v">${nOrNA(t.replies)}</div></div></div>
     ${t.views != null && t.viewsPosts < t.measured ? `<p class="small muted">Les vues ne portent que sur ${t.viewsPosts} post${t.viewsPosts > 1 ? "s" : ""} sur ${t.measured} : pour les autres, le nombre de vues est indisponible.</p>` : ""}
     ${last.length > 1 ? `<h2>Vues des derniers posts</h2><div class="card"><svg viewBox="0 0 ${last.length * 30} 120" class="chart-bars" preserveAspectRatio="none"><defs><linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#c7f586"/><stop offset="1" stop-color="#75dec1"/></linearGradient></defs>${last.map((p, i) => { const h = Math.max(2, (p.views / maxV) * 112); return `<rect x="${i * 30 + 5}" y="${120 - h}" width="20" height="${h}" rx="4" fill="url(#bg)"><title>${esc(p.text.slice(0, 80))} — ${p.views} vues</title></rect>` }).join("")}</svg></div>` : ""}
-    ${withM.length ? `<h2>Meilleurs taux d'engagement</h2>${withM.map(p => post(p.id) ? tweetCard(post(p.id), "view") : "").join("")}` : ""}
+    ${withM.length ? `<h2>Meilleurs taux d'engagement</h2>${withM.map(p => { const p0 = postsById.get(p.id); return p0 ? tweetCard(p0, "view") : "" }).join("")}` : ""}
     <h2>Comparaisons</h2><p class="small muted">${esc(st.note)}</p>
     ${statCompare("Type de post", st.compare.kind)}${statCompare("Longueur", st.compare.length)}${statCompare("Visuel", st.compare.media)}${statCompare("Origine", st.compare.origin)}
     <h2>Abonnés</h2>${st.followers.length ? statFollowers(st.followers) : `<p>${NA}</p>`}
     <h2>Historique</h2>${ps.length ? `<div class="card tbl-wrap"><table><tr><th>Date</th><th>Post</th><th class="num">Vues</th><th class="num">♥</th><th class="num">↻</th><th class="num">Eng.</th><th>Dernier relevé</th></tr>
-      ${ps.map(p => { const u = post(p.id) ? tweetURL(post(p.id)) : ""; return `<tr><td class="small muted nowrap">${fmtDate(p.publishedAt, { dateStyle: "short", timeStyle: "short" })}</td><td>${u ? `<a href="${esc(u)}" target="_blank" rel="noopener">` : ""}${esc(p.text)}${u ? "</a>" : ""}</td><td class="num">${nOrNA(p.views)}</td><td class="num">${nOrNA(p.likes)}</td><td class="num">${nOrNA(p.retweets)}</td><td class="num">${pctOrNA(p.engagementPct)}</td><td class="small nowrap">${statFresh(p)}</td></tr>` }).join("")}</table></div>` : empty(I.chart, "Aucune publication sur cette période", "Changez de période ou de compte, ou publiez : les statistiques apparaîtront ici.")}`;
+      ${ps.map(p => { const p0 = postsById.get(p.id), u = p0 ? tweetURL(p0) : ""; return `<tr><td class="small muted nowrap">${fmtDate(p.publishedAt, { dateStyle: "short", timeStyle: "short" })}</td><td>${u ? `<a href="${esc(u)}" target="_blank" rel="noopener">` : ""}${esc(p.text)}${u ? "</a>" : ""}</td><td class="num">${nOrNA(p.views)}</td><td class="num">${nOrNA(p.likes)}</td><td class="num">${nOrNA(p.retweets)}</td><td class="num">${pctOrNA(p.engagementPct)}</td><td class="small nowrap">${statFresh(p)}</td></tr>` }).join("")}</table></div>` : empty(I.chart, "Aucune publication sur cette période", "Changez de période ou de compte, ou publiez : les statistiques apparaîtront ici.")}`;
+}
+
+function vPublished(v) {
+  const acc = ctxName(), days = store.get("statDays", "30"), seq = ++statSeq, key = `${acc}|${days}`;
+  const cached = statsCache.get(key);
+  v.innerHTML = `<div class="head"><div><h1>Performances</h1><p>Les statistiques se rafraîchissent toutes les 6 h ; un post plus ancien que 14 jours sans mesure tardive est relevé une dernière fois.</p></div><button class="btn sm" data-act="metrics">${I.refresh} Rafraîchir</button></div>
+    <div class="row mb-12">${S.accounts.length > 1 ? ctxSelect(true, "stats-acc") : ""}<select data-stat-days aria-label="Période">${STAT_DAYS.map(([k, l]) => `<option value="${k}" ${k === days ? "selected" : ""}>${l}</option>`).join("")}</select></div>
+    <div id="statbody">${cached ? renderStatsBody(cached) : '<p class="muted">Chargement…</p>'}</div>`;
+  if (cached) return;
+  api(`/api/stats?days=${encodeURIComponent(days)}${acc === ALL ? "" : "&account=" + encodeURIComponent(acc)}`).then(st => {
+    statsCache.set(key, st);
+    if (seq !== statSeq || !$("#statbody")) return;
+    $("#statbody").innerHTML = renderStatsBody(st);
   }).catch(e => { if (seq === statSeq && $("#statbody")) $("#statbody").innerHTML = `<p class="muted">Statistiques indisponibles : ${esc(e.message)}</p>` });
 }
 
@@ -1403,14 +1443,14 @@ const actions = {
   },
   async "uncertain-link"(b) {
     const url = (prompt("Lien du post publié (https://x.com/<compte>/status/<identifiant> ou lien LinkedIn) :") || "").trim();
-    if (url) await run(b, () => api(`/api/posts/${b.dataset.id}/uncertain`, { url }), "Post marqué comme publié");
+    if (url) await run(b, async () => { const r = await api(`/api/posts/${b.dataset.id}/uncertain`, { url }); invalidateStatsCache(); return r }, "Post marqué comme publié");
   },
   async "uncertain-resend"(b) {
-    if (confirm("Avez-vous vérifié sur le compte que ce post n'est PAS en ligne ? Il sera republié à la prochaine passe.")) await run(b, () => api(`/api/posts/${b.dataset.id}/uncertain`, { notSent: true }), "Relancé : il repart à la prochaine passe");
+    if (confirm("Avez-vous vérifié sur le compte que ce post n'est PAS en ligne ? Il sera republié à la prochaine passe.")) await run(b, async () => { const r = await api(`/api/posts/${b.dataset.id}/uncertain`, { notSent: true }); invalidateStatsCache(); return r }, "Relancé : il repart à la prochaine passe");
   },
-  async "mark-published"(b) { const url = (prompt("Lien du post LinkedIn (facultatif) :") || "").trim(); await run(b, () => api(`/api/posts/${b.dataset.id}/mark-published`, { url }), "Marqué comme publié") },
+  async "mark-published"(b) { const url = (prompt("Lien du post LinkedIn (facultatif) :") || "").trim(); await run(b, async () => { const r = await api(`/api/posts/${b.dataset.id}/mark-published`, { url }); invalidateStatsCache(); return r }, "Marqué comme publié") },
   async unschedule(b) { await run(b, () => api(`/api/posts/${b.dataset.id}/unschedule`, {}), "Renvoyé en brouillon") },
-  async "publish-due"(b) { await run(b, () => api("/api/publish-due", {}), r => r.length ? `${r.length} post(s) traité(s)` : "Rien n'était dû") },
+  async "publish-due"(b) { await run(b, async () => { const r = await api("/api/publish-due", {}); invalidateStatsCache(); return r }, r => r.length ? `${r.length} post(s) traité(s)` : "Rien n'était dû") },
   async "ev-move"(b) { await moveToDay(b.dataset.id, b.dataset.day, +b.dataset.d) },
   async "q-move"(b) { await moveInQueue(b.dataset.id, +b.dataset.d) },
   async week(b) { const d = +b.dataset.d; store.set("weekOff", d === 0 ? 0 : +store.get("weekOff", 0) + d); render() },
@@ -1440,7 +1480,7 @@ const actions = {
   async "item-draft"(b) { await run(b, () => api("/api/draft", { account: b.dataset.acc, item: b.dataset.id, n: 2 }), "Brouillons ajoutés à « À valider »", { wait: "Écriture…" }) },
   async "item-reply"(b) { await run(b, () => api("/api/reply", { account: b.dataset.acc, ref: b.dataset.tid }), "Réponse ajoutée à « À valider »", { wait: "Écriture…" }) },
   async "item-quote"(b) { await run(b, () => api("/api/reply", { account: b.dataset.acc, ref: b.dataset.tid, quote: true }), "Citation ajoutée à « À valider »", { wait: "Écriture…" }) },
-  async metrics(b) { await run(b, () => api("/api/metrics", {}), r => `${r.updated} post(s) mis à jour`) },
+  async metrics(b) { await run(b, async () => { const r = await api("/api/metrics", {}); invalidateStatsCache(); return r }, r => `${r.updated} post(s) mis à jour`) },
   async pick(b) { S.ai = { provider: b.dataset.p, model: "" }; render() },
   async "ai-refresh"(b) { P = await run(b, () => api("/api/providers?refresh=1"), "Détection terminée", { noReload: true }); render() },
   async "ai-test"(b) {
@@ -1495,6 +1535,9 @@ const actions = {
 
 // ------------------------------------------------------------------ sources
 let SRC = null; // état des sources (GET /api/sources), chargé avec les réglages
+let srcLoaded = false;
+let srcPromise = null;
+function invalidateSourcesCache() { SRC = null; srcLoaded = false; srcPromise = null }
 
 function sourcesBox(a) {
   const src = a.sources || {}, rd = src.reddit || {}, users = (a.watch || []).filter(w => w.kind === "user");
@@ -1534,9 +1577,9 @@ function sourcesCommon() {
       <div class="row mt-12"><button class="btn ghost sm" data-act="news-now">${I.spark} Rédiger les actualités maintenant</button><span class="spacer"></span><button class="btn primary" data-act="src-common-save">Enregistrer</button></div></div>`;
 }
 
-// charge l'état des sources puis complète l'affichage des réglages
-async function loadSources() {
-  try { SRC = await api("/api/sources") } catch { return }
+// applique l'état des sources en cache puis complète l'affichage des réglages
+function applySources() {
+  if (!SRC) return;
   $$("[data-src-status]").forEach(el => {
     const x = SRC.accounts?.[el.dataset.srcStatus];
     if (!x) return;
@@ -1549,6 +1592,14 @@ async function loadSources() {
   });
   const d = SRC.defaults || {};
   $$("[data-srcg]").forEach(i => { if (!i.placeholder && d[i.dataset.srcg] != null) i.placeholder = d[i.dataset.srcg] });
+}
+async function loadSources(force = false) {
+  if (!force && srcLoaded) { applySources(); return SRC }
+  if (!force && srcPromise) { try { await srcPromise } catch { return } applySources(); return SRC }
+  srcPromise = api("/api/sources").then(r => { SRC = r; srcLoaded = true; return r }).finally(() => { srcPromise = null });
+  try { await srcPromise } catch { return }
+  applySources();
+  return SRC;
 }
 
 const lines = v => v.split("\n").map(x => x.trim()).filter(Boolean);
@@ -1564,20 +1615,33 @@ Object.assign(actions, {
       reddit: { subs: lines(g("redditSubs").value), keywords: lines(g("redditKeywords").value), warmup: g("redditWarmup").checked, domain: g("redditDomain").value.trim(), childNames: lines(g("redditChildNames").value),
         ...(acct(b.dataset.name)?.sources?.reddit?.everyMinutes ? { everyMinutes: acct(b.dataset.name).sources.reddit.everyMinutes } : {}) } };
     const primary = $$("[data-primary]", box).filter(c => c.checked).map(c => c.dataset.primary);
-    await run(b, () => api(`/api/accounts/${encodeURIComponent(b.dataset.name)}/sources`, { sources, primary }), "Sources enregistrées");
+    await run(b, async () => { const r = await api(`/api/accounts/${encodeURIComponent(b.dataset.name)}/sources`, { sources, primary }); invalidateSourcesCache(); return r }, "Sources enregistrées");
   },
-  async "src-poll"(b) { await run(b, () => api("/api/sources/poll", { account: b.dataset.name }), r => r.length ? r.map(x => x.error || x.redditError || (x.baseline ? "Référence enregistrée" : `${x.changelog} nouveauté(s) du changelog, ${x.stars} dépôt(s) étoilé(s), ${x.reddit || 0} fil(s) Reddit`)).join(" · ") : "Aucune source réglée pour ce compte", { wait: "Relevé…" }) },
-  async "news-now"(b) { await run(b, () => api("/api/news/draft", {}), r => r.length ? r.map(x => x.error || `${x.drafted} actualité(s) rédigée(s)`).join(" · ") : "Aucune actualité prête (fil encore actif, déjà traitée ou rien de nouveau)", { wait: "Écriture…" }) },
+  async "src-poll"(b) { await run(b, async () => { const r = await api("/api/sources/poll", { account: b.dataset.name }); invalidateSourcesCache(); return r }, r => r.length ? r.map(x => x.error || x.redditError || (x.baseline ? "Référence enregistrée" : `${x.changelog} nouveauté(s) du changelog, ${x.stars} dépôt(s) étoilé(s), ${x.reddit || 0} fil(s) Reddit`)).join(" · ") : "Aucune source réglée pour ce compte", { wait: "Relevé…" }) },
+  async "news-now"(b) { await run(b, async () => { const r = await api("/api/news/draft", {}); invalidateSourcesCache(); return r }, r => r.length ? r.map(x => x.error || `${x.drafted} actualité(s) rédigée(s)`).join(" · ") : "Aucune actualité prête (fil encore actif, déjà traitée ou rien de nouveau)", { wait: "Écriture…" }) },
   async "src-common-save"(b) {
     const box = $("#src-common"), o = {};
     $$("[data-srcg]", box).forEach(i => { o[i.dataset.srcg] = i.type === "number" ? (+i.value || 0) : i.value.trim() });
-    await run(b, () => api("/api/settings", o), "Réglages des sources enregistrés");
+    await run(b, async () => { const r = await api("/api/settings", o); invalidateSourcesCache(); return r }, "Réglages des sources enregistrés");
   },
 });
 
 function autosize(ta) { ta.style.height = "auto"; ta.style.height = ta.scrollHeight + 4 + "px" }
+function autosizeAll(tas) {
+  for (const ta of tas) ta.style.height = "auto";
+  const hs = tas.map(ta => ta.scrollHeight);
+  for (let i = 0; i < tas.length; i++) tas[i].style.height = hs[i] + 4 + "px";
+}
 
-function vQueueBind() { if (route() !== "queue") { const v = $("#view"); $$("[data-edit]", v).forEach(ta => { autosize(ta); ta.oninput = () => { edits[ta.dataset.edit] = ta.value; autosize(ta) } }) } }
+function vQueueBind() {
+  if (route() !== "queue") {
+    const v = $("#view");
+    if (!v) return;
+    const tas = $$("[data-edit]", v);
+    autosizeAll(tas);
+    tas.forEach(ta => { ta.oninput = () => { edits[ta.dataset.edit] = ta.value; autosize(ta) } });
+  }
+}
 
 async function doValidate(b, extra) {
   let by = who() || $("#who")?.value.trim();
@@ -1595,7 +1659,9 @@ async function doValidate(b, extra) {
         extra = { ...extra, ackTics: true };
       }
     }
-    return api(`/api/posts/${id}/validate`, { by, ...extra });
+    const r = await api(`/api/posts/${id}/validate`, { by, ...extra });
+    if (extra?.now || r?.status === "published" || r?.status === "validated") invalidateStatsCache();
+    return r;
   }, r => r.status === "validated" ? "Validé : publication dans la minute" : `Planifié ${rel(r.scheduledAt)} (${fmtDate(r.scheduledAt)})`);
 }
 
@@ -1673,6 +1739,7 @@ const wizard = {
       <div class="ob-top"><span class="mark">${I.logo}</span><span class="brandword">XGrowth<span class="brand-sub">STUDIO</span></span><div class="steps">${st.slice(first).map((_, i) => `<i class="${i + first === w.step ? "on" : i + first < w.step ? "done" : ""}"></i>`).join("")}</div></div>
       <div id="obv"></div></div></div>`;
     this["s" + w.step]($("#obv"));
+    syncSeg($("#root"));
     focusRestore(snap, lost);
   },
   nav(nextLabel = "Continuer", opts = {}) {
@@ -1752,7 +1819,7 @@ const wizard = {
         <input aria-label="Handle ou requête à suivre" id="owv" placeholder="@handle" class="fx-1 w-auto"><button class="btn" data-act="ob-watch">Ajouter</button></div>
         <div class="chips mt-12">${w.watch.map((t, i) => `<span class="chip on">${t.kind === "user" ? "@" : "🔎 "}${esc(t.value)} <a href="#" data-act="ob-unwatch" data-i="${i}" class="x-muted" title="Retirer" aria-label="Retirer ${esc(t.value)}">✕</a></span>`).join("") || `<span class="small muted">Aucune cible pour l'instant.</span>`}</div></div>
       ${this.nav(w.addOnly ? "Créer le compte" : "Continuer", { skip: w.watch.length ? "" : "Passer" })}`;
-    $$("#owk button").forEach(b => b.onclick = () => { $$("#owk button").forEach(x => x.classList.toggle("on", x === b)); $("#owv").placeholder = b.dataset.k === "user" ? "@handle" : "agents IA lang:fr -is:retweet" });
+    $$("#owk button").forEach(b => b.onclick = () => { $$("#owk button").forEach(x => x.classList.toggle("on", x === b)); syncSeg(b.closest(".seg")); $("#owv").placeholder = b.dataset.k === "user" ? "@handle" : "agents IA lang:fr -is:retweet" });
   },
   s6(v) {
     const w = this.w;
@@ -1925,22 +1992,30 @@ function vReddit(v) {
 Object.assign(actions, {
   "reddit-tab"(b) { store.set("rdf", b.dataset.f); render() },
   async "reddit-draft"(b) {
-    await run(b, () => api("/api/reddit/draft", { account: b.dataset.acc, item: b.dataset.id }), "Brouillon ajouté : relisez-le, copiez-le, publiez-le vous-même", { wait: "Écriture…" });
-    store.set("rdf", "drafts"); render();
+    await run(b, async () => {
+      const r = await api("/api/reddit/draft", { account: b.dataset.acc, item: b.dataset.id });
+      store.set("rdf", "drafts");
+      return r;
+    }, "Brouillon ajouté : relisez-le, copiez-le, publiez-le vous-même", { wait: "Écriture…" });
   },
   async "reddit-add-url"(b) {
     const url = $("#rd-url").value.trim();
     if (!url) return toast("Collez d'abord le lien du fil", true);
-    const r = await run(b, () => api("/api/reddit/add-url", { account: $("#rd-acc").value, url, draft: true }), null, { wait: "Lecture et écriture…" });
-    if (r.draftError) { toast("Fil ajouté, mais pas de brouillon : " + r.draftError, true); store.set("rdf", "items") }
-    else { toast(r.existing ? "Fil déjà présent : son brouillon est affiché" : "Fil ajouté et brouillon prêt"); store.set("rdf", "drafts") }
-    render();
+    await run(b, async () => {
+      const r = await api("/api/reddit/add-url", { account: $("#rd-acc").value, url, draft: true });
+      if (r.draftError) { toast("Fil ajouté, mais pas de brouillon : " + r.draftError, true); store.set("rdf", "items") }
+      else { toast(r.existing ? "Fil déjà présent : son brouillon est affiché" : "Fil ajouté et brouillon prêt"); store.set("rdf", "drafts") }
+      return r;
+    }, null, { wait: "Lecture et écriture…" });
   },
   async "reddit-published"(b) {
     const id = b.dataset.id, url = ($(`[data-rurl="${id}"]`)?.value || "").trim();
     await pushEdit(id);
-    await run(b, () => api(`/api/posts/${id}/reddit-published`, { url }), "Marqué publié", { wait: "…" });
-    RDT = null; render();
+    await run(b, async () => {
+      const r = await api(`/api/posts/${id}/reddit-published`, { url });
+      RDT = null;
+      return r;
+    }, "Marqué publié", { wait: "…" });
   },
   async "reddit-reject"(b) { await run(b, () => api(`/api/posts/${b.dataset.id}/reject`, { reason: "" }), "Brouillon rejeté") },
 });
@@ -1973,7 +2048,8 @@ function vReplies(v) {
 function vInbox(v) {
   const f = store.get("ibf", "todo"), all = (S.inbox || []).filter(e => inCtx(e.account));
   const lists = { todo: all.filter(e => e.status === "todo"), answered: all.filter(e => e.status === "answered"), ignored: all.filter(e => e.status === "ignored") };
-  const post = id => (S.posts || []).find(p => p.id === id);
+  const postsById = new Map((S.posts || []).map(p => [p.id, p]));
+  const post = id => postsById.get(id);
   const accs = (S.inboxState || []).filter(a => inCtx(a.account));
   const card = e => { const dr = e.draftPostId && post(e.draftPostId);
     return `<div class="card"><div class="row"><b>@${esc(e.author)}</b>${e.followers ? `<span class="small muted">${nf(e.followers)} abonnés</span>` : ""}<span class="small muted">${e.createdAt ? esc(fmtDate(e.createdAt)) : rel(e.fetchedAt)}</span><span class="spacer"></span><span class="small muted">@${esc(handleOf(e.account))}</span></div>
@@ -2005,8 +2081,10 @@ function vComments(v) {
     sent: replies.filter(p => ["published", "scheduled", "validated", "publishing"].includes(p.status)),
     out: replies.filter(p => p.status === "rejected"),
   };
-  const dismissed = (S.candidates || []).filter(c => c.status === "dismissed" && inCtx(S.campaigns?.find(x => x.id === c.campaignId)?.account ?? ctxName()));
-  const campName = id => camps.find(c => c.id === id)?.name || "campagne supprimée";
+  const allCampsById = new Map((S.campaigns || []).map(x => [x.id, x]));
+  const campsById = new Map(camps.map(c => [c.id, c]));
+  const dismissed = (S.candidates || []).filter(c => c.status === "dismissed" && inCtx(allCampsById.get(c.campaignId)?.account ?? ctxName()));
+  const campName = id => campsById.get(id)?.name || "campagne supprimée";
   const body = f === "out"
     ? (lists.out.length || dismissed.length ? `${lists.out.map(p => tweetCard(p, "view")).join("")}
         ${dismissed.length ? `<h3 class="mt-18">Écartés par l'IA</h3>${dismissed.slice(0, 60).map(c => { const url = safeURL(c.url); return `<div class="card cand"><div class="row"><b>@${esc(c.author)}</b>${c.followers ? `<span class="small muted">${nf(c.followers)} abonnés</span>` : ""}<span class="spacer"></span><span class="pill">${esc(campName(c.campaignId))}</span>${c.score ? `<span class="pill">${c.score}/5</span>` : ""}</div>
@@ -2094,11 +2172,31 @@ Object.assign(actions, {
 });
 
 // ------------------------------------------------------------------ rafraîchissement
-setInterval(async () => {
-  if (!S || busy || document.hidden || $(".overlay")) return;
-  if (document.activeElement && /TEXTAREA|INPUT|SELECT/.test(document.activeElement.tagName)) return;
-  if (Object.keys(edits).length || dirty) return;
-  try { S = await api("/api/state"); render() } catch {}
-}, 25000);
+let polling = false;
+let lastStateFp = "";
+function stateFingerprint(s) {
+  if (!s) return "";
+  const norm = s.control ? { ...s, control: { ...s.control, at: "", loops: (s.control.loops || []).map(({ ageSec, ...l }) => l) } } : s;
+  return JSON.stringify(norm);
+}
+function pollPaused() {
+  if (!S || busy || document.hidden || $(".overlay")) return true;
+  if (document.activeElement && /TEXTAREA|INPUT|SELECT/.test(document.activeElement.tagName)) return true;
+  if (Object.keys(edits).length || dirty) return true;
+  return false;
+}
+async function pollState() {
+  if (polling || pollPaused()) return;
+  polling = true;
+  try {
+    const next = await api("/api/state");
+    const fp = stateFingerprint(next);
+    S = next;
+    if (fp === lastStateFp || pollPaused()) return;
+    lastStateFp = fp;
+    render();
+  } catch {} finally { polling = false }
+}
+setInterval(pollState, 25000);
 
 boot();

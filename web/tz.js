@@ -5,7 +5,15 @@
    chaînes « AAAA-MM-JJ » ; seul Intl convertit un instant en jour ou en heure. */
 (function (root) {
   const browserZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
-  const validZone = z => { try { new Intl.DateTimeFormat("fr-FR", { timeZone: z }); return !!z } catch { return false } };
+  const validZoneCache = new Map();
+  const validZone = z => {
+    if (!z) return false;
+    if (validZoneCache.has(z)) return validZoneCache.get(z);
+    let ok = false;
+    try { new Intl.DateTimeFormat("fr-FR", { timeZone: z }); ok = true } catch {}
+    validZoneCache.set(z, ok);
+    return ok;
+  };
   // fuseau d'un compte ; comme le serveur, celui de la machine à défaut
   const zoneOf = a => a && validZone(a.timezone) ? a.timezone : browserZone();
 
@@ -28,11 +36,15 @@
   const mondayOf = k => addDays(k, -((new Date(keyToUTC(k)).getUTCDay() + 6) % 7));
   // les sept jours (lundi → dimanche) de la semaine décalée de offset semaines
   const weekDays = (todayKey, offset = 0) => { const m = addDays(mondayOf(todayKey), 7 * offset); return [...Array(7)].map((_, i) => addDays(m, i)) };
-  const dayLabel = k => new Intl.DateTimeFormat("fr-FR", { timeZone: "UTC", weekday: "short" }).format(keyToUTC(k));
+  const dayLabelFmt = new Intl.DateTimeFormat("fr-FR", { timeZone: "UTC", weekday: "short" });
+  const dayLabel = k => dayLabelFmt.format(keyToUTC(k));
   const dayNum = k => +k.slice(8);
   // « Europe/Paris (UTC+1) » à l'instant t : l'écart change avec l'heure d'été
+  const zoneLabelCache = new Map();
   function zoneLabel(zone, t = Date.now()) {
-    const n = new Intl.DateTimeFormat("fr-FR", { timeZone: zone, timeZoneName: "shortOffset" }).formatToParts(new Date(t)).find(p => p.type === "timeZoneName")?.value || "";
+    let f = zoneLabelCache.get(zone);
+    if (!f) { f = new Intl.DateTimeFormat("fr-FR", { timeZone: zone, timeZoneName: "shortOffset" }); zoneLabelCache.set(zone, f); }
+    const n = f.formatToParts(new Date(t)).find(p => p.type === "timeZoneName")?.value || "";
     return `${zone} (${n.replace("GMT", "UTC")})`;
   }
 
