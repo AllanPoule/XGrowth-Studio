@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // ---------------------------------------------------------------- CLI d'IA
@@ -359,12 +360,33 @@ func TestStaticGzip(t *testing.T) {
 		t.Fatalf("Range : %d, Content-Encoding %q, %d octets", resp.StatusCode, resp.Header.Get("Content-Encoding"), len(part))
 	}
 
-	// l'API n'est jamais compressée
+	// l'API JSON est compressée en gzip avec ETag faible et Cache-Control privé
 	resp = gzipGet(t, "GET", srv.URL+"/api/state", map[string]string{"Accept-Encoding": "gzip", "X-XGrowth": "1"})
-	body, _ := io.ReadAll(resp.Body)
+	raw, _ := io.ReadAll(resp.Body)
 	resp.Body.Close()
-	if resp.Header.Get("Content-Encoding") != "" || !json.Valid(body) {
-		t.Fatalf("/api/state : Content-Encoding %q, JSON valide %v", resp.Header.Get("Content-Encoding"), json.Valid(body))
+	if resp.StatusCode != http.StatusOK || resp.Header.Get("Content-Encoding") != "gzip" {
+		t.Fatalf("/api/state : %d, Content-Encoding %q", resp.StatusCode, resp.Header.Get("Content-Encoding"))
+	}
+	if !strings.Contains(resp.Header.Get("Vary"), "Accept-Encoding") {
+		t.Fatalf("/api/state : Vary = %q", resp.Header.Get("Vary"))
+	}
+	if resp.Header.Get("Cache-Control") != "private, no-cache" {
+		t.Fatalf("/api/state : Cache-Control = %q", resp.Header.Get("Cache-Control"))
+	}
+	if etag := resp.Header.Get("ETag"); !strings.HasPrefix(etag, `W/"`) {
+		t.Fatalf("/api/state : ETag faible attendu, reçu %q", etag)
+	}
+	zr, err := gzip.NewReader(bytes.NewReader(raw))
+	if err != nil {
+		t.Fatalf("/api/state : flux gzip invalide : %v", err)
+	}
+	body, err := io.ReadAll(zr)
+	_ = zr.Close()
+	if err != nil || !json.Valid(body) {
+		t.Fatalf("/api/state : JSON décompressé invalide (%v)", err)
+	}
+	if len(raw) >= len(body) {
+		t.Fatalf("/api/state : gzip n'est pas plus petit (%d >= %d)", len(raw), len(body))
 	}
 }
 
@@ -376,5 +398,346 @@ func TestAcceptsGzip(t *testing.T) {
 		if got := acceptsGzip(h); got != want {
 			t.Errorf("acceptsGzip(%q) = %v, attendu %v", h, got, want)
 		}
+	}
+}
+
+func TestETagMatches(t *testing.T) {
+	etag := `W/"abcdef123456"`
+	for hdr, want := range map[string]bool{
+		"":                            false,
+		`W/"abcdef123456"`:            true,
+		`"abcdef123456"`:              true,
+		`W/"other", W/"abcdef123456"`: true,
+		`*`:                           true,
+		`W/"other"`:                   false,
+	} {
+		if got := etagMatches(hdr, etag); got != want {
+			t.Errorf("etagMatches(%q, %q) = %v, attendu %v", hdr, etag, got, want)
+		}
+	}
+}
+
+func TestAPIGzipAndETag(t *testing.T) {
+	e := newEnv(t)
+	srv := httptest.NewServer(buildHandler(e.st, ServeOptions{NoAuth: true}))
+	defer srv.Close()
+
+	for _, path := range []string{"/api/state", "/api/stats"} {
+		// 1. Requête compressée
+		r1 := gzipGet(t, "GET", srv.URL+path, map[string]string{"Accept-Encoding": "gzip"})
+		gzBytes, _ := io.ReadAll(r1.Body)
+		r1.Body.Close()
+		if r1.StatusCode != http.StatusOK {
+			t.Fatalf("%s : statut %d", path, r1.StatusCode)
+		}
+		if r1.Header.Get("Content-Encoding") != "gzip" {
+			t.Fatalf("%s : Content-Encoding = %q", path, r1.Header.Get("Content-Encoding"))
+		}
+		if !strings.Contains(r1.Header.Get("Vary"), "Accept-Encoding") {
+			t.Fatalf("%s : Vary = %q", path, r1.Header.Get("Vary"))
+		}
+		if r1.Header.Get("Cache-Control") != "private, no-cache" {
+			t.Fatalf("%s : Cache-Control = %q", path, r1.Header.Get("Cache-Control"))
+		}
+		etag := r1.Header.Get("ETag")
+		if !strings.HasPrefix(etag, `W/"`) || !strings.HasSuffix(etag, `"`) {
+			t.Fatalf("%s : ETag faible attendu, reçu %q", path, etag)
+		}
+		zr, err := gzip.NewReader(bytes.NewReader(gzBytes))
+		if err != nil {
+			t.Fatalf("%s : gzip invalide : %v", path, err)
+		}
+		unzipped, err := io.ReadAll(zr)
+		_ = zr.Close()
+		if err != nil || !json.Valid(unzipped) {
+			t.Fatalf("%s : JSON décompressé invalide (%v)", path, err)
+		}
+
+		// 2. Sans Accept-Encoding et avec gzip;q=0 -> JSON brut identique, même ETag
+		for _, ae := range []string{"", "gzip;q=0, identity"} {
+			hdr := map[string]string{}
+			if ae != "" {
+				hdr["Accept-Encoding"] = ae
+			}
+			rp := gzipGet(t, "GET", srv.URL+path, hdr)
+			plain, _ := io.ReadAll(rp.Body)
+			rp.Body.Close()
+			if rp.StatusCode != http.StatusOK || rp.Header.Get("Content-Encoding") != "" {
+				t.Fatalf("%s (AE=%q) : %d CE=%q", path, ae, rp.StatusCode, rp.Header.Get("Content-Encoding"))
+			}
+			if !strings.Contains(rp.Header.Get("Vary"), "Accept-Encoding") {
+				t.Fatalf("%s (AE=%q) : Vary = %q", path, ae, rp.Header.Get("Vary"))
+			}
+			if !bytes.Equal(plain, unzipped) {
+				t.Fatalf("%s (AE=%q) : corps brut différent du corps décompressé", path, ae)
+			}
+			if rp.Header.Get("ETag") != etag {
+				t.Fatalf("%s (AE=%q) : ETag %q != %q", path, ae, rp.Header.Get("ETag"), etag)
+			}
+		}
+
+		// 3. Revalidation If-None-Match -> 304 Not Modified, corps vide
+		r304 := gzipGet(t, "GET", srv.URL+path, map[string]string{
+			"Accept-Encoding": "gzip",
+			"If-None-Match":   etag,
+		})
+		b304, _ := io.ReadAll(r304.Body)
+		r304.Body.Close()
+		if r304.StatusCode != http.StatusNotModified {
+			t.Fatalf("%s : 304 attendu, reçu %d", path, r304.StatusCode)
+		}
+		if len(b304) != 0 {
+			t.Fatalf("%s : 304 doit avoir un corps vide, reçu %d octets", path, len(b304))
+		}
+		if r304.Header.Get("Content-Encoding") != "" {
+			t.Fatalf("%s : 304 ne doit pas porter Content-Encoding (%q)", path, r304.Header.Get("Content-Encoding"))
+		}
+		if r304.Header.Get("ETag") != etag {
+			t.Fatalf("%s : 304 ETag = %q, attendu %q", path, r304.Header.Get("ETag"), etag)
+		}
+
+		// 4. Mutation du store -> 200 OK avec nouvel ETag
+		if path == "/api/state" {
+			if _, err := e.st.AddDraft("main", "nouveau brouillon", "", "", ""); err != nil {
+				t.Fatal(err)
+			}
+		} else {
+			pub := e.now.Add(-time.Hour)
+			if err := e.st.store.Update(func(d *Data) error {
+				d.Posts = append(d.Posts, &Post{
+					ID: "p_stats_etag", Account: "main", Kind: "post", Text: "publié pour stats",
+					Status: StatusPublished, PublishedAt: &pub, CreatedAt: pub, UpdatedAt: pub,
+					Metrics: &Metrics{Views: 420, Likes: 12, EngagementRate: 3.5, UpdatedAt: e.now},
+				})
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		r2 := gzipGet(t, "GET", srv.URL+path, map[string]string{
+			"Accept-Encoding": "gzip",
+			"If-None-Match":   etag,
+		})
+		b2, _ := io.ReadAll(r2.Body)
+		r2.Body.Close()
+		if r2.StatusCode != http.StatusOK {
+			t.Fatalf("%s après mutation : 200 attendu, reçu %d", path, r2.StatusCode)
+		}
+		if r2.Header.Get("ETag") == etag || len(b2) == 0 {
+			t.Fatalf("%s après mutation : nouvel ETag et corps non vide attendus (etag=%q, len=%d)", path, r2.Header.Get("ETag"), len(b2))
+		}
+	}
+
+	// 5. Erreurs et POST restent en Cache-Control: no-store et non compressés
+	rErr := gzipGet(t, "GET", srv.URL+"/api/stats?account=inconnu", map[string]string{"Accept-Encoding": "gzip"})
+	_, _ = io.ReadAll(rErr.Body)
+	rErr.Body.Close()
+	if rErr.StatusCode != http.StatusBadRequest || rErr.Header.Get("Cache-Control") != "no-store" || rErr.Header.Get("Content-Encoding") != "" {
+		t.Fatalf("erreur /api/stats : %d CC=%q CE=%q", rErr.StatusCode, rErr.Header.Get("Cache-Control"), rErr.Header.Get("Content-Encoding"))
+	}
+
+	reqPost, _ := http.NewRequest("POST", srv.URL+"/api/watch/seen", nil)
+	reqPost.Header.Set("X-XGrowth", "1")
+	reqPost.Header.Set("Accept-Encoding", "gzip")
+	rPost, err := (&http.Client{Transport: &http.Transport{DisableCompression: true}}).Do(reqPost)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = io.ReadAll(rPost.Body)
+	rPost.Body.Close()
+	if rPost.StatusCode != http.StatusOK || rPost.Header.Get("Cache-Control") != "no-store" || rPost.Header.Get("Content-Encoding") != "" {
+		t.Fatalf("POST /api/watch/seen : %d CC=%q CE=%q", rPost.StatusCode, rPost.Header.Get("Cache-Control"), rPost.Header.Get("Content-Encoding"))
+	}
+
+	// 6. Frontière d'authentification : 401 avant compression et ETag
+	authSrv, _ := testServer(t)
+	r401 := gzipGet(t, "GET", authSrv.URL+"/api/state", map[string]string{
+		"Accept-Encoding": "gzip",
+		"If-None-Match":   "*",
+	})
+	_, _ = io.ReadAll(r401.Body)
+	r401.Body.Close()
+	if r401.StatusCode != http.StatusUnauthorized || r401.Header.Get("Content-Encoding") != "" || r401.Header.Get("ETag") != "" {
+		t.Fatalf("non authentifié : %d CE=%q ETag=%q", r401.StatusCode, r401.Header.Get("Content-Encoding"), r401.Header.Get("ETag"))
+	}
+}
+
+func TestMediaFileCaching(t *testing.T) {
+	e := newEnv(t)
+	p := e.draft(t, "post avec image")
+	imgData := pngBytes(t)
+	updated, err := e.st.AttachMedia(p.ID, bytes.NewReader(imgData))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mediaFile := updated.MediaFile
+	srv := httptest.NewServer(buildHandler(e.st, ServeOptions{NoAuth: true}))
+	defer srv.Close()
+
+	baseURL := srv.URL + "/api/posts/" + p.ID + "/media-file"
+	versionedURL := baseURL + "?v=" + url.QueryEscape(mediaFile)
+
+	// 1. URL versionnée (?v=<mediaFile>) : cache immuable 1 an, ETag fort, Last-Modified, CSP, nosniff, pas de gzip
+	r := gzipGet(t, "GET", versionedURL, map[string]string{"Accept-Encoding": "gzip"})
+	body, _ := io.ReadAll(r.Body)
+	r.Body.Close()
+	if r.StatusCode != http.StatusOK || !bytes.Equal(body, imgData) {
+		t.Fatalf("media versionné : %d, %d octets", r.StatusCode, len(body))
+	}
+	if got := r.Header.Get("Cache-Control"); got != "private, max-age=31536000, immutable" {
+		t.Fatalf("Cache-Control versionné = %q", got)
+	}
+	wantETag := `"` + mediaFile + `"`
+	if got := r.Header.Get("ETag"); got != wantETag {
+		t.Fatalf("ETag = %q, attendu %q", got, wantETag)
+	}
+	lastMod := r.Header.Get("Last-Modified")
+	if lastMod == "" {
+		t.Fatal("Last-Modified absent")
+	}
+	if got := r.Header.Get("Content-Security-Policy"); got != "default-src 'none'; sandbox" {
+		t.Fatalf("CSP = %q", got)
+	}
+	if got := r.Header.Get("X-Content-Type-Options"); got != "nosniff" {
+		t.Fatalf("X-Content-Type-Options = %q", got)
+	}
+	if got := r.Header.Get("Content-Encoding"); got != "" {
+		t.Fatalf("image ne doit pas être compressée : Content-Encoding = %q", got)
+	}
+
+	// 2. If-None-Match -> 304 Not Modified
+	rINM := gzipGet(t, "GET", versionedURL, map[string]string{"If-None-Match": wantETag})
+	bINM, _ := io.ReadAll(rINM.Body)
+	rINM.Body.Close()
+	if rINM.StatusCode != http.StatusNotModified || len(bINM) != 0 {
+		t.Fatalf("If-None-Match : %d, %d octets", rINM.StatusCode, len(bINM))
+	}
+
+	// 3. If-Modified-Since -> 304 Not Modified
+	rIMS := gzipGet(t, "GET", versionedURL, map[string]string{"If-Modified-Since": lastMod})
+	bIMS, _ := io.ReadAll(rIMS.Body)
+	rIMS.Body.Close()
+	if rIMS.StatusCode != http.StatusNotModified || len(bIMS) != 0 {
+		t.Fatalf("If-Modified-Since : %d, %d octets", rIMS.StatusCode, len(bIMS))
+	}
+
+	// 4. Range -> 206 Partial Content avec la tranche exacte
+	rRange := gzipGet(t, "GET", versionedURL, map[string]string{"Range": "bytes=0-15"})
+	bRange, _ := io.ReadAll(rRange.Body)
+	rRange.Body.Close()
+	if rRange.StatusCode != http.StatusPartialContent || !bytes.Equal(bRange, imgData[:16]) {
+		t.Fatalf("Range : %d, %d octets", rRange.StatusCode, len(bRange))
+	}
+
+	// 5. Sans ?v= ou avec ?v= erroné : private, no-cache + revalidation 304 possible
+	for _, u := range []string{baseURL, baseURL + "?v=autre.png"} {
+		ru := gzipGet(t, "GET", u, nil)
+		_, _ = io.ReadAll(ru.Body)
+		ru.Body.Close()
+		if ru.StatusCode != http.StatusOK || ru.Header.Get("Cache-Control") != "private, no-cache" {
+			t.Fatalf("%s : %d CC=%q", u, ru.StatusCode, ru.Header.Get("Cache-Control"))
+		}
+		ru304 := gzipGet(t, "GET", u, map[string]string{"If-None-Match": wantETag})
+		b304, _ := io.ReadAll(ru304.Body)
+		ru304.Body.Close()
+		if ru304.StatusCode != http.StatusNotModified || len(b304) != 0 {
+			t.Fatalf("%s revalidation : %d, %d octets", u, ru304.StatusCode, len(b304))
+		}
+	}
+}
+
+func BenchmarkTransferState(b *testing.B) {
+	s, _ := benchStudio(b)
+	srv := httptest.NewServer(buildHandler(s, ServeOptions{NoAuth: true}))
+	defer srv.Close()
+	client := &http.Client{Transport: &http.Transport{DisableCompression: true}}
+
+	// Récupère l'ETag initial
+	req0, _ := http.NewRequest("GET", srv.URL+"/api/state", nil)
+	r0, err := client.Do(req0)
+	if err != nil {
+		b.Fatal(err)
+	}
+	_, _ = io.ReadAll(r0.Body)
+	r0.Body.Close()
+	etag := r0.Header.Get("ETag")
+
+	cases := []struct {
+		name string
+		hdr  map[string]string
+		want int
+	}{
+		{"uncompressed", nil, http.StatusOK},
+		{"gzip", map[string]string{"Accept-Encoding": "gzip"}, http.StatusOK},
+		{"not_modified_304", map[string]string{"Accept-Encoding": "gzip", "If-None-Match": etag}, http.StatusNotModified},
+	}
+	for _, tc := range cases {
+		b.Run(tc.name, func(b *testing.B) {
+			var total int64
+			for b.Loop() {
+				req, _ := http.NewRequest("GET", srv.URL+"/api/state", nil)
+				for k, v := range tc.hdr {
+					req.Header.Set(k, v)
+				}
+				resp, err := client.Do(req)
+				if err != nil {
+					b.Fatal(err)
+				}
+				n, _ := io.Copy(io.Discard, resp.Body)
+				resp.Body.Close()
+				if resp.StatusCode != tc.want {
+					b.Fatalf("statut %d, attendu %d", resp.StatusCode, tc.want)
+				}
+				total += n
+			}
+			b.ReportMetric(float64(total)/float64(b.N), "bytes/op")
+		})
+	}
+}
+
+func BenchmarkTransferMediaFile(b *testing.B) {
+	s, _ := benchStudio(b)
+	p, err := s.AddDraft("main", "post bench media", "", "", "")
+	if err != nil {
+		b.Fatal(err)
+	}
+	updated, err := s.AttachMedia(p.ID, bytes.NewReader(pngBytes(&testing.T{})))
+	if err != nil {
+		b.Fatal(err)
+	}
+	srv := httptest.NewServer(buildHandler(s, ServeOptions{NoAuth: true}))
+	defer srv.Close()
+	client := &http.Client{Transport: &http.Transport{DisableCompression: true}}
+	u := srv.URL + "/api/posts/" + p.ID + "/media-file?v=" + url.QueryEscape(updated.MediaFile)
+	etag := `"` + updated.MediaFile + `"`
+
+	for _, tc := range []struct {
+		name string
+		hdr  map[string]string
+		want int
+	}{
+		{"full_download", nil, http.StatusOK},
+		{"not_modified_304", map[string]string{"If-None-Match": etag}, http.StatusNotModified},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			var total int64
+			for b.Loop() {
+				req, _ := http.NewRequest("GET", u, nil)
+				for k, v := range tc.hdr {
+					req.Header.Set(k, v)
+				}
+				resp, err := client.Do(req)
+				if err != nil {
+					b.Fatal(err)
+				}
+				n, _ := io.Copy(io.Discard, resp.Body)
+				resp.Body.Close()
+				if resp.StatusCode != tc.want {
+					b.Fatalf("statut %d, attendu %d", resp.StatusCode, tc.want)
+				}
+				total += n
+			}
+			b.ReportMetric(float64(total)/float64(b.N), "bytes/op")
+		})
 	}
 }

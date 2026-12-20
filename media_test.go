@@ -106,7 +106,7 @@ func TestMediaNoPathTraversal(t *testing.T) {
 		if got := e.st.mediaSource(post); got != "" {
 			t.Errorf("%q : chemin %q renvoyé", bad, got)
 		}
-		if _, _, ok := e.st.MediaFileOf(p.ID); ok {
+		if _, _, _, ok := e.st.MediaFileOf(p.ID); ok {
 			t.Errorf("%q : l'aperçu ne doit rien servir", bad)
 		}
 	}

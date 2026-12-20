@@ -143,17 +143,35 @@ const PROVIDER_STYLE = {
 };
 
 // ------------------------------------------------------------------ API
-async function api(path, body) {
-  const opt = body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json", "X-XGrowth": "1" }, body: JSON.stringify(body) };
+let stateEtag = "";
+const NOT_MODIFIED = Symbol("not-modified");
+
+async function api(path, body, opts = {}) {
+  const headers = body === undefined ? {} : { "Content-Type": "application/json", "X-XGrowth": "1" };
+  if (body === undefined && path === "/api/state" && opts.conditional && stateEtag) {
+    headers["If-None-Match"] = stateEtag;
+  }
+  const opt = body === undefined
+    ? (Object.keys(headers).length ? { headers } : {})
+    : { method: "POST", headers, body: JSON.stringify(body) };
   const r = await fetch(path, { credentials: "same-origin", ...opt });
+  if (r.status === 304) {
+    const etag = r.headers?.get("ETag");
+    if (etag) stateEtag = etag;
+    return NOT_MODIFIED;
+  }
   let e;
   try { e = await r.json() } catch { throw new Error("réponse invalide du serveur (" + r.status + ")") }
-  if (r.status === 401 && !path.startsWith("/api/auth/")) { boot(); throw new Error("session expirée") }
+  if (r.status === 401 && !path.startsWith("/api/auth/")) { stateEtag = ""; boot(); throw new Error("session expirée") }
   if (!e.ok) { const err = new Error(e.error?.message || "erreur"); err.data = e.data; throw err }
-  if (path === "/api/state" && e.data) {
-    // toujours des listes, même vides : l'interface les parcourt sans test
-    for (const k of ["accounts", "posts", "items", "learnings", "rules", "log", "calendar"]) if (!Array.isArray(e.data[k])) e.data[k] = [];
-    e.data.settings ||= {};
+  if (path === "/api/state" && body === undefined) {
+    const etag = r.headers?.get("ETag");
+    if (etag) stateEtag = etag;
+    if (e.data) {
+      // toujours des listes, même vides : l'interface les parcourt sans test
+      for (const k of ["accounts", "posts", "items", "learnings", "rules", "log", "calendar"]) if (!Array.isArray(e.data[k])) e.data[k] = [];
+      e.data.settings ||= {};
+    }
   }
   return e.data;
 }
@@ -2098,7 +2116,10 @@ setInterval(async () => {
   if (!S || busy || document.hidden || $(".overlay")) return;
   if (document.activeElement && /TEXTAREA|INPUT|SELECT/.test(document.activeElement.tagName)) return;
   if (Object.keys(edits).length || dirty) return;
-  try { S = await api("/api/state"); render() } catch {}
+  try {
+    const next = await api("/api/state", undefined, { conditional: true });
+    if (next !== NOT_MODIFIED) { S = next; render() }
+  } catch {}
 }, 25000);
 
 boot();

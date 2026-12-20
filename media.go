@@ -195,13 +195,13 @@ func (s *Studio) dropMediaFile(name string) {
 	_ = os.Remove(filepath.Join(s.mediaDir(), name))
 }
 
-// MediaFileOf renvoie le chemin de la copie stable d'un post (pour l'aperçu).
-func (s *Studio) MediaFileOf(id string) (path, ext string, ok bool) {
+// MediaFileOf renvoie le chemin, le nom immuable et l'extension de la copie stable d'un post (pour l'aperçu).
+func (s *Studio) MediaFileOf(id string) (path, name, ext string, ok bool) {
 	p := s.store.Snapshot().Post(id)
 	if p == nil || !mediaFileRe.MatchString(p.MediaFile) {
-		return "", "", false
+		return "", "", "", false
 	}
-	return filepath.Join(s.mediaDir(), p.MediaFile), filepath.Ext(p.MediaFile), true
+	return filepath.Join(s.mediaDir(), p.MediaFile), p.MediaFile, filepath.Ext(p.MediaFile), true
 }
 
 const mediaOrphanGrace = time.Hour // une copie toute neuve n'est pas encore rattachée à son post
