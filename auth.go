@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
@@ -30,6 +31,10 @@ const (
 	pbkdf2Iterations = 600_000
 	sessionCookie    = "xg_session"
 	sessionTTL       = 30 * 24 * time.Hour
+
+	throttleWindow = 15 * time.Minute
+	throttleLimit  = 8
+	throttleMaxIPs = 1024
 )
 
 func randomToken(n int) string {
@@ -111,7 +116,7 @@ type authGate struct {
 	disable bool
 
 	mu       sync.Mutex
-	failures []time.Time
+	failures map[string][]time.Time
 }
 
 func (g *authGate) checkPassword(pw string) bool {
@@ -125,26 +130,85 @@ func (g *authGate) checkPassword(pw string) bool {
 	return err == nil && subtle.ConstantTimeCompare([]byte(h), []byte(a.PasswordHash)) == 1
 }
 
-// throttled limite les essais : 8 échecs en 15 minutes bloquent la connexion.
-func (g *authGate) throttled() bool {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	cut := time.Now().Add(-15 * time.Minute)
-	kept := g.failures[:0]
-	for _, t := range g.failures {
+// pruneLocked supprime les échecs expirés pour une IP et retire la clé si vide.
+func (g *authGate) pruneLocked(ip string, cut time.Time) []time.Time {
+	list := g.failures[ip]
+	if len(list) == 0 {
+		delete(g.failures, ip)
+		return nil
+	}
+	kept := list[:0]
+	for _, t := range list {
 		if t.After(cut) {
 			kept = append(kept, t)
 		}
 	}
-	g.failures = kept
-	return len(g.failures) >= 8
+	if len(kept) == 0 {
+		delete(g.failures, ip)
+		return nil
+	}
+	g.failures[ip] = kept
+	return kept
 }
 
-func (g *authGate) fail() {
+// throttled limite les essais par IP : 8 échecs en 15 minutes bloquent la connexion.
+func (g *authGate) throttled(ip string) bool {
 	g.mu.Lock()
-	g.failures = append(g.failures, time.Now())
-	g.mu.Unlock()
+	defer g.mu.Unlock()
+	if len(g.failures) == 0 {
+		return false
+	}
+	cut := time.Now().Add(-throttleWindow)
+	return len(g.pruneLocked(ip, cut)) >= throttleLimit
+}
+
+func (g *authGate) recordFailure(ip string, now time.Time) {
+	cut := now.Add(-throttleWindow)
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.failures == nil {
+		g.failures = make(map[string][]time.Time)
+	}
+	kept := g.pruneLocked(ip, cut)
+	if _, exists := g.failures[ip]; !exists && len(g.failures) >= throttleMaxIPs {
+		for k := range g.failures {
+			g.pruneLocked(k, cut)
+		}
+		for len(g.failures) >= throttleMaxIPs {
+			var oldestKey string
+			var oldestTime time.Time
+			first := true
+			for k, times := range g.failures {
+				latest := times[0]
+				for _, t := range times[1:] {
+					if t.After(latest) {
+						latest = t
+					}
+				}
+				if first || latest.Before(oldestTime) {
+					oldestKey = k
+					oldestTime = latest
+					first = false
+				}
+			}
+			if first {
+				break
+			}
+			delete(g.failures, oldestKey)
+		}
+	}
+	g.failures[ip] = append(kept, now)
+}
+
+func (g *authGate) fail(ip string) {
+	g.recordFailure(ip, time.Now())
 	time.Sleep(700 * time.Millisecond)
+}
+
+func (g *authGate) clearFailures(ip string) {
+	g.mu.Lock()
+	delete(g.failures, ip)
+	g.mu.Unlock()
 }
 
 func (g *authGate) newSession(w http.ResponseWriter, r *http.Request) error {
@@ -176,6 +240,45 @@ func fromLoopback(r *http.Request) bool {
 	host, _, _ := net.SplitHostPort(r.RemoteAddr)
 	ip := net.ParseIP(host)
 	return ip != nil && ip.IsLoopback()
+}
+
+func parseNormalizedIP(raw string) (string, bool) {
+	addr, err := netip.ParseAddr(strings.TrimSpace(raw))
+	if err != nil {
+		return "", false
+	}
+	return addr.WithZone("").Unmap().String(), true
+}
+
+// clientIP identifie l'adresse IP du client pour le contrôle de débit.
+// L'en-tête X-Forwarded-For n'est pris en compte que depuis un proxy loopback.
+func clientIP(r *http.Request) string {
+	if fromLoopback(r) {
+		vals := r.Header.Values("X-Forwarded-For")
+		for i := len(vals) - 1; i >= 0; i-- {
+			parts := strings.Split(vals[i], ",")
+			for j := len(parts) - 1; j >= 0; j-- {
+				part := strings.TrimSpace(parts[j])
+				if part == "" {
+					continue
+				}
+				if ip, ok := parseNormalizedIP(part); ok {
+					return ip
+				}
+				// Ne pas faire confiance aux entrées précédentes si la plus à droite est invalide.
+				goto peer
+			}
+		}
+	}
+peer:
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		host = r.RemoteAddr
+	}
+	if ip, ok := parseNormalizedIP(host); ok {
+		return ip
+	}
+	return "unknown"
 }
 
 func (g *authGate) authenticated(r *http.Request) bool {
@@ -217,7 +320,8 @@ func (g *authGate) routes(mux *http.ServeMux, decode func(http.ResponseWriter, *
 			reply(w, nil, errors.New("le mot de passe existe déjà"))
 			return
 		}
-		if g.throttled() {
+		ip := clientIP(r)
+		if g.throttled(ip) {
 			reply(w, nil, errors.New("trop d'essais, réessayez dans 15 minutes"))
 			return
 		}
@@ -225,7 +329,7 @@ func (g *authGate) routes(mux *http.ServeMux, decode func(http.ResponseWriter, *
 		g.store.View(func(d *Data) { code = d.Auth.SetupCode })
 		given := strings.ToUpper(strings.TrimSpace(fmt.Sprint(b["code"])))
 		if code == "" || subtle.ConstantTimeCompare([]byte(given), []byte(code)) != 1 {
-			g.fail()
+			g.fail(ip)
 			reply(w, nil, errors.New("code d'installation incorrect"))
 			return
 		}
@@ -234,6 +338,7 @@ func (g *authGate) routes(mux *http.ServeMux, decode func(http.ResponseWriter, *
 			reply(w, nil, err)
 			return
 		}
+		g.clearFailures(ip)
 		reply(w, map[string]bool{"ok": true}, g.newSession(w, r))
 	})
 	mux.HandleFunc("POST /api/auth/login", func(w http.ResponseWriter, r *http.Request) {
@@ -241,16 +346,18 @@ func (g *authGate) routes(mux *http.ServeMux, decode func(http.ResponseWriter, *
 		if !ok {
 			return
 		}
-		if g.throttled() {
+		ip := clientIP(r)
+		if g.throttled(ip) {
 			reply(w, nil, errors.New("trop d'essais, réessayez dans 15 minutes"))
 			return
 		}
 		pw, _ := b["password"].(string)
 		if !g.checkPassword(pw) {
-			g.fail()
+			g.fail(ip)
 			reply(w, nil, errors.New("mot de passe incorrect"))
 			return
 		}
+		g.clearFailures(ip)
 		reply(w, map[string]bool{"ok": true}, g.newSession(w, r))
 	})
 	mux.HandleFunc("POST /api/auth/logout", func(w http.ResponseWriter, r *http.Request) {

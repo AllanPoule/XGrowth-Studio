@@ -2,6 +2,8 @@ package main
 
 import (
 	"crypto/tls"
+	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -101,6 +103,8 @@ func TestAuthThrottle(t *testing.T) {
 		}
 		return out
 	}
+	const ipA = "198.51.100.10"
+	const ipB = "203.0.113.20"
 	cases := []struct {
 		name string
 		in   []time.Time
@@ -115,16 +119,188 @@ func TestAuthThrottle(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			g := &authGate{failures: c.in}
-			if got := g.throttled(); got != c.want {
+			var m map[string][]time.Time
+			if c.in != nil {
+				m = map[string][]time.Time{ipA: c.in}
+			}
+			g := &authGate{failures: m}
+			if got := g.throttled(ipA); got != c.want {
 				t.Fatalf("throttled=%v, attendu %v", got, c.want)
 			}
 		})
 	}
-	g := &authGate{failures: append(fails(3, time.Minute), fails(4, time.Hour)...)}
-	g.throttled()
-	if len(g.failures) != 3 {
-		t.Fatalf("les échecs anciens doivent être purgés, reste %d", len(g.failures))
+
+	t.Run("isolation par IP", func(t *testing.T) {
+		g := &authGate{failures: map[string][]time.Time{
+			ipA: fails(8, time.Minute),
+		}}
+		if !g.throttled(ipA) {
+			t.Fatal("ipA doit être bloquée après 8 échecs")
+		}
+		if g.throttled(ipB) {
+			t.Fatal("ipB ne doit pas être bloquée par les échecs d'ipA")
+		}
+		g.clearFailures(ipA)
+		if g.throttled(ipA) {
+			t.Fatal("ipA ne doit plus être bloquée après clearFailures")
+		}
+		if _, ok := g.failures[ipA]; ok {
+			t.Fatal("la clé ipA doit être supprimée après clearFailures")
+		}
+	})
+
+	t.Run("purge des échecs expirés et suppression des clés vides", func(t *testing.T) {
+		g := &authGate{failures: map[string][]time.Time{
+			ipA: append(fails(3, time.Minute), fails(4, time.Hour)...),
+			ipB: fails(5, time.Hour),
+		}}
+		g.throttled(ipA)
+		if len(g.failures[ipA]) != 3 {
+			t.Fatalf("les échecs anciens doivent être purgés, reste %d", len(g.failures[ipA]))
+		}
+		g.throttled(ipB)
+		if _, ok := g.failures[ipB]; ok {
+			t.Fatal("une clé sans échec récent doit être supprimée de la map")
+		}
+	})
+
+	t.Run("borne mémoire évince d'abord les entrées expirées", func(t *testing.T) {
+		m := make(map[string][]time.Time, throttleMaxIPs)
+		for i := 0; i < throttleMaxIPs; i++ {
+			ip := fmt.Sprintf("198.51.%d.%d", i/256, i%256)
+			if i%2 == 0 {
+				m[ip] = []time.Time{now.Add(-20 * time.Minute)}
+			} else {
+				m[ip] = []time.Time{now.Add(-time.Minute)}
+			}
+		}
+		g := &authGate{failures: m}
+		g.recordFailure(ipB, now)
+		if len(g.failures) > throttleMaxIPs {
+			t.Fatalf("taille de la map %d > %d", len(g.failures), throttleMaxIPs)
+		}
+		if len(g.failures) != throttleMaxIPs/2+1 {
+			t.Fatalf("attendu %d entrées actives + 1 nouvelle, obtenu %d", throttleMaxIPs/2, len(g.failures))
+		}
+		if len(g.failures[ipB]) != 1 {
+			t.Fatal("la nouvelle IP doit être enregistrée")
+		}
+	})
+
+	t.Run("borne mémoire évince la plus ancienne entrée active", func(t *testing.T) {
+		m := make(map[string][]time.Time, throttleMaxIPs)
+		oldestIP := "198.51.0.0"
+		for i := 0; i < throttleMaxIPs; i++ {
+			ip := fmt.Sprintf("198.51.%d.%d", i/256, i%256)
+			// i==0 est la plus ancienne (la plus éloignée de now), toutes dans la fenêtre de 15 min.
+			m[ip] = []time.Time{now.Add(-time.Duration(throttleMaxIPs-i) * time.Millisecond)}
+		}
+		g := &authGate{failures: m}
+		g.recordFailure(ipB, now)
+		if len(g.failures) != throttleMaxIPs {
+			t.Fatalf("taille de la map %d, attendu %d", len(g.failures), throttleMaxIPs)
+		}
+		if _, ok := g.failures[oldestIP]; ok {
+			t.Fatalf("l'entrée la plus ancienne (%s) doit être évincée", oldestIP)
+		}
+		if len(g.failures[ipB]) != 1 {
+			t.Fatal("la nouvelle IP doit être enregistrée")
+		}
+	})
+}
+
+func TestClientIP(t *testing.T) {
+	req := func(remote string, xff ...string) *http.Request {
+		r := httptest.NewRequest("POST", "/api/auth/login", nil)
+		r.RemoteAddr = remote
+		for _, v := range xff {
+			r.Header.Add("X-Forwarded-For", v)
+		}
+		return r
+	}
+	cases := []struct {
+		name string
+		r    *http.Request
+		want string
+	}{
+		{"IPv4 direct", req("203.0.113.9:1234"), "203.0.113.9"},
+		{"IPv6 direct", req("[2001:db8::1]:1234"), "2001:db8::1"},
+		{"IPv4 mappée IPv6 normalisée", req("[::ffff:203.0.113.9]:1234"), "203.0.113.9"},
+		{"loopback v4 + XFF simple", req("127.0.0.1:5000", "198.51.100.10"), "198.51.100.10"},
+		{"loopback v6 + XFF simple", req("[::1]:5000", "198.51.100.10"), "198.51.100.10"},
+		{"loopback + XFF multi-sauts prend le plus à droite", req("127.0.0.1:5000", "192.0.2.1, 198.51.100.10"), "198.51.100.10"},
+		{"loopback + plusieurs en-têtes XFF", req("127.0.0.1:5000", "192.0.2.1", "203.0.113.20"), "203.0.113.20"},
+		{"loopback + XFF IPv4 mappée IPv6", req("127.0.0.1:5000", "::ffff:198.51.100.10"), "198.51.100.10"},
+		{"loopback + XFF invalide à droite ignore la gauche", req("127.0.0.1:5000", "192.0.2.1, pas-une-ip"), "127.0.0.1"},
+		{"loopback sans XFF", req("127.0.0.1:5000"), "127.0.0.1"},
+		{"non-loopback ignore XFF forgé", req("203.0.113.9:5000", "198.51.100.10"), "203.0.113.9"},
+		{"réseau privé non-loopback ignore XFF forgé", req("192.168.1.10:5000", "198.51.100.10"), "192.168.1.10"},
+		{"RemoteAddr invalide", req("n'importe quoi", "198.51.100.10"), "unknown"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := clientIP(c.r); got != c.want {
+				t.Errorf("clientIP=%q, attendu %q", got, c.want)
+			}
+		})
+	}
+}
+
+func TestAuthRoutesPerIPThrottle(t *testing.T) {
+	g := newTestGate(t)
+	if err := SetPassword(g.store, "motdepasse-solide"); err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	decode := func(w http.ResponseWriter, r *http.Request) (map[string]any, bool) {
+		body := map[string]any{}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return nil, false
+		}
+		return body, true
+	}
+	g.routes(mux, decode)
+
+	// Pré-remplir 7 échecs pour 198.51.100.10 et envoyer un 8e échec HTTP réel.
+	now := time.Now()
+	for i := 0; i < 7; i++ {
+		g.recordFailure("198.51.100.10", now.Add(-time.Minute))
+	}
+	postLogin := func(xff, pw string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest("POST", "/api/auth/login", strings.NewReader(fmt.Sprintf(`{"password":%q}`, pw)))
+		r.RemoteAddr = "127.0.0.1:5000"
+		if xff != "" {
+			r.Header.Set("X-Forwarded-For", xff)
+		}
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, r)
+		return w
+	}
+
+	// 8e échec pour 198.51.100.10
+	w := postLogin("198.51.100.10", "mauvais-motdepasse")
+	if !strings.Contains(w.Body.String(), "mot de passe incorrect") {
+		t.Fatalf("8e échec attendu 'mot de passe incorrect', obtenu: %s", w.Body.String())
+	}
+
+	// 9e tentative depuis 198.51.100.10 (même avec le bon mot de passe) doit être bloquée.
+	w = postLogin("198.51.100.10", "motdepasse-solide")
+	if !strings.Contains(w.Body.String(), "trop d'essais, réessayez dans 15 minutes") {
+		t.Fatalf("198.51.100.10 doit être bloquée, obtenu: %s", w.Body.String())
+	}
+
+	// Une autre IP (203.0.113.20) avec des échecs < 8 puis connexion valide doit réussir et purger son compteur.
+	g.recordFailure("203.0.113.20", now.Add(-time.Minute))
+	w = postLogin("203.0.113.20", "motdepasse-solide")
+	if !strings.Contains(w.Body.String(), `"ok":true`) {
+		t.Fatalf("203.0.113.20 doit pouvoir se connecter, obtenu: %s", w.Body.String())
+	}
+	g.mu.Lock()
+	_, exists := g.failures["203.0.113.20"]
+	g.mu.Unlock()
+	if exists {
+		t.Fatal("le compteur d'échecs de 203.0.113.20 doit être effacé après une connexion réussie")
 	}
 }
 
