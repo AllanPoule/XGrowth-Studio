@@ -657,13 +657,13 @@ func reply(w http.ResponseWriter, data any, err error) {
 	_ = json.NewEncoder(w).Encode(e)
 }
 
-var agentxNameRe = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,40}$`)
+var agentxNameRe = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,39}$`)
 
 // AgentxConnect enregistre une session X dans agentx (cookies passés par
 // l'environnement, jamais en argument) puis renvoie le compte connecté.
 func AgentxConnect(ctx context.Context, name, authToken, ct0 string) (*Profile, error) {
 	if !agentxNameRe.MatchString(name) {
-		return nil, errors.New("nom de session invalide (lettres, chiffres, - et _)")
+		return nil, errors.New("nom de session invalide (lettres, chiffres, - et _, commence par une lettre ou un chiffre)")
 	}
 	if len(authToken) < 20 || len(ct0) < 20 || strings.ContainsAny(authToken+ct0, " \n\t;") {
 		return nil, errors.New("auth_token ou ct0 invalide : copiez la valeur exacte des cookies x.com")
