@@ -448,7 +448,8 @@ func (s *Studio) DraftNews(ctx context.Context) []NewsResult {
 		// fils par source : les contenus en attente, du plus ancien au plus récent
 		threads := map[string][]*Item{}
 		for _, it := range d.Items {
-			if it.Account == a.Name && primary[it.Source] && it.Status == ItemPending && !done[it.ID] && now.Sub(it.FetchedAt) <= maxAge {
+			if it.Account == a.Name && primary[it.Source] && it.Status == ItemPending && !done[it.ID] && now.Sub(it.FetchedAt) <= maxAge &&
+				!d.aiExhausted(aiNews, it.ID) {
 				threads[it.Source] = append(threads[it.Source], it)
 			}
 		}
@@ -476,13 +477,26 @@ func (s *Studio) DraftNews(ctx context.Context) []NewsResult {
 					brief.WriteString("\n- " + oneLine(it.Text))
 				}
 			}
-			ps, err := s.GenerateDrafts(ctx, a.Name, brief.String(), th[0].ID, 1, "")
 			ids := make([]string, len(th))
 			for i, it := range th {
 				ids[i] = it.ID
 			}
+			try, err := s.reserveAI(aiNews, a.Name, ids)
+			if errors.Is(err, errAINotDue) {
+				continue // ce fil, ou la file du compte, attend
+			}
+			if err != nil {
+				r.Error = "essai non enregistré : data.json ne s'écrit pas"
+				break
+			}
+			ps, err := s.GenerateDrafts(ctx, a.Name, brief.String(), th[0].ID, 1, "")
 			if err != nil {
 				r.Error = err.Error()
+				// des brouillons rendus avec une erreur : l'IA a répondu, c'est
+				// l'enregistrement qui a échoué
+				if len(ps) == 0 {
+					s.aiLog("error", "actualité de %s pour @%s, essai %d : échec (%s)", strings.TrimPrefix(k, "watch:user:"), a.Handle, try, aiFailureKind(err))
+				}
 				break
 			}
 			count++
@@ -493,6 +507,7 @@ func (s *Studio) DraftNews(ctx context.Context) []NewsResult {
 			_ = s.updateSources(a.Name, func(d *Data, x *SourceState) {
 				x.NewsDone = keepLast(append(x.NewsDone, ids...), 1000)
 				x.NewsDay, x.NewsCount = day, count
+				d.aiAnswered(aiNews, a.Name, ids...)
 				d.AddLog("info", "actualité de %s rédigée pour @%s", strings.TrimPrefix(k, "watch:user:"), a.Handle)
 			})
 		}

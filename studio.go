@@ -408,12 +408,18 @@ func (s *Studio) GenerateDrafts(ctx context.Context, account, brief, itemID stri
 	}
 	var posts []*Post
 	for _, o := range outs {
+		if strings.TrimSpace(o.Text) == "" {
+			continue
+		}
 		p := s.newPost(a, "post", o.Text, o.Rationale)
 		p.PostType, p.VisualBrief, p.AIText = o.Type, strings.TrimSpace(o.Visual), p.Text
 		if it != nil {
 			p.SourceItem = it.ID
 		}
 		posts = append(posts, p)
+	}
+	if len(posts) == 0 {
+		return nil, errAIEmpty // le contenu reste tel quel
 	}
 	return posts, s.store.Update(func(d *Data) error {
 		d.Posts = append(d.Posts, posts...)
@@ -1310,6 +1316,9 @@ type TriageResult struct {
 // le contenu reste « à trier » jusqu'à une action de l'utilisateur. Seule
 // exception, voulue par l'utilisateur : avec AutoDraft (ou draft=true), un
 // brouillon est rédigé pour chaque contenu suggéré, qui passe en « rédigé ».
+//
+// onlyAuto désigne le planificateur : seul lui respecte les attentes et le
+// plafond d'essais (aitries.go) et écrit ses essais au journal.
 func (s *Studio) TriagePending(ctx context.Context, account string, onlyAuto, draft bool) []TriageResult {
 	d := s.store.Snapshot()
 	var res []TriageResult
@@ -1322,7 +1331,10 @@ func (s *Studio) TriagePending(ctx context.Context, account string, onlyAuto, dr
 		}
 		var pending []*Item
 		for _, it := range d.Items {
-			if it.Account == a.Name && it.Status == ItemPending && it.TriagedAt == nil {
+			// filtré avant MaxItemsPerRun : un contenu en attente ou épuisé
+			// ne prend pas la place des suivants
+			if it.Account == a.Name && it.Status == ItemPending && it.TriagedAt == nil &&
+				(!onlyAuto || d.aiDue(aiTriage, it.ID, s.now())) {
 				pending = append(pending, it)
 			}
 		}
@@ -1332,14 +1344,36 @@ func (s *Studio) TriagePending(ctx context.Context, account string, onlyAuto, dr
 		r := TriageResult{Account: a.Name}
 		for start := 0; start < len(pending); start += 20 {
 			batch := pending[start:min(start+20, len(pending))]
+			ids := make([]string, len(batch))
+			asked := map[string]bool{}
+			for i, it := range batch {
+				ids[i], asked[it.ID] = it.ID, true
+			}
+			try := 0
+			if onlyAuto {
+				var err error
+				if try, err = s.reserveAI(aiTriage, a.Name, ids); err != nil {
+					if !errors.Is(err, errAINotDue) {
+						r.Error = "essai non enregistré : data.json ne s'écrit pas"
+					}
+					break
+				}
+			}
 			outs, err := Triage(ctx, s.aiFor(a), a, d, batch)
 			if err != nil {
 				r.Error = err.Error()
+				if onlyAuto {
+					s.aiLog("error", "tri IA de @%s, essai %d, %d contenu(s) : échec (%s)", a.Handle, try, len(batch), aiFailureKind(err))
+				}
 				break
 			}
-			var kept []string
+			var kept, answered []string
 			_ = s.store.Update(func(d *Data) error {
 				for _, o := range outs {
+					if asked[o.ID] {
+						answered = append(answered, o.ID)
+						delete(asked, o.ID)
+					}
 					it := d.Item(o.ID)
 					if it == nil || it.Status != ItemPending || it.TriagedAt != nil {
 						continue
@@ -1354,15 +1388,35 @@ func (s *Studio) TriagePending(ctx context.Context, account string, onlyAuto, dr
 					}
 					r.Triaged++
 				}
+				d.aiAnswered(aiTriage, a.Name, answered...)
+				if onlyAuto {
+					if len(answered) == len(batch) {
+						d.AddLog("info", "tri IA de @%s, essai %d : %d contenu(s) noté(s)", a.Handle, try, len(batch))
+					} else {
+						d.AddLog("warn", "tri IA de @%s, essai %d : réponse incomplète, %d contenu(s) noté(s) sur %d", a.Handle, try, len(answered), len(batch))
+					}
+				}
 				return nil
 			})
 			r.Kept += len(kept)
 			if draft || a.AutoDraft {
 				for _, id := range kept {
-					if _, err := s.GenerateDrafts(ctx, a.Name, "", id, 1, ""); err == nil {
+					_, err := s.GenerateDrafts(ctx, a.Name, "", id, 1, "")
+					if err == nil {
 						r.Drafted++
 					}
+					if !onlyAuto {
+						continue
+					}
+					if err == nil {
+						s.aiLog("info", "brouillon IA de @%s rédigé après le tri", a.Handle)
+					} else {
+						s.aiLog("error", "brouillon IA de @%s après le tri : échec (%s)", a.Handle, aiFailureKind(err))
+					}
 				}
+			}
+			if len(answered) == 0 {
+				break // rien d'exploitable : la file attend
 			}
 		}
 		res = append(res, r)
@@ -1551,10 +1605,9 @@ func (s *Studio) TickAI(ctx context.Context) map[string]any {
 		out["campaigns"] = r
 	}
 	if synthesisDue(s.store.Snapshot(), s.now()) {
-		if r, err := s.Synthesize(ctx, ""); err == nil {
+		// l'échec d'un appel IA est journalisé par synthesize
+		if r, err := s.synthesize(ctx, "", true); err == nil {
 			out["synthesis"] = r
-		} else {
-			_ = s.store.Update(func(d *Data) error { d.AddLog("error", "synthèse des retours : %s", perfErrorKind(err)); return nil })
 		}
 	}
 	if perfAnalysisDue(s.store.Snapshot(), s.now()) {

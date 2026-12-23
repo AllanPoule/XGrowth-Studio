@@ -431,6 +431,12 @@ type SynthesisResult struct {
 // compte, ou de tous) et en tire des règles proposées. Avec RulesAutoAccept,
 // elles sont appliquées d'office (et restent révocables).
 func (s *Studio) Synthesize(ctx context.Context, account string) (*SynthesisResult, error) {
+	return s.synthesize(ctx, account, false)
+}
+
+// synthesize : auto désigne le planificateur, soumis aux attentes et au
+// plafond d'essais par retour (aitries.go).
+func (s *Studio) synthesize(ctx context.Context, account string, auto bool) (*SynthesisResult, error) {
 	d := s.store.Snapshot()
 	if account != "" && d.Account(account) == nil {
 		return nil, fmt.Errorf("compte %q inconnu", account)
@@ -438,6 +444,9 @@ func (s *Studio) Synthesize(ctx context.Context, account string) (*SynthesisResu
 	var batch []Learning
 	for _, l := range d.Learnings {
 		if l.SynthesizedAt != nil || l.Ignored || (account != "" && !strings.EqualFold(l.Account, account)) {
+			continue
+		}
+		if auto && !d.aiDue(aiSynthesis, l.ID, s.now()) {
 			continue
 		}
 		batch = append(batch, l)
@@ -462,8 +471,20 @@ func (s *Studio) Synthesize(ctx context.Context, account string) (*SynthesisResu
 	u.WriteString("</retours>\n")
 	u.WriteString(existingRulesBlock(d, "", 0))
 	u.WriteString("\nPropose les règles (zéro si rien ne se dégage).")
+	ids := make([]string, len(batch))
+	for i, l := range batch {
+		ids[i] = l.ID
+	}
+	if auto {
+		if _, err := s.reserveAI(aiSynthesis, account, ids); err != nil {
+			return nil, err
+		}
+	}
 	var out synthesisOut
 	if err := s.aiFor(d.Account(account)).JSON(ctx, synthesisSystem, u.String(), synthesisSchema, &out); err != nil {
+		if auto {
+			s.aiLog("error", "synthèse des retours : %s", aiFailureKind(err))
+		}
 		return nil, err
 	}
 	now := s.now().UTC()
@@ -513,6 +534,7 @@ func (s *Studio) Synthesize(ctx context.Context, account string) (*SynthesisResu
 			}
 		}
 		d.Settings.LastSynthesisAt = &now
+		d.aiAnswered(aiSynthesis, account, ids...)
 		d.AddLog("info", "synthèse des retours : %d examiné(s), %d règle(s) proposée(s)", len(batch), len(res.Proposed))
 		return nil
 	})
@@ -647,7 +669,7 @@ func perfCapReached(d *Data, account string) bool {
 }
 
 // synthesisDue : synthèse hebdomadaire activée, dernière il y a 7 jours ou
-// plus, et au moins 3 nouveaux retours.
+// plus, et au moins 3 nouveaux retours à apprendre, encore essayables.
 func synthesisDue(d *Data, now time.Time) bool {
 	if !d.Settings.AutoSynthesis {
 		return false
@@ -657,7 +679,7 @@ func synthesisDue(d *Data, now time.Time) bool {
 	}
 	n := 0
 	for _, l := range d.Learnings {
-		if l.SynthesizedAt == nil {
+		if l.SynthesizedAt == nil && !l.Ignored && d.aiDue(aiSynthesis, l.ID, now) {
 			n++
 		}
 	}

@@ -11,6 +11,11 @@ dernière version.
   publication ni appel IA, et un post programmé reste programmé puis part une seule fois au retour du disque. La
   réservation d'un envoi n'est gardée que si elle est écrite, ce qui n'a pas pu être enregistré est réécrit sans
   rejouer l'opération, et la panne n'est signalée qu'à son début et à sa fin.
+- **Essais de l'IA** : après un échec ou une réponse incomplète, le tri, les actualités et la synthèse attendent
+  1, 2, 4, 8, 16 puis 32 min (60 au plus), par file et par compte, et un contenu n'est essayé que 5 fois. L'essai est
+  écrit avant l'appel : un redémarrage ne remet rien à zéro. Une ligne de journal par essai. Les contenus restent
+  visibles et les demandes faites à la main ne sont pas limitées. Une réponse sans aucun brouillon est désormais une
+  erreur, et une synthèse ne se déclenche plus sur des retours « Ne pas apprendre ».
 
 ### Sécurité
 - **AgentX** : le sous-programme ne reçoit plus qu'une liste blanche de variables d'environnement (système, proxys,
