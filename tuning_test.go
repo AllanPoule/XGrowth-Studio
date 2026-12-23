@@ -377,6 +377,9 @@ func tuningServer(t *testing.T) (*httptest.Server, *env) {
 func TestAPITuningSettingsAndRules(t *testing.T) {
 	srv, e := tuningServer(t)
 	c := &http.Client{}
+	// /api/state compte la répartition des types sur 30 jours depuis l'heure
+	// réelle : les brouillons de ce test doivent être datés d'aujourd'hui.
+	e.now = time.Now().UTC()
 
 	// réglages communs : fusion partielle, normalisation, validation
 	st, m := call(t, c, "POST", srv.URL+"/api/settings", `{"rules":["- Une règle\n- Une autre"],"prompts":{"reply":"  Court.  "},"postTypes":[{"label":"Coulisses","share":50,"prompt":"Du vrai."}],"rulesAutoAccept":true}`)
