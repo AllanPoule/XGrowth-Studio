@@ -53,13 +53,6 @@ func buildHandler(st *Studio, opt ServeOptions) http.Handler {
 	static, _ := fs.Sub(webFS, "web")
 	files := http.FileServerFS(static)
 	mux.Handle("GET /", gzipStatic(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'")
-		w.Header().Set("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
-		if isHTTPS(r) {
-			w.Header().Set("Strict-Transport-Security", "max-age=31536000")
-		}
-		w.Header().Set("X-Content-Type-Options", "nosniff")
-		w.Header().Set("Referrer-Policy", "same-origin")
 		if r.URL.Path == "/" || !strings.Contains(r.URL.Path, ".") {
 			b, _ := fs.ReadFile(static, "index.html")
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -657,7 +650,23 @@ func buildHandler(st *Studio, opt ServeOptions) http.Handler {
 		})
 	})
 
-	return hostGuard(opt.Hosts, gate.wrap(mux))
+	return securityHeaders(hostGuard(opt.Hosts, gate.wrap(mux)))
+}
+
+// securityHeaders applique les en-têtes de sécurité de base à toutes les
+// réponses HTTP ; les gestionnaires spécialisés (aperçu média, callback
+// LinkedIn) peuvent ensuite surcharger un en-tête donné.
+func securityHeaders(h http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'")
+		w.Header().Set("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+		if isHTTPS(r) {
+			w.Header().Set("Strict-Transport-Security", "max-age=31536000")
+		}
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Referrer-Policy", "same-origin")
+		h.ServeHTTP(w, r)
+	})
 }
 
 // hostGuard n'accepte que localhost et les noms d'hôte déclarés (--host).
