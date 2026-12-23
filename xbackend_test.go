@@ -247,7 +247,10 @@ func TestXAPITweet(t *testing.T) {
 
 func TestBackendFor(t *testing.T) {
 	t.Setenv("X_USER_TOKEN", "")
-	t.Setenv("MON_JETON", "")
+	t.Setenv("X_USER_TOKEN_PERSO", "")
+	t.Setenv("X_TOKEN_ALT", "")
+	t.Setenv("DUMMY_TEST_ENV", "secret")
+	t.Setenv("ANTHROPIC_API_KEY", "sk-secret")
 	cas := []struct {
 		name string
 		a    *Account
@@ -258,6 +261,8 @@ func TestBackendFor(t *testing.T) {
 		{"x vide", &Account{}, "dryrun", false},
 		{"x agentx", &Account{Backend: "agentx", AgentxAccount: "a"}, "agentx", false},
 		{"x xapi sans jeton", &Account{Name: "c", Backend: "xapi"}, "", true},
+		{"x xapi env arbitraire", &Account{Name: "c", Backend: "xapi", XAPITokenEnv: "DUMMY_TEST_ENV"}, "", true},
+		{"x xapi cle IA", &Account{Name: "c", Backend: "xapi", XAPITokenEnv: "ANTHROPIC_API_KEY"}, "", true},
 		{"x inconnu", &Account{Backend: "zzz"}, "", true},
 		{"li manual", &Account{Platform: PlatformLinkedIn, Backend: "manual"}, "manual", false},
 		{"li dryrun", &Account{Platform: PlatformLinkedIn, Backend: "dryrun"}, "dryrun", false},
@@ -282,13 +287,26 @@ func TestBackendFor(t *testing.T) {
 	if err != nil || b.Name() != "xapi" || b.(*xapiBackend).token != "tok" {
 		t.Fatalf("xapi par défaut : %v %v", b, err)
 	}
-	t.Setenv("MON_JETON", "autre")
-	b, err = BackendFor(&Account{Backend: "xapi", XAPITokenEnv: "MON_JETON"})
+	t.Setenv("X_USER_TOKEN_PERSO", "autre")
+	b, err = BackendFor(&Account{Backend: "xapi", XAPITokenEnv: "X_USER_TOKEN_PERSO"})
 	if err != nil || b.(*xapiBackend).token != "autre" {
 		t.Fatalf("xapi variable perso : %v %v", b, err)
 	}
-	if _, err = BackendFor(&Account{Name: "c", Backend: "xapi", XAPITokenEnv: "VIDE_XYZ"}); err == nil || strings.Contains(err.Error(), "tok") {
+	t.Setenv("X_TOKEN_ALT", "jeton-alt")
+	b, err = BackendFor(&Account{Backend: "xapi", XAPITokenEnv: "X_TOKEN_ALT"})
+	if err != nil || b.(*xapiBackend).token != "jeton-alt" {
+		t.Fatalf("xapi variable X_TOKEN_ : %v %v", b, err)
+	}
+	if _, err = BackendFor(&Account{Name: "c", Backend: "xapi", XAPITokenEnv: "X_USER_TOKEN_VIDE"}); err == nil || strings.Contains(err.Error(), "tok") {
 		t.Fatalf("variable vide : %v", err)
+	}
+	for _, bad := range []string{"DUMMY_TEST_ENV", "ANTHROPIC_API_KEY", "MON_JETON", "PATH", "x_user_token", "X_USER_TOKEN_", "X_USER_TOKENFOO", "X_TOKEN_"} {
+		if err := validateXAPITokenEnv(bad); err == nil {
+			t.Errorf("validateXAPITokenEnv(%q) : erreur attendue", bad)
+		}
+		if _, err := BackendFor(&Account{Name: "c", Backend: "xapi", XAPITokenEnv: bad}); err == nil {
+			t.Errorf("BackendFor(%q) : erreur attendue", bad)
+		}
 	}
 }
 
