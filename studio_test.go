@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -640,13 +639,10 @@ func (c countX) Tweet(ctx context.Context, id string) (*Tweet, error) {
 	return c.fakeX.Tweet(ctx, id)
 }
 
-// LOT1-T12 (inverse le test LOT1-T10 qui figeait la pause du planificateur
-// après un échec d'écriture) : Store.Update garde en mémoire ce que le disque
-// refuse, donc la veille (LastPolled), le tri (TriagedAt), les statistiques et
-// les campagnes retiennent qu'ils viennent d'appeler X ou l'IA. Disque en échec
-// pendant 2 h, un passage par minute : exactement les mêmes appels X et IA, aux
-// mêmes instants, qu'avec un disque sain. Le disque rétabli, la prochaine
-// écriture réussie enregistre la veille et le tri.
+// KIN-1471 (remplace LOT1-T12, qui attendait les mêmes appels qu'avec un disque
+// sain) : la garde d'écriture en tête de chaque Tick suspend tout. Disque en
+// échec pendant 2 h, un passage par minute : aucun appel X ni IA. Le disque
+// rétabli, le passage suivant reprend et enregistre la veille.
 func TestTickDiskFailureMakesNoExtraCalls(t *testing.T) {
 	ctx := context.Background()
 	type run struct {
@@ -699,9 +695,11 @@ func TestTickDiskFailureMakesNoExtraCalls(t *testing.T) {
 	ok, ko := scenario(false), scenario(true)
 	t.Logf("2 h, 121 passages : disque sain %d X, %d IA aux instants %v ; disque en échec %d X, %d IA aux instants %v",
 		ok.x, ok.ai, ok.at, ko.x, ko.ai, ko.at)
-	if ko.x == 0 || ko.ai == 0 || ko.x != ok.x || ko.ai != ok.ai || !reflect.DeepEqual(ko.at, ok.at) {
-		t.Fatalf("disque en échec : %d X et %d IA aux instants %v, attendu comme un disque sain : %d X et %d IA aux instants %v",
-			ko.x, ko.ai, ko.at, ok.x, ok.ai, ok.at)
+	if ok.x == 0 || ok.ai == 0 {
+		t.Fatalf("prérequis : le disque sain doit appeler X et l'IA (%d X, %d IA)", ok.x, ok.ai)
+	}
+	if ko.x != 0 || ko.ai != 0 {
+		t.Fatalf("disque en échec : %d X et %d IA aux instants %v, attendu aucun appel", ko.x, ko.ai, ko.at)
 	}
 	// rien n'est sur le disque tant qu'il refuse l'écriture
 	if d, err := OpenStore(filepath.Dir(ko.e.st.store.path)); err != nil {
@@ -709,11 +707,11 @@ func TestTickDiskFailureMakesNoExtraCalls(t *testing.T) {
 	} else if w := d.Snapshot().Account("main").Watch; len(w) != 1 || w[0].LastPolled.After(ko.start) {
 		t.Fatalf("disque en échec : relevé de veille enregistré %+v", w)
 	}
-	// disque rétabli : la prochaine écriture réussie enregistre ce qui est
-	// gardé en mémoire (relevé de veille, tri)
+	// disque rétabli : le passage suivant relève la veille et l'enregistre
 	ko.restore()
-	if _, err := ko.e.st.AddDraft("main", "Un brouillon fictif", "", "", ""); err != nil {
-		t.Fatal(err)
+	ko.e.st.Tick(ctx)
+	if ko.e.ai.count() == 0 {
+		t.Fatal("disque rétabli : aucun appel IA, le planificateur n'a pas repris")
 	}
 	s2, err := OpenStore(filepath.Dir(ko.e.st.store.path))
 	if err != nil {

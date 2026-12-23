@@ -1162,18 +1162,18 @@ func TestPerfAnalysisSaveErrorLoggedInTick(t *testing.T) {
 	var logged []string
 	e.st.logf = func(format string, args ...any) { logged = append(logged, fmt.Sprintf(format, args...)) }
 
-	// un dossier à la place du fichier temporaire fait échouer toute
-	// écriture de data.json, y compris pour root
+	// la panne commence pendant l'appel IA, donc après la garde d'écriture
 	tmp := e.st.store.path + ".tmp"
-	if err := os.Mkdir(tmp, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(tmp, "x"), nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	before, err := os.ReadFile(e.st.store.path)
-	if err != nil {
-		t.Fatal(err)
+	var before []byte
+	e.ai.fail = func(string) error {
+		if before == nil {
+			breakSave(t, e.st.store.path)
+			var err error
+			if before, err = os.ReadFile(e.st.store.path); err != nil {
+				t.Error(err)
+			}
+		}
+		return nil
 	}
 
 	out := e.st.Tick(ctx)
@@ -2381,12 +2381,12 @@ func tickEveryMinute(e *env, d time.Duration) {
 
 // LOT1-T12, défaut B1 du second audit
 // (TestAudit2DefautDisqueEnEchecRappelleIAChaqueHeure) : disque en échec
-// pendant 24 h, 3 comptes dus, un passage du planificateur par minute. Avec le
-// retour arrière de Store.Update, l'état d'analyse n'était jamais retenu : 24
-// appels IA par compte, résultats jetés. L'état gardé en mémoire suffit :
-//   - IA disponible : un seul appel par compte (critère 1) ;
+// pendant 24 h, 3 comptes dus, un passage du planificateur par minute. Depuis
+// KIN-1471, la garde d'écriture ne laisse passer aucun appel IA pendant la
+// panne. Le disque rétabli, sur 24 h de plus :
+//   - IA disponible : un seul appel par compte ;
 //   - IA en panne : l'attente croissante (perfRetryDelay) tient, au plus 5
-//     appels par compte en 24 h (critère 3).
+//     appels par compte.
 func TestPerfDiskFailureDoesNotRecallAIEveryHour(t *testing.T) {
 	// Parallèle : ce test simule 24 h minute par minute (1440 passages, chacun
 	// écrit le fichier d'état, sans fsync : Store.noFsync) ; il est borné par les E/S, pas par le
@@ -2407,11 +2407,15 @@ func TestPerfDiskFailureDoesNotRecallAIEveryHour(t *testing.T) {
 			calls := perfCallsByAccount(e, c.fail)
 			restore := breakSave(t, e.st.store.path)
 			tickEveryMinute(e, 24*time.Hour)
+			if n := e.ai.count(); n != 0 {
+				t.Errorf("disque en échec 24 h, %s : %d appel(s) IA, attendu 0", c.name, n)
+			}
 			restore()
+			tickEveryMinute(e, 24*time.Hour)
 			for _, a := range perfTestAccounts {
-				t.Logf("disque en échec 24 h, %s : %s=%d appel(s) IA", c.name, a, calls(a))
+				t.Logf("disque rétabli 24 h, %s : %s=%d appel(s) IA", c.name, a, calls(a))
 				if n := calls(a); n == 0 || n > c.max {
-					t.Errorf("disque en échec 24 h, %s : %d appel(s) IA d'analyse pour %s, attendu entre 1 et %d", c.name, n, a, c.max)
+					t.Errorf("disque rétabli 24 h, %s : %d appel(s) IA d'analyse pour %s, attendu entre 1 et %d", c.name, n, a, c.max)
 				}
 			}
 		})
