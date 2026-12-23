@@ -4,7 +4,7 @@ on:
   issue_comment:
     types: [created]
   pull_request_target:
-    types: [opened, closed, synchronize]
+    types: [opened, reopened, closed, synchronize]
 
 permissions:
   actions: write
@@ -21,6 +21,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           PR_NUMBER: ${{ github.event.pull_request.number || github.event.issue.number }}
         run: |
           set -euo pipefail
@@ -30,7 +31,8 @@ jobs:
             exit 0
           fi
           count=$(jq -er '.commits' <<<"$pr")
-          if [ "$count" -le 100 ]; then
+          head=$(jq -er '.head.sha' <<<"$pr")
+          if [ "$count" -ge 1 ] && [ "$count" -le 100 ] && [ "${HEAD_SHA:-$head}" = "$head" ]; then
             commits=$(gh api "repos/$REPO/pulls/$PR_NUMBER/commits?per_page=100")
             if jq -e --argjson count "$count" 'length == $count and all(.[]; .author.id != 41898282 and .committer.id != 41898282)' <<<"$commits" >/dev/null; then
               exit 0
