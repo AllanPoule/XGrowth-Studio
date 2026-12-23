@@ -464,3 +464,48 @@ func TestRecordLoopSkipsFsyncAndCachesReads(t *testing.T) {
 		t.Fatalf("scheduler.json incomplet : %+v", got)
 	}
 }
+
+// Une variable d'environnement hors préfixe dans data.json est signalée comme
+// invalide sans appeler os.Getenv (aucune fuite de présence entre variable
+// définie et absente).
+func TestControlConnectionIssuesRejectsInvalidXAPITokenEnv(t *testing.T) {
+	e := newEnv(t)
+	t.Setenv("DUMMY_TEST_ENV", "marker_present")
+	t.Setenv("DUMMY_ABSENT_ENV", "")
+	t.Setenv("X_USER_TOKEN_PERSO", "tok-perso")
+	if err := e.st.store.Update(func(d *Data) error {
+		d.Accounts = append(d.Accounts,
+			&Account{Name: "probe-present", Handle: "probepresent", Backend: "xapi", XAPITokenEnv: "DUMMY_TEST_ENV"},
+			&Account{Name: "probe-absent", Handle: "probeabsent", Backend: "xapi", XAPITokenEnv: "DUMMY_ABSENT_ENV"},
+			&Account{Name: "valid-perso", Handle: "validperso", Backend: "xapi", XAPITokenEnv: "X_USER_TOKEN_PERSO"},
+		)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	r := e.st.ControlReport(e.st.store.Snapshot())
+	byAcc := map[string]ConnectionIssue{}
+	for _, ci := range r.Connections {
+		byAcc[ci.Account] = ci
+	}
+	for _, name := range []string{"probe-present", "probe-absent"} {
+		ci, ok := byAcc[name]
+		if !ok || ci.State != "invalid" {
+			t.Fatalf("%s : état invalid attendu, reçu %+v (ok=%v)", name, ci, ok)
+		}
+	}
+	for _, u := range r.Unmonitored {
+		if u == "probe-present" || u == "probe-absent" {
+			t.Fatalf("variable invalide exposée dans Unmonitored : %v", r.Unmonitored)
+		}
+	}
+	foundValid := false
+	for _, u := range r.Unmonitored {
+		if u == "valid-perso" {
+			foundValid = true
+		}
+	}
+	if !foundValid {
+		t.Fatalf("valid-perso attendu dans Unmonitored : %v", r.Unmonitored)
+	}
+}
