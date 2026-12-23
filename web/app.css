@@ -294,7 +294,7 @@ details.tune[open]>summary{margin-bottom:6px}
 /* ---------- retours, idées, repères */
 .fb-list{display:grid;gap:10px;margin-top:10px}
 .fb{border:1px solid var(--line);border-radius:var(--r2);padding:10px 12px;background:var(--panel2)}
-.fb.off{opacity:.6}
+.fb.off{border-style:dashed;border-color:var(--line2);background:var(--bg2)}
 .fb-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px}
 .fb-diff{display:grid;gap:4px}
 .fb-diff>div{border-left:2px solid var(--line2);padding-left:8px}

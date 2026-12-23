@@ -1085,7 +1085,7 @@ function feedbackList() {
     ? `<div class="fb-diff"><div><span class="small faint">IA</span> ${esc(l.before)}</div><div><span class="small faint">Vous</span> ${esc(l.after)}</div></div>`
     : `<div>${esc(l.text)}</div>`;
   return `<h3 class="mt-18">Vos derniers retours</h3><div class="fb-list">${shown.map(l => `<div class="fb ${l.ignored ? "off" : ""}">
-    <div class="fb-head"><span class="pill ${l.source === "edit" ? "accent" : ""}">${FB_SOURCE[l.source || ""]}</span>
+    <div class="fb-head"><span class="pill ${l.source === "edit" ? "accent" : ""}">${FB_SOURCE[l.source || ""]}</span>${l.ignored ? `<span class="pill">Ignoré</span>` : ""}
       <span class="small muted">${fmtDate(l.createdAt, { dateStyle: "short" })} · ${l.account ? "@" + esc(handleOf(l.account)) : "tous les comptes"}${l.postId ? ` · post ${esc(l.postId)}` : ""}${l.synthesizedAt ? " · synthétisé" : ""}</span>
       <span class="spacer"></span><button class="btn ghost sm" data-act="unlearn" data-id="${esc(l.id)}" title="Supprimer ce retour" aria-label="Supprimer ce retour">✕</button></div>
     ${body(l)}
