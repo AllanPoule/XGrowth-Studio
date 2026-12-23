@@ -207,6 +207,90 @@ func TestHostGuardAndCSRFHeader(t *testing.T) {
 	if r2.StatusCode != 403 {
 		t.Fatalf("POST sans en-tête X-XGrowth accepté : %d", r2.StatusCode)
 	}
+	r3, _ := http.Post(srv.URL+"/api/auth/logout", "application/json", strings.NewReader(`{}`))
+	if r3.StatusCode != 403 {
+		t.Fatalf("POST /api/auth/logout sans en-tête X-XGrowth accepté : %d", r3.StatusCode)
+	}
+}
+
+func TestLogoutCSRFAndCookieAttributes(t *testing.T) {
+	srv, store := testServer(t)
+	code, err := EnsureSetupCode(store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	jar := &cookieJar{}
+	c := &http.Client{Jar: jar}
+	if st, m := call(t, c, "POST", srv.URL+"/api/auth/setup", `{"code":"`+code+`","password":"motdepasse-solide"}`); st != 200 {
+		t.Fatalf("installation refusée : %d %v", st, m)
+	}
+
+	// Sans X-XGrowth : 403, aucun Set-Cookie, session préservée.
+	req, _ := http.NewRequest("POST", srv.URL+"/api/auth/logout", nil)
+	req.Header.Set("X-Forwarded-Proto", "https")
+	resp, err := c.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("POST /api/auth/logout sans X-XGrowth : statut %d, attendu 403", resp.StatusCode)
+	}
+	if len(resp.Cookies()) != 0 {
+		t.Fatalf("POST /api/auth/logout refusé ne doit pas émettre de Set-Cookie : %+v", resp.Cookies())
+	}
+	if st, _ := call(t, c, "GET", srv.URL+"/api/state", ""); st != http.StatusOK {
+		t.Fatalf("la session doit rester active après un logout refusé, statut %d", st)
+	}
+
+	// Avec X-XGrowth: 1, corps {} (comme le SPA) et HTTP vs HTTPS (X-Forwarded-Proto).
+	for _, tc := range []struct {
+		name   string
+		body   string
+		proto  string
+		secure bool
+	}{
+		{"http-json-body", `{}`, "", false},
+		{"https-empty-body", "", "https", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client := &http.Client{Jar: &cookieJar{}}
+			if st, _ := call(t, client, "POST", srv.URL+"/api/auth/login", `{"password":"motdepasse-solide"}`); st != http.StatusOK {
+				t.Fatalf("connexion refusée : %d", st)
+			}
+			r, _ := http.NewRequest("POST", srv.URL+"/api/auth/logout", strings.NewReader(tc.body))
+			r.Header.Set("X-XGrowth", "1")
+			if tc.proto != "" {
+				r.Header.Set("X-Forwarded-Proto", tc.proto)
+			}
+			res, err := client.Do(r)
+			if err != nil {
+				t.Fatal(err)
+			}
+			res.Body.Close()
+			if res.StatusCode != http.StatusOK {
+				t.Fatalf("logout : statut %d, attendu 200", res.StatusCode)
+			}
+			var cleared *http.Cookie
+			for _, ck := range res.Cookies() {
+				if ck.Name == sessionCookie {
+					cleared = ck
+				}
+			}
+			if cleared == nil {
+				t.Fatal("cookie xg_session absent de la réponse logout")
+			}
+			if cleared.Value != "" || cleared.Path != "/" || cleared.MaxAge >= 0 || !cleared.HttpOnly || cleared.SameSite != http.SameSiteStrictMode {
+				t.Errorf("attributs du cookie logout incorrects : %+v", cleared)
+			}
+			if cleared.Secure != tc.secure {
+				t.Errorf("Secure=%v, attendu %v", cleared.Secure, tc.secure)
+			}
+			if st, _ := call(t, client, "GET", srv.URL+"/api/state", ""); st != http.StatusUnauthorized {
+				t.Fatalf("la session doit être révoquée après logout, statut %d", st)
+			}
+		})
+	}
 }
 
 // cookieJar minimal (évite net/http/cookiejar et ses règles de domaine sur 127.0.0.1).
