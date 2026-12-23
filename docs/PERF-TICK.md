@@ -43,7 +43,7 @@ Total 5 763 Tick (1 442 + 1 441 + 2 880). Ces durées dépendent de la machine e
 
 **A. fsync désactivé dans les tests (option du `Store`, par défaut durable).** Gain attendu au repos : ~11 ms sur ~19 ms par Tick (**−55 à −70 %**) ; sur 5 763 Tick, ~63 s de travail cumulé évitées si le coût par Tick des tests égale celui du benchmark (non mesuré dans les tests eux-mêmes). Risque : nul en production si l'option n'existe que pour les tests et reste fausse par défaut ; `writeFileDurable` n'est pas touché pour les autres appelants. À garder : `backup_durable_test.go` reste en fsync réel, et les tests de panne disque (`breakSave`) ne changent pas de chemin d'erreur.
 
-**B. Grouper les 2 écritures scheduler.json de `recordLoop`** (en une seule, ou différées). Gain : 1 écriture durable de moins sur 3, ~3,7 ms (**~−19 %**) ; en y ajoutant 10 `Snapshot` ramenés à 1, ~4,5 ms de plus (**~−23 %**). Risque : fenêtre de perte plus large pour l'heure des passages ; l'envoi sur X doit rester écrit avant tout nouvel envoi. Invariant à préserver dans `Store.Update` : **la mémoire est conservée si l'écriture échoue** (`store.go:527-528`, `s.data = work; return s.save()` : permutation puis écriture, comportement A5 voulu ; ce n'est pas un write-then-swap). Toute sonde de panne disque (`SaveFailing` de la règle d'équipe, absente du code actuel) ne doit pas être affaiblie ; partager un `Snapshot` impose une copie profonde.
+**B. Grouper les 2 écritures scheduler.json de `recordLoop`** (en une seule, ou différées). Gain : 1 écriture durable de moins sur 3, ~3,7 ms (**~−19 %**) ; en y ajoutant 10 `Snapshot` ramenés à 1, ~4,5 ms de plus (**~−23 %**). Risque : fenêtre de perte plus large pour l'heure des passages ; l'envoi sur X doit rester écrit avant tout nouvel envoi. Invariant à préserver dans `Store.Update` : **la mémoire est conservée si l'écriture échoue** (permutation puis écriture, comportement A5 voulu ; ce n'est pas un write-then-swap). Seule exception, `Store.Reserve` (réservation d'un post avant envoi) : écriture échouée, rien ne change. La sonde de panne disque `Store.SaveFailing` (section 5) ne doit pas être affaiblie ; partager un `Snapshot` impose une copie profonde.
 
 Recommandation : A seule atteint l'essentiel du gain sans toucher à la durabilité ; B est un chantier de production à relire séparément.
 
@@ -66,3 +66,14 @@ Les trois tests 24 h gagnent donc (Transient : environ −68 % en médiane). Une
 - après : 84,5 s ; 104,8 s ; 107,5 s → médiane 104,8 s
 
 La variation de charge (5 à 6 fois les cœurs) dépasse l'écart attendu : **aucun gain mesurable de la suite complète n'est démontré** ; la suite complète n'a pas été remesurée après la correction du test `Transient` (l'ancienne médiane « après » ci-dessus incluait un test qui fsyncait encore). Couverture : 85,0 % avant et après. `go vet ./...` propre, `go test -race .` vert (349,8 s).
+
+## 5. Panne d'écriture : garde en tête de chaque Tick
+
+`TickPublish` et `TickAI` commencent par `Store.SaveFailing`, une écriture à vide : `data.json` est réécrit tel quel.
+
+- **Écriture refusée** : le passage s'arrête, ni publication ni appel IA. La mémoire garde ce qui n'a pas pu être écrit, et seule l'écriture est réessayée au passage suivant. Aucune opération n'est rejouée.
+- **Avant tout envoi**, la réservation du post passe par `Store.Reserve` : si elle n'est pas écrite, rien ne part et le post reste programmé, en mémoire comme sur le disque.
+- **Journal** : une ligne au début de la panne, une au retour. Jamais une par passage.
+- **Limite** : ce qui n'est qu'en mémoire est perdu si le processus s'arrête avant le retour du disque, ou remplacé si un autre processus écrit `data.json` avant le passage suivant. Un envoi parti dont le résultat n'a pas été écrit finit alors en `uncertain`, jamais relancé.
+
+Coût : 2 écritures durables de `data.json` en plus par Tick (une par boucle), que les mesures des sections 1 à 3 n'incluent pas. `BenchmarkTickIdle` (`-benchtime=100x -count=3`, 23/12/2026) : 17,5 à 19,4 ms avant la garde, 22,8 à 23,7 ms après, charge machine non contrôlée (7 à 8 pendant la seconde mesure).
