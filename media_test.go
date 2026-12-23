@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"image"
 	"image/color"
 	"image/jpeg"
@@ -239,4 +240,144 @@ func TestLinkedInDroppedImageAltAndNoMissingImageWarning(t *testing.T) {
 			t.Fatalf("avertissement à tort : %q", w)
 		}
 	}
+}
+
+func TestHTTPMediaEndpointsRejectServerPaths(t *testing.T) {
+	e, _ := liEnv(t, "manual", true)
+	if err := e.st.SaveAccount(&Account{Name: "main", Handle: "@main", Backend: "agentx", Timezone: "UTC", Slots: []string{"09:00"}, DailyLimit: 5}); err != nil {
+		t.Fatal(err)
+	}
+	xPost, err := e.st.AddDraft("main", "post X", "", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	liPost := e.liDraft(t, "post LinkedIn")
+
+	outsideDir := t.TempDir()
+	canaryPNG := filepath.Join(outsideDir, "canary.png")
+	canaryTXT := filepath.Join(outsideDir, "canary.txt")
+	missingPath := filepath.Join(outsideDir, "does-not-exist.png")
+	if err := os.WriteFile(canaryPNG, pngBytes(t), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(canaryTXT, []byte("not an image"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	srv := httptest.NewServer(buildHandler(e.st, ServeOptions{NoAuth: true}))
+	defer srv.Close()
+	client := &http.Client{}
+
+	errMsg := func(m map[string]any) string {
+		errObj, _ := m["error"].(map[string]any)
+		msg, _ := errObj["message"].(string)
+		return msg
+	}
+
+	badPaths := []string{canaryPNG, canaryTXT, missingPath, "   "}
+
+	// POST /api/write must reject non-empty media (including whitespace-only) for both X and LinkedIn
+	// with the exact same error message (no filesystem oracle).
+	var writeErr string
+	for _, acc := range []string{xPost.Account, liPost.Account} {
+		for _, p := range badPaths {
+			body := `{"account":"` + acc + `","text":"canary","media":` + strconvQuote(p) + `}`
+			code, m := call(t, client, "POST", srv.URL+"/api/write", body)
+			if code != http.StatusBadRequest {
+				t.Fatalf("POST /api/write (%s, %q): status=%d body=%v", acc, p, code, m)
+			}
+			msg := errMsg(m)
+			if msg == "" {
+				t.Fatalf("POST /api/write (%s, %q): missing error message: %v", acc, p, m)
+			}
+			if writeErr == "" {
+				writeErr = msg
+			} else if msg != writeErr {
+				t.Fatalf("POST /api/write (%s, %q): error oracle detected: got %q, want %q", acc, p, msg, writeErr)
+			}
+		}
+	}
+	for _, post := range e.st.store.Snapshot().Posts {
+		if post.MediaPath != "" {
+			t.Fatalf("unexpected MediaPath stored via HTTP: %+v", post)
+		}
+	}
+
+	// POST /api/write still succeeds when media is omitted or empty string.
+	if code, m := call(t, client, "POST", srv.URL+"/api/write", `{"account":"`+xPost.Account+`","text":"sans media"}`); code != http.StatusOK {
+		t.Fatalf("POST /api/write without media failed: %d %v", code, m)
+	}
+	if code, m := call(t, client, "POST", srv.URL+"/api/write", `{"account":"`+liPost.Account+`","text":"media vide","media":""}`); code != http.StatusOK {
+		t.Fatalf("POST /api/write with empty media failed: %d %v", code, m)
+	}
+
+	// Attach a real image to both posts via /api/posts/{id}/media-file so we can verify
+	// rejected /media requests do not alter or clear the attached media.
+	for _, pid := range []string{xPost.ID, liPost.ID} {
+		req, _ := http.NewRequest("POST", srv.URL+"/api/posts/"+pid+"/media-file", bytes.NewReader(pngBytes(t)))
+		req.Header.Set("X-XGrowth", "1")
+		req.Header.Set("Content-Type", "image/png")
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("POST /api/posts/%s/media-file: status=%d", pid, resp.StatusCode)
+		}
+	}
+
+	// POST /api/posts/{id}/media must reject non-empty path (including whitespace-only) for both X and LinkedIn
+	// with the exact same error message (no filesystem oracle) and preserve existing MediaFile.
+	var mediaErr string
+	for _, pid := range []string{xPost.ID, liPost.ID} {
+		before := e.st.store.Snapshot().Post(pid).MediaFile
+		for _, p := range badPaths {
+			body := `{"path":` + strconvQuote(p) + `}`
+			code, m := call(t, client, "POST", srv.URL+"/api/posts/"+pid+"/media", body)
+			if code != http.StatusBadRequest {
+				t.Fatalf("POST /api/posts/%s/media (%q): status=%d body=%v", pid, p, code, m)
+			}
+			msg := errMsg(m)
+			if msg == "" {
+				t.Fatalf("POST /api/posts/%s/media (%q): missing error message: %v", pid, p, m)
+			}
+			if mediaErr == "" {
+				mediaErr = msg
+			} else if msg != mediaErr {
+				t.Fatalf("POST /api/posts/%s/media (%q): error oracle detected: got %q, want %q", pid, p, msg, mediaErr)
+			}
+		}
+		after := e.st.store.Snapshot().Post(pid)
+		if after.MediaFile != before || after.MediaPath != "" {
+			t.Fatalf("rejected /media mutated post %s: before=%q after=%+v", pid, before, after)
+		}
+	}
+
+	// Updating LinkedIn alt text via /api/posts/{id}/media still works without removing the image.
+	if code, m := call(t, client, "POST", srv.URL+"/api/posts/"+liPost.ID+"/media", `{"alt":"Description du visuel"}`); code != http.StatusOK {
+		t.Fatalf("POST /api/posts/%s/media alt failed: %d %v", liPost.ID, code, m)
+	}
+	if got := e.st.store.Snapshot().Post(liPost.ID); got.MediaAlt != "Description du visuel" || got.MediaFile == "" {
+		t.Fatalf("alt update failed or cleared image: %+v", got)
+	}
+
+	// Removing media via {"path": ""} and via {} still works.
+	if code, m := call(t, client, "POST", srv.URL+"/api/posts/"+liPost.ID+"/media", `{"path":""}`); code != http.StatusOK {
+		t.Fatalf("POST /api/posts/%s/media clear with empty path failed: %d %v", liPost.ID, code, m)
+	}
+	if got := e.st.store.Snapshot().Post(liPost.ID); got.MediaFile != "" || got.MediaPath != "" || got.MediaAlt != "" {
+		t.Fatalf("clear with empty path did not remove media: %+v", got)
+	}
+	if code, m := call(t, client, "POST", srv.URL+"/api/posts/"+xPost.ID+"/media", `{}`); code != http.StatusOK {
+		t.Fatalf("POST /api/posts/%s/media clear with empty object failed: %d %v", xPost.ID, code, m)
+	}
+	if got := e.st.store.Snapshot().Post(xPost.ID); got.MediaFile != "" || got.MediaPath != "" {
+		t.Fatalf("clear with empty object did not remove media: %+v", got)
+	}
+}
+
+func strconvQuote(s string) string {
+	b, _ := json.Marshal(s)
+	return string(b)
 }
