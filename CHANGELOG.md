@@ -13,6 +13,11 @@ dernière version.
   rejouer l'opération, et la panne n'est signalée qu'à son début et à sa fin.
 
 ### Sécurité
+- **Limite d'essais de connexion** : chaque essai (connexion et installation) est compté avant la vérification du
+  mot de passe ou du code, donc des essais simultanés ne dépassent plus 8 en 15 minutes. La limite est désormais
+  par adresse : un tiers ne bloque plus le propriétaire depuis une autre adresse. `X-Forwarded-For` n'est lu que
+  depuis la boucle locale : derrière un proxy, celui-ci doit poser cet en-tête (voir `deploy/nginx-private.conf`).
+  Une connexion réussie, ou le bon code d'installation, efface le compteur.
 - **Isolation des CLI d'IA (Codex, Gemini, Claude Code)** : Codex reçoit un `CODEX_HOME` temporaire avec un
   `config.toml` sans shell, sans MCP (et les mêmes réglages en `-c`), `web_search` désactivé, sandbox lecture seule,
   règles utilisateur ignorées (Codex 0.171.0 garde cependant des outils internes sans effet réel : `exec` isolé,
