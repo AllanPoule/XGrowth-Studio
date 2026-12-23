@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 )
@@ -33,6 +34,10 @@ type Studio struct {
 	loopSt loopState
 	// aiCallTimeout : délai d'un appel IA du planificateur (0 = défaut)
 	aiCallTimeout time.Duration
+	// saveDown : data.json refuse l'écriture (voir diskReady)
+	saveDown atomic.Bool
+	// loopSaveDown : scheduler.json refuse l'écriture (protégé par loopSt.mu)
+	loopSaveDown bool
 }
 
 func NewStudio(store *Store) *Studio {
@@ -84,6 +89,10 @@ func (s *Studio) SaveAccount(a *Account) error {
 		return errors.New("le compte doit avoir un nom (--name)")
 	}
 	a.Handle = strings.TrimPrefix(strings.TrimSpace(a.Handle), "@")
+	a.AgentxAccount = strings.TrimSpace(a.AgentxAccount)
+	if a.AgentxAccount != "" && !agentxNameRe.MatchString(a.AgentxAccount) {
+		return fmt.Errorf("nom de session agentx %q invalide (--agentx-account : lettres, chiffres, - et _, commence par une lettre ou un chiffre)", a.AgentxAccount)
+	}
 	switch a.Platform {
 	case "", PlatformX:
 		a.Platform = ""
@@ -124,6 +133,10 @@ func (s *Studio) SaveAccount(a *Account) error {
 			return fmt.Errorf("backend %q inconnu : agentx, xapi ou dryrun", a.Backend)
 		}
 		a.WeeklyCap, a.AuthorURN = 0, ""
+	}
+	a.XAPITokenEnv = strings.TrimSpace(a.XAPITokenEnv)
+	if err := validateXAPITokenEnv(a.XAPITokenEnv); err != nil {
+		return err
 	}
 	if a.Timezone != "" {
 		if _, err := time.LoadLocation(a.Timezone); err != nil {
@@ -179,6 +192,12 @@ func (s *Studio) AddWatch(account, kind, value string, every int) (*WatchTarget,
 	}
 	if value == "" {
 		return nil, errors.New("valeur de veille vide")
+	}
+	if strings.ContainsRune(value, '\x00') {
+		return nil, errors.New("valeur de veille invalide")
+	}
+	if kind == "user" && !xHandleRe.MatchString(value) {
+		return nil, fmt.Errorf("nom d'utilisateur X %q invalide (1 à 15 lettres, chiffres ou _)", value)
 	}
 	if every <= 0 {
 		every = 60
@@ -328,6 +347,7 @@ var errLinkedInReply = errors.New("LinkedIn : pas de réponse ni de citation par
 
 // AddDraft enregistre un brouillon écrit à la main (ou par un agent externe).
 func (s *Studio) AddDraft(account, text, replyTo, quoteOf, media string) (*Post, error) {
+	replyTo, quoteOf = strings.TrimSpace(replyTo), strings.TrimSpace(quoteOf)
 	kind := "post"
 	if replyTo != "" {
 		kind = "reply"
@@ -341,8 +361,16 @@ func (s *Studio) AddDraft(account, text, replyTo, quoteOf, media string) (*Post,
 	if isLinkedIn(a) && kind != "post" {
 		return nil, errLinkedInReply
 	}
+	targetID, quotedID := parseTweetID(replyTo), parseTweetID(quoteOf)
+	// une cible illisible ne doit pas devenir un post ordinaire
+	if replyTo != "" && targetID == "" {
+		return nil, fmt.Errorf("identifiant de post cible invalide : %q", replyTo)
+	}
+	if quoteOf != "" && quotedID == "" {
+		return nil, fmt.Errorf("identifiant de post cité invalide : %q", quoteOf)
+	}
 	p := s.newPost(a, kind, text, "")
-	p.ReplyTo, p.QuoteOf, p.MediaPath = parseTweetID(replyTo), parseTweetID(quoteOf), media
+	p.ReplyTo, p.QuoteOf, p.MediaPath = targetID, quotedID, media
 	if media != "" && isLinkedIn(a) {
 		if _, err := readLinkedInImage(media); err != nil {
 			return nil, err
@@ -412,6 +440,9 @@ func (s *Studio) DraftReply(ctx context.Context, account, ref string, quote bool
 		return nil, err
 	}
 	id := parseTweetID(ref)
+	if id == "" {
+		return nil, fmt.Errorf("identifiant de post invalide : %q", ref)
+	}
 	t, err := be.Tweet(ctx, id)
 	if err != nil {
 		return nil, err
@@ -939,7 +970,8 @@ func (s *Studio) PublishDue(ctx context.Context) []PublishResult {
 		var acct Account
 		var prev string // statut avant la réservation
 		skip := ""
-		err := s.store.Update(func(d *Data) error {
+		// réservation non écrite = pas d'envoi, et le post reste programmé
+		err := s.store.Reserve(func(d *Data) error {
 			p := d.Post(id)
 			if p == nil || (p.Status != StatusScheduled && p.Status != StatusValidated) {
 				return errors.New("déjà traité")
@@ -1239,7 +1271,11 @@ func (s *Studio) AddItem(ctx context.Context, account, ref string) (*Item, error
 	if err != nil {
 		return nil, err
 	}
-	t, err := be.Tweet(ctx, parseTweetID(ref))
+	id := parseTweetID(ref)
+	if id == "" {
+		return nil, fmt.Errorf("identifiant de post invalide : %q", ref)
+	}
+	t, err := be.Tweet(ctx, id)
 	if err != nil {
 		return nil, err
 	}
@@ -1438,6 +1474,22 @@ func (s *Studio) Tick(ctx context.Context) map[string]any {
 	return out
 }
 
+// diskReady est la garde d'écriture placée en tête de chaque passage : tant que
+// data.json refuse l'écriture, ni publication ni appel IA. La panne est écrite
+// au journal du processus quand elle commence et quand elle finit, jamais à
+// chaque passage.
+func (s *Studio) diskReady() bool {
+	failing := s.store.SaveFailing()
+	if s.saveDown.Swap(failing) != failing {
+		if failing {
+			s.logf("écriture de data.json impossible : publication et appels IA suspendus, nouvel essai à chaque passage")
+		} else {
+			s.logf("écriture de data.json rétablie")
+		}
+	}
+	return !failing
+}
+
 // TickPublish : la publication et ce qui doit partir à l'heure, sans aucun
 // appel IA. Saute le passage si le précédent tourne encore.
 func (s *Studio) TickPublish(ctx context.Context) map[string]any {
@@ -1446,6 +1498,9 @@ func (s *Studio) TickPublish(ctx context.Context) map[string]any {
 		return out
 	}
 	defer s.endLoop(schedulerLoopPublish)
+	if !s.diskReady() {
+		return out
+	}
 	if r := s.PublishDue(ctx); len(r) > 0 {
 		out["published"] = r
 	}
@@ -1467,6 +1522,9 @@ func (s *Studio) TickAI(ctx context.Context) map[string]any {
 		return out
 	}
 	defer s.endLoop(schedulerLoopAI)
+	if !s.diskReady() {
+		return out
+	}
 	ctx = schedulerCtx(ctx)
 	if r := s.PollWatch(ctx, "", false); len(r) > 0 {
 		out["watch"] = r
