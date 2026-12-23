@@ -263,7 +263,7 @@ actualités sont dans **Réglages › Sources et actualités**.
 
 | Source | Effet |
 | --- | --- |
-| Changelog du produit | URL http(s) ou chemin absolu sur le serveur. Les nouvelles lignes arrivent dans la veille (*build in public*) ; le premier relevé sert de référence |
+| Changelog du produit | URL http(s) publique, ou chemin absolu dans le dossier autorisé par `--changelog-dir` (voir ci-dessous). Les nouvelles lignes arrivent dans la veille (*build in public*) ; le premier relevé sert de référence |
 | Dépôts GitHub étoilés | identifiant GitHub. Chaque nouveau dépôt étoilé devient un contenu de veille (API publique de GitHub) |
 | Actualités des sources primaires | cochez des comptes suivis comme sources primaires. Un nouveau post de l'un d'eux est rédigé en brouillon d'actualité quand son fil s'est calmé (4 min sans nouveau post), s'il a moins de 12 h, dans la limite de 8 actualités par jour et par compte. Le fil entier est donné à l'IA |
 | Consigne des brouillons de news | commune et par compte, avec une valeur par défaut prudente (ce qui change concrètement, sans extrapoler) |
@@ -310,6 +310,26 @@ prêtes. Les brouillons d'actualité attendent la validation, comme le reste.
 ./xgrowth sources --account moncompte      # relève maintenant
 ./xgrowth settings --news-quiet 4 --news-max-age 12 --news-per-day 8
 ```
+
+### Changelog : adresses et fichiers acceptés
+
+La source est contrôlée quand vous la changez, puis à chaque relevé. Une source enregistrée avant une mise à jour et
+désormais refusée n'empêche pas d'enregistrer les autres réglages du compte : le relevé affiche l'erreur et ne lit rien.
+
+- **URL** : `http` ou `https`, vers une adresse publique. Sont refusés les noms et adresses locaux, les réseaux privés
+  (dont NetBird et Tailscale, `100.64.0.0/10`), les plages réservées et les identifiants dans l'URL. Les redirections
+  (5 requêtes au plus) suivent la même règle. Le proxy système (`HTTP_PROXY`, `HTTPS_PROXY`) n'est pas utilisé pour ce
+  relevé.
+- **Fichier local** : désactivé par défaut. Lancez le studio avec `--changelog-dir /srv/changelogs`, ou posez
+  `XGROWTH_CHANGELOG_DIR` dans l'environnement du service **et** du terminal où vous utilisez la CLI. Le chemin du
+  compte est absolu, sans `..`, et désigne un fichier régulier de ce dossier. Un lien symbolique relatif qui reste dans
+  le dossier est suivi ; un lien absolu, ou qui en sort, est refusé.
+- **Le dossier** doit être réservé aux changelogs, lisible par le service et séparé du dossier de données du studio :
+  tout fichier qu'il contient, lien physique compris, peut être relevé. S'il est absent ou refusé au démarrage, le studio
+  démarre avec un avertissement et les fichiers locaux restent désactivés jusqu'au prochain démarrage.
+
+Limites : sur un réseau IPv6 seul avec DNS64, un site public peut être refusé ; l'adresse publique de la machine
+elle-même est acceptée.
 
 ## Sauvegarde et restauration
 
