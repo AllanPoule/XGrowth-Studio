@@ -562,12 +562,22 @@ func (s *Store) save() error {
 }
 
 func (s *Store) saveBytes(b []byte) error {
+	return s.saveBytesCommit(b, nil)
+}
+
+func (s *Store) saveBytesCommit(b []byte, commit func()) error {
 	if err := s.writeFile(s.path, b); err != nil {
 		return err
 	}
-	if st, err := os.Stat(s.path); err == nil {
+	st, statErr := os.Stat(s.path)
+	if commit != nil || statErr == nil {
 		s.mu.Lock()
-		s.modTime = st.ModTime()
+		if commit != nil {
+			commit()
+		}
+		if statErr == nil {
+			s.modTime = st.ModTime()
+		}
 		s.mu.Unlock()
 	}
 	// sauvegarde du jour : un échec n'invalide pas l'écriture principale
@@ -595,8 +605,50 @@ func (s *Store) View(fn func(d *Data)) {
 // a fait (post envoyé sur X, relevé de veille, analyse et son attente après
 // une panne de l'IA) et ne le refait pas tant que le disque refuse l'écriture.
 // Ce qui n'est qu'en mémoire est perdu si le processus s'arrête avant une
-// écriture réussie.
-func (s *Store) Update(fn func(d *Data) error) error {
+// écriture réussie. Le planificateur réessaie cette écriture à chaque passage
+// (SaveFailing), sans rejouer fn.
+func (s *Store) Update(fn func(d *Data) error) error { return s.update(fn, true) }
+
+// Reserve est Update pour ce qui précède une action externe (réservation d'un
+// post avant son envoi) : si l'écriture échoue, rien ne change en mémoire non
+// plus. L'action n'a pas lieu, le post reste donc tel qu'il était.
+func (s *Store) Reserve(fn func(d *Data) error) error { return s.update(fn, false) }
+
+// SaveFailing réécrit l'état tel qu'il est (écriture à vide) et dit si cela
+// échoue. Une réussite enregistre du même coup ce qui n'était qu'en mémoire.
+func (s *Store) SaveFailing() bool {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	if err := s.lockExclusive(); err != nil {
+		return true
+	}
+	defer s.unlockExclusive()
+
+	var (
+		b   []byte
+		err error
+	)
+	s.mu.RLock()
+	if !s.needsReloadLocked() {
+		b, err = json.MarshalIndent(s.data, "", "  ")
+		s.mu.RUnlock()
+	} else {
+		s.mu.RUnlock()
+		s.mu.Lock()
+		if err = s.reload(); err != nil {
+			s.mu.Unlock()
+			return true
+		}
+		b, err = json.MarshalIndent(s.data, "", "  ")
+		s.mu.Unlock()
+	}
+	if err != nil {
+		return true
+	}
+	return s.saveBytes(b) != nil
+}
+
+func (s *Store) update(fn func(d *Data) error, keepOnSaveError bool) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	if err := s.lockExclusive(); err != nil {
@@ -631,10 +683,13 @@ func (s *Store) Update(fn func(d *Data) error) error {
 	if err != nil {
 		return err
 	}
-	s.mu.Lock()
-	s.data = work
-	s.mu.Unlock()
-	return s.saveBytes(out)
+	if keepOnSaveError {
+		s.mu.Lock()
+		s.data = work
+		s.mu.Unlock()
+		return s.saveBytes(out)
+	}
+	return s.saveBytesCommit(out, func() { s.data = work })
 }
 
 // Snapshot renvoie une copie profonde (via JSON) pour la lire sans verrou.
