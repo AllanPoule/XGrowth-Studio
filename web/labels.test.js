@@ -89,3 +89,23 @@ test("Accueil : tuiles .qtile focalisables avec boutons q-move et contrôles de 
   assert.match(js, /<a href="#\/queue" class="a-block" draggable="true" data-drag="draft" data-id="\$\{esc\(p\.id\)\}">\$\{tweetCard\(p, "view"\)\}<\/a><div class="hdraft-bar">/);
   assert.match(css, /\.qtile:focus-visible\{outline:2px solid var\(--a1\);outline-offset:2px\}/);
 });
+
+test("WCAG 2.2 mobile nav, scroll-padding et défilement de .side", () => {
+  const appCss = fs.readFileSync("web/app.css", "utf8");
+  const brandCss = fs.readFileSync("web/brand.css", "utf8");
+  const appJs = fs.readFileSync("web/app.js", "utf8");
+  for (const css of [appCss, brandCss]) {
+    assert.match(css, /\.side\s*\{[^}]*overflow-y:\s*auto/);
+    assert.match(css, /\.side\s*\{[^}]*overscroll-behavior:\s*contain/);
+    assert.match(css, /@media\s*\(max-width:\s*900px\)\s*\{[\s\S]*--mtop-h:/);
+    assert.match(css, /@media\s*\(max-width:\s*900px\)\s*\{[\s\S]*--mnav-h:/);
+    assert.match(css, /@media\s*\(max-width:\s*900px\)\s*\{[\s\S]*html\s*\{[^}]*scroll-padding-top:/);
+    assert.match(css, /@media\s*\(max-width:\s*900px\)\s*\{[\s\S]*html\s*\{[^}]*scroll-padding-bottom:/);
+    assert.match(css, /\.mnav a,\s*\.mnav \.mnav-more\s*\{[^}]*font-size:\s*11px/);
+  }
+  assert.match(appJs, /const MOBILE_PRIMARY = \["home", "queue", "compose", "calendar"\];/);
+  assert.match(appJs, /id="mnav-more-btn"[^>]*aria-expanded=/);
+  assert.match(appJs, /aria-controls="mnav-menu"/);
+  assert.match(appJs, /id="mnav-menu"/);
+  assert.match(appJs, /e\.key === "Escape" && mobileMenuOpen/);
+});
