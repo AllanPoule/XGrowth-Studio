@@ -20,6 +20,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -458,6 +459,16 @@ func (s *Studio) DraftNews(ctx context.Context) []NewsResult {
 			keys = append(keys, k)
 		}
 		sort.Strings(keys)
+		// les fils jamais essayés d'abord, puis le plus anciennement essayé
+		lastTry := func(k string) (at time.Time) {
+			for _, it := range threads[k] {
+				if t := d.AITries[aiKey(aiNews, it.ID)].At; t.After(at) {
+					at = t
+				}
+			}
+			return at
+		}
+		slices.SortStableFunc(keys, func(x, y string) int { return lastTry(x).Compare(lastTry(y)) })
 		r := NewsResult{Account: a.Name}
 		for _, k := range keys {
 			th := threads[k]
@@ -495,7 +506,14 @@ func (s *Studio) DraftNews(ctx context.Context) []NewsResult {
 				// des brouillons rendus avec une erreur : l'IA a répondu, c'est
 				// l'enregistrement qui a échoué
 				if len(ps) == 0 {
-					s.aiLog("error", "actualité de %s pour @%s, essai %d : échec (%s)", strings.TrimPrefix(k, "watch:user:"), a.Handle, try, aiFailureKind(err))
+					useless := errors.Is(err, errAIAnswered)
+					_ = s.store.Update(func(d *Data) error {
+						if useless {
+							d.aiUseless(aiNews, ids...)
+						}
+						d.AddLog("error", "actualité de %s pour @%s, essai %d : échec (%s)", strings.TrimPrefix(k, "watch:user:"), a.Handle, try, aiFailureKind(err))
+						return nil
+					})
 				}
 				break
 			}

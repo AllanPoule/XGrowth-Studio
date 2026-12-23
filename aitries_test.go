@@ -104,7 +104,13 @@ func (e *env) logLines(substr string) []string {
 	return out
 }
 
-var fiveTries = []int{0, 1, 3, 7, 15}
+var (
+	fiveTries = []int{0, 1, 3, 7, 15} // réponses inutilisables : 5 au plus
+	hourDown  = []int{0, 1, 3, 7, 15, 31}
+)
+
+// useless : l'IA a répondu, mais sa réponse ne sert pas.
+func useless(string) error { return answered(errDown) }
 
 func TestAIRetryDelayDoublesUpToAnHour(t *testing.T) {
 	var got []time.Duration
@@ -118,38 +124,35 @@ func TestAIRetryDelayDoublesUpToAnHour(t *testing.T) {
 
 // Les cas du constat, rejoués sur 60 minutes simulées.
 func TestAITriesOverOneHour(t *testing.T) {
+	triage := func(t *testing.T, e *env) { e.pending(t, "i1") }
+	news := func(t *testing.T, e *env) { e.newsItem(t, "n1") }
+	synthesis := func(t *testing.T, e *env) { e.feedbacks(t, false, "l1", "l2", "l3") }
+	down := func(e *env) { e.ai.fail = func(string) error { return errDown } }
+	bad := func(e *env) { e.ai.fail = useless }
+	forget := func(e *env) { e.st.ai = func(Settings) AI { return forgetAI{e} } }
 	cases := []struct {
-		name, log string
-		setup     func(t *testing.T, e *env)
+		name, log, family string
+		setup             func(t *testing.T, e *env)
+		ai                func(e *env)
+		want              []int
 	}{
-		{"tri, IA en panne", "tri IA", func(t *testing.T, e *env) {
-			e.pending(t, "i1")
-			e.ai.fail = func(string) error { return errDown }
-		}},
-		{"tri, contenu oublié", "tri IA", func(t *testing.T, e *env) {
-			e.pending(t, "i1")
-			e.st.ai = func(Settings) AI { return forgetAI{e} }
-		}},
-		{"actualités, IA en panne", "actualité de src", func(t *testing.T, e *env) {
-			e.newsItem(t, "n1")
-			e.ai.fail = func(string) error { return errDown }
-		}},
-		{"actualités, aucun brouillon rendu", "actualité de src", func(t *testing.T, e *env) {
-			e.newsItem(t, "n1")
-			e.st.ai = func(Settings) AI { return forgetAI{e} }
-		}},
-		{"synthèse, IA en panne", "synthèse des retours", func(t *testing.T, e *env) {
-			e.feedbacks(t, false, "l1", "l2", "l3")
-			e.ai.fail = func(string) error { return errDown }
-		}},
+		{"tri, IA en panne", "tri IA", "sans réponse", triage, down, hourDown},
+		{"tri, réponse inutilisable", "tri IA", "inutilisable", triage, bad, fiveTries},
+		{"tri, contenu oublié", "tri IA", "réponse incomplète", triage, forget, fiveTries},
+		{"actualités, IA en panne", "actualité de src", "sans réponse", news, down, hourDown},
+		{"actualités, réponse inutilisable", "actualité de src", "inutilisable", news, bad, fiveTries},
+		{"actualités, aucun brouillon rendu", "actualité de src", "inutilisable", news, forget, fiveTries},
+		{"synthèse, IA en panne", "synthèse des retours", "sans réponse", synthesis, down, hourDown},
+		{"synthèse, réponse inutilisable", "synthèse des retours", "inutilisable", synthesis, bad, fiveTries},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			e := newEnv(t)
 			c.setup(t, e)
+			c.ai(e)
 			at := e.minutes(t, 60, e.ai.count, func() { e.st.TickAI(t.Context()) })
-			if !slices.Equal(at, fiveTries) {
-				t.Fatalf("appels aux minutes %v, attendu %v", at, fiveTries)
+			if !slices.Equal(at, c.want) {
+				t.Fatalf("appels aux minutes %v, attendu %v", at, c.want)
 			}
 			lines := e.logLines(c.log)
 			if len(lines) != len(at) {
@@ -158,6 +161,9 @@ func TestAITriesOverOneHour(t *testing.T) {
 			for _, l := range lines {
 				if strings.Contains(l, errDown.Error()) {
 					t.Fatalf("message du fournisseur au journal : %q", l)
+				}
+				if !strings.Contains(l, c.family) {
+					t.Fatalf("famille %q absente : %q", c.family, l)
 				}
 			}
 			// le contenu reste visible, en attente
@@ -186,14 +192,16 @@ func TestAITriesAreWrittenBeforeTheCallAndSurviveRestart(t *testing.T) {
 	e.pending(t, "i1")
 	var seen []int
 	e.ai.fail = func(string) error {
-		seen = append(seen, onDisk(t, e).AITries[aiKey(aiTriage, "i1")].Count)
+		// pendant l'appel, l'essai est déjà écrit « sans réponse » : c'est ce
+		// qui reste après un arrêt
+		seen = append(seen, onDisk(t, e).AITries[aiKey(aiTriage, "i1")].Lost)
 		return errDown
 	}
 	at := e.minutes(t, 60, e.ai.count, func() {
 		restart(t, e)
 		e.st.TickAI(t.Context())
 	})
-	if !slices.Equal(at, fiveTries) || !slices.Equal(seen, []int{1, 2, 3, 4, 5}) {
+	if !slices.Equal(at, hourDown) || !slices.Equal(seen, []int{1, 2, 3, 4, 5, 6}) {
 		t.Fatalf("appels %v, compteurs sur disque au moment de l'appel %v", at, seen)
 	}
 }
@@ -250,7 +258,7 @@ func TestSynthesisCountsOnlyUsableFeedback(t *testing.T) {
 	}
 
 	e.feedbacks(t, false, "l3")
-	e.ai.fail = func(string) error { return errDown }
+	e.ai.fail = useless
 	for range 60 {
 		e.st.TickAI(t.Context())
 		e.now = e.now.Add(time.Minute)
@@ -377,7 +385,7 @@ func TestManualAICallsIgnoreTheLimits(t *testing.T) {
 func TestExhaustedNewsDoesNotBlockTheNextOne(t *testing.T) {
 	e := newEnv(t)
 	e.newsItem(t, "n1")
-	e.ai.fail = func(string) error { return errDown }
+	e.ai.fail = useless
 	for range 60 {
 		e.st.TickAI(t.Context())
 		e.now = e.now.Add(time.Minute)

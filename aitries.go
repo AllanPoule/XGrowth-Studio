@@ -1,20 +1,24 @@
 package main
 
 // Essais automatiques de l'IA (tri, actualités, synthèse) : après un échec ou
-// une réponse incomplète, l'attente double et un contenu n'est essayé que
-// aiMaxTries fois. L'essai est écrit dans data.json avant l'appel : un
+// une réponse incomplète, l'attente double. Un contenu n'est essayé que
+// aiMaxTries fois si l'IA répond sans résultat utilisable, et aiMaxLost fois si
+// elle ne répond pas. L'essai est écrit dans data.json avant l'appel : un
 // redémarrage ne remet rien à zéro, et rien n'est appelé si l'écriture échoue.
 // Les demandes de l'utilisateur ne passent pas par ces limites.
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"time"
 )
 
 const (
-	// aiMaxTries : essais automatiques au plus par contenu.
+	// aiMaxTries : essais avec une réponse inutilisable, au plus par contenu.
 	aiMaxTries = 5
+	// aiMaxLost : essais sans réponse, au plus par contenu (environ un jour).
+	aiMaxLost = 24
 	// aiRetryFirst : attente après le premier essai sans résultat, doublée
 	// ensuite (1, 2, 4, 8, 16 min…) jusqu'à aiRetryMax.
 	aiRetryFirst = time.Minute
@@ -30,18 +34,33 @@ const (
 
 var (
 	errAINotDue = errors.New("essai IA pas encore dû")
-	errAIEmpty  = errors.New("l'IA n'a rendu aucun brouillon")
+	// errAIAnswered : l'IA a répondu, mais le résultat ne sert pas. Toute autre
+	// erreur vaut « sans réponse », y compris dans le doute.
+	errAIAnswered = errors.New("réponse IA inutilisable")
+	errAIEmpty    = answered(errors.New("l'IA n'a rendu aucun brouillon"))
 )
 
+type answeredError struct{ error }
+
+func (e answeredError) Unwrap() error        { return e.error }
+func (e answeredError) Is(target error) bool { return target == errAIAnswered }
+
+// answered marque une erreur venue d'une réponse de l'IA, sans changer son texte.
+func answered(err error) error { return answeredError{err} }
+
 // AITry : essais sans résultat d'un contenu, ou d'une file (un traitement d'un
-// compte), et date du dernier.
+// compte), et date du dernier. Count : l'IA a répondu (contenu) ou appels
+// depuis la dernière réponse exploitable (file). Lost : sans réponse.
 type AITry struct {
 	Count int       `json:"count"`
+	Lost  int       `json:"lost,omitempty"`
 	At    time.Time `json:"at"`
 }
 
+func (t AITry) total() int { return t.Count + t.Lost }
+
 func (t AITry) waiting(now time.Time) bool {
-	return t.Count > 0 && now.Before(t.At.Add(aiRetryDelay(t.Count)))
+	return t.total() > 0 && now.Before(t.At.Add(aiRetryDelay(t.total())))
 }
 
 // aiRetryDelay : attente avant l'essai qui suit le n-ième resté sans résultat.
@@ -64,7 +83,57 @@ func (d *Data) aiQueueWaiting(kind, account string, now time.Time) bool {
 }
 
 func (d *Data) aiExhausted(kind, id string) bool {
-	return d.AITries[aiKey(kind, id)].Count >= aiMaxTries
+	t := d.AITries[aiKey(kind, id)]
+	return t.Count >= aiMaxTries || t.Lost >= aiMaxLost
+}
+
+// aiUseless : l'IA a répondu sans résultat utilisable pour ces contenus.
+// L'essai réservé comme « sans réponse » passe dans les aiMaxTries.
+func (d *Data) aiUseless(kind string, ids ...string) {
+	for _, id := range ids {
+		k := aiKey(kind, id)
+		if t := d.AITries[k]; t.Lost > 0 {
+			t.Lost--
+			t.Count++
+			d.AITries[k] = t
+		}
+	}
+}
+
+// aiOldestFirst compare deux contenus : jamais essayé d'abord, puis essayé il y
+// a le plus longtemps.
+func (d *Data) aiOldestFirst(kind, a, b string) int {
+	return d.AITries[aiKey(kind, a)].At.Compare(d.AITries[aiKey(kind, b)].At)
+}
+
+// aiBatchLen : taille du prochain lot, pris en tête de ids. Elle est divisée par
+// deux à chaque essai sans résultat du contenu le plus essayé du lot : sans
+// cela, un contenu qui fait échouer l'appel entraînerait ses voisins jusqu'au
+// plafond.
+func (d *Data) aiBatchLen(kind string, ids []string, full, floor int) int {
+	n, worst := 0, 0
+	for _, id := range ids {
+		worst = max(worst, d.AITries[aiKey(kind, id)].total())
+		if n > 0 && n >= max(floor, full>>min(worst, 30)) {
+			break
+		}
+		n++
+	}
+	return n
+}
+
+// aiLearningBatch applique aiOldestFirst puis aiBatchLen à des retours, en
+// gardant les plus récents à égalité. Le lot reste dans l'ordre chronologique.
+func (d *Data) aiLearningBatch(batch []Learning, full, floor int) []Learning {
+	slices.Reverse(batch)
+	slices.SortStableFunc(batch, func(a, b Learning) int { return d.aiOldestFirst(aiSynthesis, a.ID, b.ID) })
+	ids := make([]string, len(batch))
+	for i, l := range batch {
+		ids[i] = l.ID
+	}
+	batch = batch[:d.aiBatchLen(aiSynthesis, ids, full, floor)]
+	slices.Reverse(batch)
+	return batch
 }
 
 // aiDue : le contenu peut être essayé automatiquement maintenant.
@@ -86,7 +155,8 @@ func (d *Data) aiAnswered(kind, account string, ids ...string) {
 
 // reserveAI compte un essai, avant l'appel, pour la file et pour chaque
 // contenu. La vérification et l'écriture sont faites sous le même verrou.
-// Renvoie le numéro d'essai le plus élevé du lot.
+// Chaque contenu est compté « sans réponse » tant que l'IA n'a pas répondu : un
+// arrêt en plein appel le reste. Renvoie le numéro d'essai le plus élevé du lot.
 func (s *Studio) reserveAI(kind, account string, ids []string) (int, error) {
 	try := 0
 	err := s.store.Reserve(func(d *Data) error {
@@ -102,9 +172,10 @@ func (s *Studio) reserveAI(kind, account string, ids []string) (int, error) {
 				return errAINotDue
 			}
 			k := aiKey(kind, id)
-			n := d.AITries[k].Count + 1
-			d.AITries[k] = AITry{Count: n, At: now}
-			try = max(try, n)
+			t := d.AITries[k]
+			t.Lost, t.At = t.Lost+1, now
+			d.AITries[k] = t
+			try = max(try, t.total())
 		}
 		q := aiQueueKey(kind, account)
 		d.AITries[q] = AITry{Count: d.AITries[q].Count + 1, At: now}
@@ -120,8 +191,8 @@ func (s *Studio) aiLog(level, format string, args ...any) {
 
 // aiFailureKind : catégorie fixe d'un échec, jamais le message du fournisseur.
 func aiFailureKind(err error) string {
-	if errors.Is(err, errAIEmpty) {
-		return "réponse incomplète"
+	if errors.Is(err, errAIAnswered) {
+		return "réponse inutilisable"
 	}
-	return perfErrorKind(err)
+	return "sans réponse : " + perfErrorKind(err)
 }

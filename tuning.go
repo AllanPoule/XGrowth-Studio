@@ -451,7 +451,10 @@ func (s *Studio) synthesize(ctx context.Context, account string, auto bool) (*Sy
 		}
 		batch = append(batch, l)
 	}
-	if len(batch) > 80 {
+	if auto {
+		// 3 au moins : le seuil de la synthèse automatique
+		batch = d.aiLearningBatch(batch, 80, 3)
+	} else if len(batch) > 80 {
 		batch = batch[len(batch)-80:]
 	}
 	if len(batch) < 2 {
@@ -483,7 +486,14 @@ func (s *Studio) synthesize(ctx context.Context, account string, auto bool) (*Sy
 	var out synthesisOut
 	if err := s.aiFor(d.Account(account)).JSON(ctx, synthesisSystem, u.String(), synthesisSchema, &out); err != nil {
 		if auto {
-			s.aiLog("error", "synthèse des retours : %s", aiFailureKind(err))
+			useless := errors.Is(err, errAIAnswered)
+			_ = s.store.Update(func(d *Data) error {
+				if useless {
+					d.aiUseless(aiSynthesis, ids...)
+				}
+				d.AddLog("error", "synthèse des retours : %s", aiFailureKind(err))
+				return nil
+			})
 		}
 		return nil, err
 	}

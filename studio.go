@@ -7,9 +7,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	neturl "net/url"
 	"os"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync/atomic"
@@ -1338,12 +1340,23 @@ func (s *Studio) TriagePending(ctx context.Context, account string, onlyAuto, dr
 				pending = append(pending, it)
 			}
 		}
+		if onlyAuto {
+			slices.SortStableFunc(pending, func(x, y *Item) int { return d.aiOldestFirst(aiTriage, x.ID, y.ID) })
+		}
 		if max := d.Settings.MaxItemsPerRun; max > 0 && len(pending) > max {
 			pending = pending[:max]
 		}
 		r := TriageResult{Account: a.Name}
-		for start := 0; start < len(pending); start += 20 {
-			batch := pending[start:min(start+20, len(pending))]
+		for start, size := 0, 0; start < len(pending); start += size {
+			size = min(20, len(pending)-start)
+			if onlyAuto {
+				rest := make([]string, size)
+				for i, it := range pending[start : start+size] {
+					rest[i] = it.ID
+				}
+				size = d.aiBatchLen(aiTriage, rest, 20, 1)
+			}
+			batch := pending[start : start+size]
 			ids := make([]string, len(batch))
 			asked := map[string]bool{}
 			for i, it := range batch {
@@ -1363,7 +1376,14 @@ func (s *Studio) TriagePending(ctx context.Context, account string, onlyAuto, dr
 			if err != nil {
 				r.Error = err.Error()
 				if onlyAuto {
-					s.aiLog("error", "tri IA de @%s, essai %d, %d contenu(s) : échec (%s)", a.Handle, try, len(batch), aiFailureKind(err))
+					useless := errors.Is(err, errAIAnswered)
+					_ = s.store.Update(func(d *Data) error {
+						if useless {
+							d.aiUseless(aiTriage, ids...)
+						}
+						d.AddLog("error", "tri IA de @%s, essai %d, %d contenu(s) : échec (%s)", a.Handle, try, len(batch), aiFailureKind(err))
+						return nil
+					})
 				}
 				break
 			}
@@ -1390,6 +1410,8 @@ func (s *Studio) TriagePending(ctx context.Context, account string, onlyAuto, dr
 				}
 				d.aiAnswered(aiTriage, a.Name, answered...)
 				if onlyAuto {
+					// contenus oubliés : l'IA a répondu
+					d.aiUseless(aiTriage, slices.Collect(maps.Keys(asked))...)
 					if len(answered) == len(batch) {
 						d.AddLog("info", "tri IA de @%s, essai %d : %d contenu(s) noté(s)", a.Handle, try, len(batch))
 					} else {
