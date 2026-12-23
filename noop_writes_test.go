@@ -185,15 +185,14 @@ func TestIdleTickAndNoopSyncPollSkipDiskWrites(t *testing.T) {
 		t.Fatalf("PollSources au repos a réécrit sources.json : avant=%v après=%v", srcOld, got)
 	}
 
-	// 3. TickPublish et TickAI au repos : zéro save data.json, zéro réécriture sources.json.
+	// 3. TickPublish et TickAI au repos : uniquement les 2 écritures de la garde
+	//    diskReady (SaveFailing, une par boucle), zéro save supplémentaire et
+	//    zéro réécriture sources.json.
 	e.now = e.now.Add(time.Minute)
 	e.st.TickPublish(ctx)
 	e.st.TickAI(ctx)
-	if dataSyncs != 0 {
-		t.Fatalf("TickPublish/TickAI au repos ne doivent déclencher aucun Store.save, obtenu %d fsync(s)", dataSyncs)
-	}
-	if got := modTime(t, dataPath); !got.Equal(dataOld) {
-		t.Fatalf("TickPublish/TickAI au repos ont réécrit data.json : avant=%v après=%v", dataOld, got)
+	if dataSyncs != 2 {
+		t.Fatalf("TickPublish/TickAI au repos ne doivent déclencher que les 2 fsyncs de diskReady, obtenu %d", dataSyncs)
 	}
 	if got := modTime(t, srcPath); !got.Equal(srcOld) {
 		t.Fatalf("TickPublish/TickAI au repos ont réécrit sources.json : avant=%v après=%v", srcOld, got)
@@ -201,6 +200,9 @@ func TestIdleTickAndNoopSyncPollSkipDiskWrites(t *testing.T) {
 
 	// 4. PollSources quand l'intervalle est écoulé mais sans nouveauté :
 	//    sources.json est mis à jour, mais data.json n'est PAS réécrit.
+	dataOld = setOldModTime(t, dataPath)
+	e.st.store.modTime = dataOld
+	dataSyncs = 0
 	e.now = e.now.Add(61 * time.Minute)
 	if r := e.st.PollSources(ctx, "", false); len(r) != 1 || r[0].Changelog != 0 || r[0].Stars != 0 || r[0].Reddit != 0 {
 		t.Fatalf("PollSources sans nouveauté : %+v", r)

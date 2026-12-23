@@ -155,9 +155,11 @@ func (s *Studio) recordLoop(name string, at time.Time) {
 	if err == nil {
 		err = s.store.writeFile(s.loopsPath(), b)
 	}
-	if err != nil {
+	// une ligne au début de la panne, pas une par passage
+	if err != nil && !s.loopSaveDown {
 		s.logf("dernier passage du planificateur : échec de l'enregistrement")
 	}
+	s.loopSaveDown = err != nil
 }
 
 // ---------------------------------------------------------------- rapport
