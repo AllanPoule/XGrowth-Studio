@@ -233,8 +233,21 @@ func buildHandler(st *Studio, opt ServeOptions) http.Handler {
 	post("/api/posts/{id}/reddit-published", func(r *http.Request, b map[string]any) (any, error) {
 		return st.MarkRedditPublished(r.PathValue("id"), s(b, "url"))
 	})
+	rejectHTTPMediaPath := func(b map[string]any, key string) error {
+		raw, ok := b[key]
+		if !ok || raw == nil {
+			return nil
+		}
+		if v, ok := raw.(string); !ok || v != "" {
+			return errors.New("chemin de fichier serveur refusé via HTTP : déposez l'image avec /api/posts/{id}/media-file")
+		}
+		return nil
+	}
 	post("/api/write", func(r *http.Request, b map[string]any) (any, error) {
-		return st.AddDraft(s(b, "account"), s(b, "text"), s(b, "replyTo"), s(b, "quoteOf"), s(b, "media"))
+		if err := rejectHTTPMediaPath(b, "media"); err != nil {
+			return nil, err
+		}
+		return st.AddDraft(s(b, "account"), s(b, "text"), s(b, "replyTo"), s(b, "quoteOf"), "")
 	})
 	post("/api/posts/{id}/edit", func(r *http.Request, b map[string]any) (any, error) {
 		o := EditOptions{Clear: bl(b, "clear")}
@@ -253,8 +266,11 @@ func buildHandler(st *Studio, opt ServeOptions) http.Handler {
 	})
 	post("/api/posts/{id}/media", func(r *http.Request, b map[string]any) (any, error) {
 		id := r.PathValue("id")
+		if err := rejectHTTPMediaPath(b, "path"); err != nil {
+			return nil, err
+		}
 		if _, ok := b["path"]; ok || b["alt"] == nil {
-			if _, err := st.SetMedia(id, s(b, "path")); err != nil {
+			if _, err := st.SetMedia(id, ""); err != nil {
 				return nil, err
 			}
 		}
