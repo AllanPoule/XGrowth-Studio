@@ -203,6 +203,10 @@ fenêtre de sa campagne, sans occuper les créneaux des posts du compte. **Rien 
 Avant chaque envoi, XGrowth vérifie que la session connectée correspond bien au handle du compte. Un post ne part
 jamais depuis le mauvais compte.
 
+AgentX ne reçoit qu'une partie de l'environnement : variables système, proxys, certificats, `XDG_*`, `LC_*`,
+`AGENTX_HOME`, `AGENTX_ACCOUNT`, `AGENTX_PROXY`, `AGENTX_UTLS` et `AGENTX_QID_*`. Un nom de session ne contient que
+des lettres, des chiffres, `-` et `_`, et commence par une lettre ou un chiffre.
+
 ## LinkedIn : publication par l'API officielle
 
 Un compte `platform: linkedin` publie par l'API officielle « Share on LinkedIn » (scope `w_member_social`), sans

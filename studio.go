@@ -107,6 +107,10 @@ func (s *Studio) SaveAccount(a *Account) error {
 		return errors.New("le compte doit avoir un nom (--name)")
 	}
 	a.Handle = strings.TrimPrefix(strings.TrimSpace(a.Handle), "@")
+	a.AgentxAccount = strings.TrimSpace(a.AgentxAccount)
+	if a.AgentxAccount != "" && !agentxNameRe.MatchString(a.AgentxAccount) {
+		return fmt.Errorf("nom de session agentx %q invalide (--agentx-account : lettres, chiffres, - et _, commence par une lettre ou un chiffre)", a.AgentxAccount)
+	}
 	switch a.Platform {
 	case "", PlatformX:
 		a.Platform = ""
@@ -147,6 +151,10 @@ func (s *Studio) SaveAccount(a *Account) error {
 			return fmt.Errorf("backend %q inconnu : agentx, xapi ou dryrun", a.Backend)
 		}
 		a.WeeklyCap, a.AuthorURN = 0, ""
+	}
+	a.XAPITokenEnv = strings.TrimSpace(a.XAPITokenEnv)
+	if err := validateXAPITokenEnv(a.XAPITokenEnv); err != nil {
+		return err
 	}
 	if a.Timezone != "" {
 		if _, err := time.LoadLocation(a.Timezone); err != nil {
@@ -202,6 +210,12 @@ func (s *Studio) AddWatch(account, kind, value string, every int) (*WatchTarget,
 	}
 	if value == "" {
 		return nil, errors.New("valeur de veille vide")
+	}
+	if strings.ContainsRune(value, '\x00') {
+		return nil, errors.New("valeur de veille invalide")
+	}
+	if kind == "user" && !xHandleRe.MatchString(value) {
+		return nil, fmt.Errorf("nom d'utilisateur X %q invalide (1 à 15 lettres, chiffres ou _)", value)
 	}
 	if every <= 0 {
 		every = 60
@@ -351,6 +365,7 @@ var errLinkedInReply = errors.New("LinkedIn : pas de réponse ni de citation par
 
 // AddDraft enregistre un brouillon écrit à la main (ou par un agent externe).
 func (s *Studio) AddDraft(account, text, replyTo, quoteOf, media string) (*Post, error) {
+	replyTo, quoteOf = strings.TrimSpace(replyTo), strings.TrimSpace(quoteOf)
 	kind := "post"
 	if replyTo != "" {
 		kind = "reply"
@@ -364,8 +379,16 @@ func (s *Studio) AddDraft(account, text, replyTo, quoteOf, media string) (*Post,
 	if isLinkedIn(a) && kind != "post" {
 		return nil, errLinkedInReply
 	}
+	targetID, quotedID := parseTweetID(replyTo), parseTweetID(quoteOf)
+	// une cible illisible ne doit pas devenir un post ordinaire
+	if replyTo != "" && targetID == "" {
+		return nil, fmt.Errorf("identifiant de post cible invalide : %q", replyTo)
+	}
+	if quoteOf != "" && quotedID == "" {
+		return nil, fmt.Errorf("identifiant de post cité invalide : %q", quoteOf)
+	}
 	p := s.newPost(a, kind, text, "")
-	p.ReplyTo, p.QuoteOf, p.MediaPath = parseTweetID(replyTo), parseTweetID(quoteOf), media
+	p.ReplyTo, p.QuoteOf, p.MediaPath = targetID, quotedID, media
 	if media != "" && isLinkedIn(a) {
 		if _, err := readLinkedInImage(media); err != nil {
 			return nil, err
@@ -435,6 +458,9 @@ func (s *Studio) DraftReply(ctx context.Context, account, ref string, quote bool
 		return nil, err
 	}
 	id := parseTweetID(ref)
+	if id == "" {
+		return nil, fmt.Errorf("identifiant de post invalide : %q", ref)
+	}
 	t, err := be.Tweet(ctx, id)
 	if err != nil {
 		return nil, err
@@ -1294,7 +1320,11 @@ func (s *Studio) AddItem(ctx context.Context, account, ref string) (*Item, error
 	if err != nil {
 		return nil, err
 	}
-	t, err := be.Tweet(ctx, parseTweetID(ref))
+	id := parseTweetID(ref)
+	if id == "" {
+		return nil, fmt.Errorf("identifiant de post invalide : %q", ref)
+	}
+	t, err := be.Tweet(ctx, id)
 	if err != nil {
 		return nil, err
 	}
