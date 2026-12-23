@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 )
@@ -34,6 +35,10 @@ type Studio struct {
 	loopSt loopState
 	// aiCallTimeout : délai d'un appel IA du planificateur (0 = défaut)
 	aiCallTimeout time.Duration
+	// saveDown : data.json refuse l'écriture (voir diskReady)
+	saveDown atomic.Bool
+	// loopSaveDown : scheduler.json refuse l'écriture (protégé par loopSt.mu)
+	loopSaveDown bool
 }
 
 func NewStudio(store *Store) *Studio {
@@ -988,7 +993,8 @@ func (s *Studio) PublishDue(ctx context.Context) []PublishResult {
 		var acct Account
 		var prev string // statut avant la réservation
 		skip := ""
-		err := s.store.Update(func(d *Data) error {
+		// réservation non écrite = pas d'envoi, et le post reste programmé
+		err := s.store.Reserve(func(d *Data) error {
 			p := d.Post(id)
 			if p == nil || (p.Status != StatusScheduled && p.Status != StatusValidated) {
 				return errors.New("déjà traité")
@@ -1487,6 +1493,22 @@ func (s *Studio) Tick(ctx context.Context) map[string]any {
 	return out
 }
 
+// diskReady est la garde d'écriture placée en tête de chaque passage : tant que
+// data.json refuse l'écriture, ni publication ni appel IA. La panne est écrite
+// au journal du processus quand elle commence et quand elle finit, jamais à
+// chaque passage.
+func (s *Studio) diskReady() bool {
+	failing := s.store.SaveFailing()
+	if s.saveDown.Swap(failing) != failing {
+		if failing {
+			s.logf("écriture de data.json impossible : publication et appels IA suspendus, nouvel essai à chaque passage")
+		} else {
+			s.logf("écriture de data.json rétablie")
+		}
+	}
+	return !failing
+}
+
 // TickPublish : la publication et ce qui doit partir à l'heure, sans aucun
 // appel IA. Saute le passage si le précédent tourne encore.
 func (s *Studio) TickPublish(ctx context.Context) map[string]any {
@@ -1495,6 +1517,9 @@ func (s *Studio) TickPublish(ctx context.Context) map[string]any {
 		return out
 	}
 	defer s.endLoop(schedulerLoopPublish)
+	if !s.diskReady() {
+		return out
+	}
 	if r := s.PublishDue(ctx); len(r) > 0 {
 		out["published"] = r
 	}
@@ -1516,6 +1541,9 @@ func (s *Studio) TickAI(ctx context.Context) map[string]any {
 		return out
 	}
 	defer s.endLoop(schedulerLoopAI)
+	if !s.diskReady() {
+		return out
+	}
 	ctx = schedulerCtx(ctx)
 	if r := s.PollWatch(ctx, "", false); len(r) > 0 {
 		out["watch"] = r
