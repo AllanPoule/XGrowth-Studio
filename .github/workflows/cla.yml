@@ -30,5 +30,7 @@ jobs:
           # Allan and his own agents (OpenBot, Claude) do not need to sign the CLA:
           # their work belongs to the project owner. "*(OpenBot)" matches commit
           # author names such as "Louis (OpenBot)" that are not linked to a GitHub account.
-          allowlist: "AllanPoule,claude,openbotgit[bot],*(OpenBot),dependabot[bot],github-actions[bot]"
+          # google-labs-stitch[bot] is exempt only on PRs it opened from this repository, as forks can forge its commit identity.
+          # Comment events (recheck, signature) carry no head repository, so the strict list applies to them.
+          allowlist: "AllanPoule,claude,openbotgit[bot],*(OpenBot),dependabot[bot],github-actions[bot]${{ github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'google-labs-stitch[bot]' && ',google-labs-stitch[bot]' || '' }}"
           lock-pullrequest-aftermerge: false
