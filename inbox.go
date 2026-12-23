@@ -120,6 +120,9 @@ type replyFetcher interface {
 }
 
 func (b *agentxBackend) Replies(ctx context.Context, postID string, n int) ([]Tweet, error) {
+	if !tweetIDRe.MatchString(postID) {
+		return nil, fmt.Errorf("identifiant de post invalide : %q", postID)
+	}
 	// `agentx thread` : le post puis sa conversation
 	var ts []Tweet
 	if err := b.run(ctx, &ts, "thread", postID); err != nil {

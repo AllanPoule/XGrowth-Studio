@@ -333,6 +333,8 @@ type Data struct {
 	FollowersTriedAt map[string]time.Time `json:"followersTriedAt,omitempty"`
 	Log              []LogEntry           `json:"log"`
 	Auth             Auth                 `json:"auth"`
+	// essais IA automatiques restés sans résultat (aitries.go)
+	AITries map[string]AITry `json:"aiTries,omitempty"`
 }
 
 func defaultSettings() Settings {
@@ -519,8 +521,31 @@ func (s *Store) View(fn func(d *Data)) {
 // a fait (post envoyé sur X, relevé de veille, analyse et son attente après
 // une panne de l'IA) et ne le refait pas tant que le disque refuse l'écriture.
 // Ce qui n'est qu'en mémoire est perdu si le processus s'arrête avant une
-// écriture réussie.
-func (s *Store) Update(fn func(d *Data) error) error {
+// écriture réussie. Le planificateur réessaie cette écriture à chaque passage
+// (SaveFailing), sans rejouer fn.
+func (s *Store) Update(fn func(d *Data) error) error { return s.update(fn, true) }
+
+// Reserve est Update pour ce qui précède une action externe (réservation d'un
+// post avant son envoi) : si l'écriture échoue, rien ne change en mémoire non
+// plus. L'action n'a pas lieu, le post reste donc tel qu'il était.
+func (s *Store) Reserve(fn func(d *Data) error) error { return s.update(fn, false) }
+
+// SaveFailing réécrit l'état tel qu'il est (écriture à vide) et dit si cela
+// échoue. Une réussite enregistre du même coup ce qui n'était qu'en mémoire.
+func (s *Store) SaveFailing() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.flock(syscall.LOCK_EX); err != nil {
+		return true
+	}
+	defer s.flock(syscall.LOCK_UN)
+	if err := s.reload(); err != nil {
+		return true
+	}
+	return s.save() != nil
+}
+
+func (s *Store) update(fn func(d *Data) error, keepOnSaveError bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.updateCalls++
@@ -539,8 +564,13 @@ func (s *Store) Update(fn func(d *Data) error) error {
 	if err := fn(work); err != nil {
 		return err
 	}
+	prev := s.data
 	s.data = work
-	return s.save()
+	err := s.save()
+	if err != nil && !keepOnSaveError {
+		s.data = prev
+	}
+	return err
 }
 
 // Snapshot renvoie une copie profonde pour la lire sans verrou.
@@ -664,6 +694,9 @@ func (d *Data) RemoveAccount(name string) error {
 			perfSeedState(d)
 			d.Accounts = append(d.Accounts[:i], d.Accounts[i+1:]...)
 			delete(d.Settings.PerfState, perfKey(a.Name))
+			for _, kind := range []string{aiTriage, aiNews} {
+				delete(d.AITries, aiQueueKey(kind, a.Name))
+			}
 			if len(d.Settings.PerfState) == 0 {
 				d.Settings.LastPerfAnalysisAt = nil
 			}
@@ -832,6 +865,7 @@ func (d *Data) Clone() *Data {
 		FollowersTriedAt: maps.Clone(d.FollowersTriedAt),
 		Log:              slices.Clone(d.Log),
 		Auth:             d.Auth,
+		AITries:          maps.Clone(d.AITries),
 	}
 	out.Auth.Sessions = slices.Clone(d.Auth.Sessions)
 	if d.InboxState != nil {
