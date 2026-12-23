@@ -254,6 +254,10 @@ func (g *authGate) routes(mux *http.ServeMux, decode func(http.ResponseWriter, *
 		reply(w, map[string]bool{"ok": true}, g.newSession(w, r))
 	})
 	mux.HandleFunc("POST /api/auth/logout", func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-XGrowth") != "1" {
+			http.Error(w, "en-tête X-XGrowth manquant", http.StatusForbidden)
+			return
+		}
 		if c, err := r.Cookie(sessionCookie); err == nil {
 			h := sha(c.Value)
 			_ = g.store.Update(func(d *Data) error {
@@ -267,7 +271,8 @@ func (g *authGate) routes(mux *http.ServeMux, decode func(http.ResponseWriter, *
 				return nil
 			})
 		}
-		http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: "", Path: "/", MaxAge: -1, HttpOnly: true})
+		http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: "", Path: "/", MaxAge: -1, HttpOnly: true,
+			Secure: isHTTPS(r), SameSite: http.SameSiteStrictMode})
 		reply(w, map[string]bool{"ok": true}, nil)
 	})
 }
