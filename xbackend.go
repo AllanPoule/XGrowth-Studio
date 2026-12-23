@@ -19,6 +19,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -98,6 +99,30 @@ type XBackend interface {
 	Tweet(ctx context.Context, id string) (*Tweet, error)
 }
 
+const defaultXAPITokenEnv = "X_USER_TOKEN"
+
+// xapiTokenEnvRe restreint les variables d'environnement lisibles par le
+// backend xapi à un préfixe dédié aux jetons X (majuscules, chiffres, _).
+var xapiTokenEnvRe = regexp.MustCompile(`^(X_USER_TOKEN(_[A-Z0-9_]+)?|X_TOKEN_[A-Z0-9_]+)$`)
+
+func validateXAPITokenEnv(name string) error {
+	if name == "" || xapiTokenEnvRe.MatchString(name) {
+		return nil
+	}
+	return fmt.Errorf("variable du jeton API X %q refusée : utilisez X_USER_TOKEN, X_USER_TOKEN_<NOM> ou X_TOKEN_<NOM> (majuscules, chiffres, _)", name)
+}
+
+func resolveXAPITokenEnv(name string) (string, error) {
+	env := strings.TrimSpace(name)
+	if err := validateXAPITokenEnv(env); err != nil {
+		return "", err
+	}
+	if env == "" {
+		return defaultXAPITokenEnv, nil
+	}
+	return env, nil
+}
+
 func BackendFor(a *Account) (XBackend, error) {
 	if isLinkedIn(a) {
 		switch a.Backend {
@@ -114,9 +139,9 @@ func BackendFor(a *Account) (XBackend, error) {
 	case "agentx":
 		return &agentxBackend{bin: agentxBin(), account: a.AgentxAccount}, nil
 	case "xapi":
-		env := a.XAPITokenEnv
-		if env == "" {
-			env = "X_USER_TOKEN"
+		env, err := resolveXAPITokenEnv(a.XAPITokenEnv)
+		if err != nil {
+			return nil, fmt.Errorf("compte %s : %w", a.Name, err)
 		}
 		tok := os.Getenv(env)
 		if tok == "" {
@@ -164,8 +189,54 @@ type agentxEnvelope struct {
 	} `json:"error"`
 }
 
-func (b *agentxBackend) run(ctx context.Context, out any, args ...string) error {
-	return b.runEnv(ctx, out, nil, args...)
+// agentxEnvAllow : variables transmises à agentx en plus de baseEnvAllow :
+// dossiers XDG et réglages qu'AgentX lit lui-même. AGENTX_PROXY peut contenir
+// un mot de passe ; les réglages de débogage et AGENTX_BIN ne passent pas.
+var agentxEnvAllow = []string{
+	"XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME",
+	"AGENTX_HOME", "AGENTX_ACCOUNT", "AGENTX_PROXY", "AGENTX_UTLS",
+}
+
+// agentxEnvPrefixes : familles de variables transmises (locale, identifiants de
+// requête X corrigés sans recompiler agentx).
+var agentxEnvPrefixes = []string{"LC_", "AGENTX_QID_"}
+
+// buildAgentxEnv construit l'environnement d'agentx : listes blanches, puis
+// `extra` (qui l'emporte). Le résultat est trié et jamais nil : avec un Env
+// nil, os/exec transmettrait tout l'environnement.
+func buildAgentxEnv(environ, extra []string) []string {
+	allow := map[string]bool{}
+	for _, k := range baseEnvAllow {
+		allow[k] = true
+	}
+	for _, k := range agentxEnvAllow {
+		allow[k] = true
+	}
+	vals := map[string]string{}
+	for _, kv := range environ {
+		k, v, ok := strings.Cut(kv, "=")
+		if !ok || v == "" {
+			continue
+		}
+		keep := allow[k]
+		for _, p := range agentxEnvPrefixes {
+			keep = keep || strings.HasPrefix(k, p)
+		}
+		if keep {
+			vals[k] = v
+		}
+	}
+	for _, kv := range extra {
+		if k, v, ok := strings.Cut(kv, "="); ok {
+			vals[k] = v
+		}
+	}
+	out := make([]string, 0, len(vals))
+	for k, v := range vals {
+		out = append(out, k+"="+v)
+	}
+	sort.Strings(out)
+	return out
 }
 
 var (
@@ -173,8 +244,27 @@ var (
 	xHandleRe = regexp.MustCompile(`^[A-Za-z0-9_]{1,15}$`)
 )
 
-func validTweetID(id string) bool {
-	return tweetIDRe.MatchString(id)
+// agentxOptions : mots qu'agentx lit comme des options où qu'ils soient placés.
+// Il ne connaît pas « -- » (il le publierait avec le texte) : une valeur libre
+// exactement égale à l'un d'eux est donc refusée.
+var agentxOptions = map[string]bool{
+	"-a": true, "--account": true, "-n": true, "--count": true, "--cursor": true,
+	"--media": true, "--alt": true, "--thread": true, "--type": true, "--pretty": true,
+}
+
+// checkAgentxValue contrôle une valeur libre (texte, recherche) passée en argument.
+func checkAgentxValue(what, v string) error {
+	if strings.ContainsRune(v, '\x00') {
+		return fmt.Errorf("%s : caractère nul interdit", what)
+	}
+	if agentxOptions[v] {
+		return fmt.Errorf("%s refusé : « %s » seul est une option d'agentx", what, v)
+	}
+	return nil
+}
+
+func (b *agentxBackend) run(ctx context.Context, out any, args ...string) error {
+	return b.runEnv(ctx, out, nil, args...)
 }
 
 func (b *agentxBackend) runEnv(ctx context.Context, out any, env []string, args ...string) error {
@@ -191,9 +281,7 @@ func (b *agentxBackend) runEnv(ctx context.Context, out any, env []string, args 
 	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, b.bin, args...)
-	if env != nil {
-		cmd.Env = append(os.Environ(), env...)
-	}
+	cmd.Env = buildAgentxEnv(os.Environ(), env)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	runErr := cmd.Run()
@@ -230,37 +318,34 @@ func (b *agentxBackend) runEnv(ctx context.Context, out any, env []string, args 
 }
 
 func (b *agentxBackend) Post(ctx context.Context, r PostRequest) (string, error) {
-	if strings.TrimSpace(r.Text) == "" || strings.ContainsRune(r.Text, '\x00') {
-		return "", errors.New("texte du post vide ou invalide")
+	// un visuel seul, sans texte, est un post valide
+	if strings.TrimSpace(r.Text) == "" && r.MediaPath == "" {
+		return "", errors.New("texte du post vide")
 	}
-	if r.ReplyTo != "" && !validTweetID(r.ReplyTo) {
+	if err := checkAgentxValue("texte du post", r.Text); err != nil {
+		return "", err
+	}
+	if r.ReplyTo != "" && !tweetIDRe.MatchString(r.ReplyTo) {
 		return "", fmt.Errorf("identifiant de post cible invalide : %q", r.ReplyTo)
 	}
-	if r.QuoteOf != "" && !validTweetID(r.QuoteOf) {
+	if r.QuoteOf != "" && !tweetIDRe.MatchString(r.QuoteOf) {
 		return "", fmt.Errorf("identifiant de post cité invalide : %q", r.QuoteOf)
 	}
-	if r.MediaPath != "" && (strings.HasPrefix(r.MediaPath, "-") || strings.ContainsRune(r.MediaPath, '\x00')) {
+	if strings.HasPrefix(r.MediaPath, "-") || strings.ContainsRune(r.MediaPath, '\x00') {
 		return "", fmt.Errorf("chemin média invalide : %q", r.MediaPath)
 	}
-	var sub string
-	var pos []string
+	var args []string
 	switch {
 	case r.ReplyTo != "":
-		sub = "reply"
-		pos = []string{r.ReplyTo, r.Text}
+		args = []string{"reply", r.ReplyTo, r.Text}
 	case r.QuoteOf != "":
-		sub = "quote"
-		pos = []string{r.QuoteOf, r.Text}
+		args = []string{"quote", r.QuoteOf, r.Text}
 	default:
-		sub = "post"
-		pos = []string{r.Text}
+		args = []string{"post", r.Text}
 	}
-	args := []string{sub}
 	if r.MediaPath != "" {
 		args = append(args, "--media", r.MediaPath)
 	}
-	args = append(args, "--")
-	args = append(args, pos...)
 	var t Tweet
 	if err := b.run(ctx, &t, args...); err != nil {
 		return "", err
@@ -280,11 +365,14 @@ func (b *agentxBackend) Me(ctx context.Context) (*Profile, error) {
 }
 
 func (b *agentxBackend) Search(ctx context.Context, q string, n int) ([]Tweet, error) {
-	if strings.TrimSpace(q) == "" || strings.ContainsRune(q, '\x00') {
-		return nil, errors.New("requête de recherche vide ou invalide")
+	if strings.TrimSpace(q) == "" {
+		return nil, errors.New("requête de recherche vide")
+	}
+	if err := checkAgentxValue("requête de recherche", q); err != nil {
+		return nil, err
 	}
 	var ts []Tweet
-	return ts, b.run(ctx, &ts, "search", "--type", "Latest", "-n", fmt.Sprint(n), "--", q)
+	return ts, b.run(ctx, &ts, "search", "--type", "Latest", "-n", fmt.Sprint(n), q)
 }
 
 func (b *agentxBackend) UserPosts(ctx context.Context, handle string, n int) ([]Tweet, error) {
@@ -293,7 +381,7 @@ func (b *agentxBackend) UserPosts(ctx context.Context, handle string, n int) ([]
 		return nil, fmt.Errorf("nom d'utilisateur X %q invalide", handle)
 	}
 	var ts []Tweet
-	return ts, b.run(ctx, &ts, "posts", "-n", fmt.Sprint(n), "--", h)
+	return ts, b.run(ctx, &ts, "posts", h, "-n", fmt.Sprint(n))
 }
 
 func (b *agentxBackend) Bookmarks(ctx context.Context, n int) ([]Tweet, error) {
@@ -302,11 +390,11 @@ func (b *agentxBackend) Bookmarks(ctx context.Context, n int) ([]Tweet, error) {
 }
 
 func (b *agentxBackend) Tweet(ctx context.Context, id string) (*Tweet, error) {
-	if !validTweetID(id) {
+	if !tweetIDRe.MatchString(id) {
 		return nil, fmt.Errorf("identifiant de post invalide : %q", id)
 	}
 	var t Tweet
-	if err := b.run(ctx, &t, "tweet", "--", id); err != nil {
+	if err := b.run(ctx, &t, "tweet", id); err != nil {
 		return nil, err
 	}
 	return &t, nil
@@ -571,7 +659,8 @@ func (manualBackend) Tweet(_ context.Context, id string) (*Tweet, error) {
 	return nil, errors.New("LinkedIn : lecture indisponible")
 }
 
-// parseTweetID accepte un identifiant numérique ou une URL x.com/twitter.com.
+// parseTweetID accepte un identifiant numérique ou une URL x.com/twitter.com,
+// et rend "" pour toute autre valeur.
 func parseTweetID(s string) string {
 	s = strings.TrimSpace(s)
 	if i := strings.Index(s, "/status/"); i >= 0 {

@@ -248,7 +248,10 @@ func TestXAPITweet(t *testing.T) {
 
 func TestBackendFor(t *testing.T) {
 	t.Setenv("X_USER_TOKEN", "")
-	t.Setenv("MON_JETON", "")
+	t.Setenv("X_USER_TOKEN_PERSO", "")
+	t.Setenv("X_TOKEN_ALT", "")
+	t.Setenv("DUMMY_TEST_ENV", "secret")
+	t.Setenv("ANTHROPIC_API_KEY", "sk-secret")
 	cas := []struct {
 		name string
 		a    *Account
@@ -259,6 +262,8 @@ func TestBackendFor(t *testing.T) {
 		{"x vide", &Account{}, "dryrun", false},
 		{"x agentx", &Account{Backend: "agentx", AgentxAccount: "a"}, "agentx", false},
 		{"x xapi sans jeton", &Account{Name: "c", Backend: "xapi"}, "", true},
+		{"x xapi env arbitraire", &Account{Name: "c", Backend: "xapi", XAPITokenEnv: "DUMMY_TEST_ENV"}, "", true},
+		{"x xapi cle IA", &Account{Name: "c", Backend: "xapi", XAPITokenEnv: "ANTHROPIC_API_KEY"}, "", true},
 		{"x inconnu", &Account{Backend: "zzz"}, "", true},
 		{"li manual", &Account{Platform: PlatformLinkedIn, Backend: "manual"}, "manual", false},
 		{"li dryrun", &Account{Platform: PlatformLinkedIn, Backend: "dryrun"}, "dryrun", false},
@@ -283,13 +288,26 @@ func TestBackendFor(t *testing.T) {
 	if err != nil || b.Name() != "xapi" || b.(*xapiBackend).token != "tok" {
 		t.Fatalf("xapi par défaut : %v %v", b, err)
 	}
-	t.Setenv("MON_JETON", "autre")
-	b, err = BackendFor(&Account{Backend: "xapi", XAPITokenEnv: "MON_JETON"})
+	t.Setenv("X_USER_TOKEN_PERSO", "autre")
+	b, err = BackendFor(&Account{Backend: "xapi", XAPITokenEnv: "X_USER_TOKEN_PERSO"})
 	if err != nil || b.(*xapiBackend).token != "autre" {
 		t.Fatalf("xapi variable perso : %v %v", b, err)
 	}
-	if _, err = BackendFor(&Account{Name: "c", Backend: "xapi", XAPITokenEnv: "VIDE_XYZ"}); err == nil || strings.Contains(err.Error(), "tok") {
+	t.Setenv("X_TOKEN_ALT", "jeton-alt")
+	b, err = BackendFor(&Account{Backend: "xapi", XAPITokenEnv: "X_TOKEN_ALT"})
+	if err != nil || b.(*xapiBackend).token != "jeton-alt" {
+		t.Fatalf("xapi variable X_TOKEN_ : %v %v", b, err)
+	}
+	if _, err = BackendFor(&Account{Name: "c", Backend: "xapi", XAPITokenEnv: "X_USER_TOKEN_VIDE"}); err == nil || strings.Contains(err.Error(), "tok") {
 		t.Fatalf("variable vide : %v", err)
+	}
+	for _, bad := range []string{"DUMMY_TEST_ENV", "ANTHROPIC_API_KEY", "MON_JETON", "PATH", "x_user_token", "X_USER_TOKEN_", "X_USER_TOKENFOO", "X_TOKEN_"} {
+		if err := validateXAPITokenEnv(bad); err == nil {
+			t.Errorf("validateXAPITokenEnv(%q) : erreur attendue", bad)
+		}
+		if _, err := BackendFor(&Account{Name: "c", Backend: "xapi", XAPITokenEnv: bad}); err == nil {
+			t.Errorf("BackendFor(%q) : erreur attendue", bad)
+		}
 	}
 }
 
@@ -328,7 +346,7 @@ func TestAgentxBackendLecture(t *testing.T) {
 	if err != nil || len(ts) != 1 || ts[0].ID != "5" || !ts[0].Metrics.ViewsKnown {
 		t.Fatalf("UserPosts : %+v %v", ts, err)
 	}
-	if args, _ := os.ReadFile(argsFile); strings.TrimSpace(string(args)) != "-a acc posts -n 7 -- bob" {
+	if args, _ := os.ReadFile(argsFile); strings.TrimSpace(string(args)) != "-a acc posts bob -n 7" {
 		t.Fatalf("arguments : %q", args)
 	}
 	if ts, err = b.Search(ctx, "q", 3); err != nil || len(ts) != 1 {
@@ -346,7 +364,7 @@ func TestAgentxBackendTweetEtErreur(t *testing.T) {
 	if err != nil || tw.ID != "88" {
 		t.Fatalf("Tweet : %+v %v", tw, err)
 	}
-	if args, _ := os.ReadFile(argsFile); strings.TrimSpace(string(args)) != "tweet -- 88" {
+	if args, _ := os.ReadFile(argsFile); strings.TrimSpace(string(args)) != "tweet 88" {
 		t.Fatalf("arguments : %q", args)
 	}
 
@@ -403,7 +421,7 @@ func TestAgentxArgInjectionBlocked(t *testing.T) {
 		}
 	})
 
-	t.Run("Tweet and Replies reject non-numeric IDs and use --", func(t *testing.T) {
+	t.Run("Tweet and Replies reject non-numeric IDs", func(t *testing.T) {
 		bin, argsFile := fauxAgentxArgs(t, `{"ok":true,"data":{"id":"123","text":"ok"}}`)
 		b := &agentxBackend{bin: bin, account: "clean"}
 		for _, bad := range []string{"", "--marker-flag", "-n", "123abc", "123/456", strings.Repeat("9", 31)} {
@@ -421,7 +439,7 @@ func TestAgentxArgInjectionBlocked(t *testing.T) {
 			t.Fatalf("Tweet valide : %v", err)
 		}
 		got, _ := os.ReadFile(argsFile)
-		if strings.TrimSpace(string(got)) != "[-a] [clean] [tweet] [--] [123456]" {
+		if strings.TrimSpace(string(got)) != "[-a] [clean] [tweet] [123456]" {
 			t.Fatalf("Tweet args = %q", string(got))
 		}
 
@@ -431,12 +449,12 @@ func TestAgentxArgInjectionBlocked(t *testing.T) {
 			t.Fatalf("Replies valide : %v", err)
 		}
 		got2, _ := os.ReadFile(argsFile2)
-		if strings.TrimSpace(string(got2)) != "[-a] [clean] [thread] [--] [123456]" {
+		if strings.TrimSpace(string(got2)) != "[-a] [clean] [thread] [123456]" {
 			t.Fatalf("Replies args = %q", string(got2))
 		}
 	})
 
-	t.Run("UserPosts rejects invalid handles and places -n before --", func(t *testing.T) {
+	t.Run("UserPosts rejects invalid handles", func(t *testing.T) {
 		bin, argsFile := fauxAgentxArgs(t, `{"ok":true,"data":[]}`)
 		b := &agentxBackend{bin: bin, account: "clean"}
 		for _, bad := range []string{"", "@", "-user", "--flag", "bad-handle", "too_long_handle_12345", "a b"} {
@@ -451,38 +469,39 @@ func TestAgentxArgInjectionBlocked(t *testing.T) {
 			t.Fatalf("UserPosts valide : %v", err)
 		}
 		got, _ := os.ReadFile(argsFile)
-		if strings.TrimSpace(string(got)) != "[-a] [clean] [posts] [-n] [15] [--] [valid_user1]" {
+		if strings.TrimSpace(string(got)) != "[-a] [clean] [posts] [valid_user1] [-n] [15]" {
 			t.Fatalf("UserPosts args = %q", string(got))
 		}
 	})
 
-	t.Run("Search allows leading-hyphen queries after -- and rejects empty/NUL", func(t *testing.T) {
+	t.Run("Search allows leading-hyphen queries and rejects empty/NUL/exact options", func(t *testing.T) {
 		bin, argsFile := fauxAgentxArgs(t, `{"ok":true,"data":[]}`)
 		b := &agentxBackend{bin: bin, account: "clean"}
-		for _, bad := range []string{"", "   ", "foo\x00bar"} {
+		for _, bad := range []string{"", "   ", "foo\x00bar", "--thread", "-a"} {
 			if _, err := b.Search(ctx, bad, 20); err == nil {
 				t.Errorf("Search(%q) : erreur attendue", bad)
 			}
 		}
 		if _, err := os.Stat(argsFile); !os.IsNotExist(err) {
-			t.Fatalf("agentx ne doit pas être exécuté pour une requête vide/NUL")
+			t.Fatalf("agentx ne doit pas être exécuté pour une requête vide/NUL/option")
 		}
 		if _, err := b.Search(ctx, "-is:retweet --marker-query", 20); err != nil {
 			t.Fatalf("Search avec tiret : %v", err)
 		}
 		got, _ := os.ReadFile(argsFile)
-		if strings.TrimSpace(string(got)) != "[-a] [clean] [search] [--type] [Latest] [-n] [20] [--] [-is:retweet --marker-query]" {
+		if strings.TrimSpace(string(got)) != "[-a] [clean] [search] [--type] [Latest] [-n] [20] [-is:retweet --marker-query]" {
 			t.Fatalf("Search args = %q", string(got))
 		}
 	})
 
-	t.Run("Post validates inputs and places --media before --", func(t *testing.T) {
+	t.Run("Post validates inputs and passes expected arguments", func(t *testing.T) {
 		bin, argsFile := fauxAgentxArgs(t, `{"ok":true,"data":{"id":"999","text":"ok"}}`)
 		b := &agentxBackend{bin: bin, account: "clean"}
 		badReqs := []PostRequest{
 			{Text: ""},
 			{Text: "   "},
 			{Text: "bad\x00text"},
+			{Text: "--thread"},
 			{Text: "ok", ReplyTo: "--flag"},
 			{Text: "ok", QuoteOf: "-q"},
 			{Text: "ok", MediaPath: "-evil.png"},
@@ -512,9 +531,9 @@ func TestAgentxArgInjectionBlocked(t *testing.T) {
 		got, _ := os.ReadFile(argsFile)
 		lines := strings.Split(strings.TrimSpace(string(got)), "\n")
 		want := []string{
-			"[-a] [clean] [post] [--media] [/tmp/img.png] [--] [--leading-text]",
-			"[-a] [clean] [quote] [--media] [/tmp/q.png] [--] [555] [-quoted]",
-			"[-a] [clean] [reply] [--] [777] [-reply]",
+			"[-a] [clean] [post] [--leading-text] [--media] [/tmp/img.png]",
+			"[-a] [clean] [quote] [555] [-quoted] [--media] [/tmp/q.png]",
+			"[-a] [clean] [reply] [777] [-reply]",
 		}
 		if len(lines) != len(want) {
 			t.Fatalf("got %d lines: %q", len(lines), string(got))
@@ -593,7 +612,7 @@ func TestAPIAgentxArgInjection(t *testing.T) {
 		t.Fatalf("agentx ne devrait pas avoir été appelé, logs: %q", string(got))
 	}
 
-	// 4. POST /api/watch with search query starting with -- is allowed and passed after --
+	// 4. POST /api/watch with non-option search query starting with -- is allowed
 	if code, m := call(t, c, "POST", srv.URL+"/api/watch", `{"account":"cleanacc","kind":"search","value":"--marker-query"}`); code != 200 {
 		t.Fatalf("POST /api/watch (search) : HTTP %d %v", code, m)
 	}
@@ -604,7 +623,7 @@ func TestAPIAgentxArgInjection(t *testing.T) {
 	if err != nil {
 		t.Fatalf("argsFile manquant : %v", err)
 	}
-	if want := "[-a] [clean] [search] [--type] [Latest] [-n] [20] [--] [--marker-query]"; strings.TrimSpace(string(got)) != want {
+	if want := "[-a] [clean] [search] [--type] [Latest] [-n] [20] [--marker-query]"; strings.TrimSpace(string(got)) != want {
 		t.Fatalf("agentx args = %q, attendu %q", strings.TrimSpace(string(got)), want)
 	}
 }
