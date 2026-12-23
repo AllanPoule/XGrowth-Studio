@@ -130,6 +130,10 @@ func (s *Studio) SaveAccount(a *Account) error {
 		}
 		a.WeeklyCap, a.AuthorURN = 0, ""
 	}
+	a.XAPITokenEnv = strings.TrimSpace(a.XAPITokenEnv)
+	if err := validateXAPITokenEnv(a.XAPITokenEnv); err != nil {
+		return err
+	}
 	if a.Timezone != "" {
 		if _, err := time.LoadLocation(a.Timezone); err != nil {
 			return fmt.Errorf("fuseau horaire %q inconnu", a.Timezone)

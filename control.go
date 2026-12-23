@@ -187,7 +187,7 @@ type LatePost struct {
 type ConnectionIssue struct {
 	Account  string     `json:"account"`
 	Backend  string     `json:"backend"`
-	State    string     `json:"state"` // expired | expiring | disconnected | missing
+	State    string     `json:"state"` // expired | expiring | disconnected | missing | invalid
 	ExpireAt *time.Time `json:"expiresAt,omitempty"`
 	DaysLeft *int       `json:"daysLeft,omitempty"`
 	Detail   string     `json:"detail"`
@@ -313,11 +313,10 @@ func (s *Studio) connectionIssues(d *Data, now time.Time) ([]ConnectionIssue, []
 				issues = append(issues, ConnectionIssue{Account: a.Name, Backend: a.Backend, State: "disconnected", Detail: "LinkedIn non connecté : connectez le compte"})
 			}
 		case !isLinkedIn(a) && a.Backend == "xapi":
-			env := a.XAPITokenEnv
-			if env == "" {
-				env = "X_USER_TOKEN"
-			}
-			if os.Getenv(env) == "" {
+			env, err := resolveXAPITokenEnv(a.XAPITokenEnv)
+			if err != nil {
+				issues = append(issues, ConnectionIssue{Account: a.Name, Backend: a.Backend, State: "invalid", Detail: err.Error()})
+			} else if os.Getenv(env) == "" {
 				issues = append(issues, ConnectionIssue{Account: a.Name, Backend: a.Backend, State: "missing", Detail: "la variable " + env + " (jeton X) est vide"})
 			} else {
 				unmon = append(unmon, a.Name) // présent, mais sans date d'expiration connue
