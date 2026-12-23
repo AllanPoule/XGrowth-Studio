@@ -11,8 +11,21 @@ dernière version.
   publication ni appel IA, et un post programmé reste programmé puis part une seule fois au retour du disque. La
   réservation d'un envoi n'est gardée que si elle est écrite, ce qui n'a pas pu être enregistré est réécrit sans
   rejouer l'opération, et la panne n'est signalée qu'à son début et à sa fin.
+- **Essais de l'IA** : après un échec ou une réponse incomplète, le tri, les actualités et la synthèse attendent
+  1, 2, 4, 8, 16 puis 32 min (60 au plus), par file et par compte. Un contenu n'est essayé que 5 fois quand l'IA répond
+  sans résultat utilisable ; une panne (réseau, délai, clé, quota, erreur serveur) ne compte pas dans ces 5 essais, et
+  le contenu reste essayé jusqu'à 24 fois sans réponse. Après un appel sans résultat, les contenus les moins récemment
+  essayés passent d'abord, en lots plus petits. L'essai est écrit avant l'appel : un redémarrage ne remet rien à zéro.
+  Une ligne de journal par essai. Les contenus restent visibles et les demandes faites à la main ne sont pas limitées.
+  Une réponse sans aucun brouillon est désormais une erreur, et une synthèse ne se déclenche plus sur des retours
+  « Ne pas apprendre ».
 
 ### Sécurité
+- **Limite d'essais de connexion** : chaque essai (connexion et installation) est compté avant la vérification du
+  mot de passe ou du code, donc des essais simultanés ne dépassent plus 8 en 15 minutes. La limite est désormais
+  par adresse : un tiers ne bloque plus le propriétaire depuis une autre adresse. `X-Forwarded-For` n'est lu que
+  depuis la boucle locale : derrière un proxy, celui-ci doit poser cet en-tête (voir `deploy/nginx-private.conf`).
+  Une connexion réussie, ou le bon code d'installation, efface le compteur.
 - **AgentX** : le sous-programme ne reçoit plus qu'une liste blanche de variables d'environnement (système, proxys,
   certificats, `XDG_*`, `LC_*`, `AGENTX_HOME`, `AGENTX_ACCOUNT`, `AGENTX_PROXY`, `AGENTX_UTLS`, `AGENTX_QID_*`). Un
   texte de post ou une recherche exactement égal à l'une de ses options (`--thread`, `--media`, etc.) est refusé.
