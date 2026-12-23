@@ -140,7 +140,7 @@ func TestAuthThrottle(t *testing.T) {
 			t.Fatal("une adresse bloquée ne doit ni passer ni prolonger son blocage")
 		}
 		g.clearAttempts(ipB)
-		if !g.reserve(ipB) || !g.reserve(ipA) {
+		if len(g.attempts[ipA]) != 4 || !g.reserve(ipB) || !g.reserve(ipA) {
 			t.Fatal("effacer une adresse la débloque, sans toucher aux autres")
 		}
 	})
