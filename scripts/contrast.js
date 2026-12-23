@@ -1,5 +1,6 @@
-// Calcul du ratio de contraste WCAG 2.x des couleurs de texte (>= 4,5:1)
-// et des contrôles/graphiques non textuels (>= 3,0:1) de web/brand.css.
+// Calcul du ratio de contraste WCAG 2.x des couleurs de texte (>= 4,5:1),
+// des contrôles/graphiques non textuels (>= 3,0:1) de web/brand.css,
+// et vérification qu'aucun conteneur de contenu n'abaisse l'opacité sous 1.
 // Usage : node scripts/contrast.js  (code de sortie 1 en cas d'échec)
 const fs = require("fs"), path = require("path");
 const css = fs.readFileSync(path.join(__dirname, "../web/brand.css"), "utf8");
@@ -34,6 +35,10 @@ for (const [t, b] of Object.entries(themes)) {
     cases.push(["texte", 4.5, "--warn", "--warnbg sur --" + base, solid("warn"), over(v("warnbg"), solid(base))]);
     cases.push(["texte", 4.5, "--bad", "--badbg sur --" + base, solid("bad"), over(v("badbg"), solid(base))]);
   }
+  for (const base of ["panel", "panel2"]) {
+    cases.push(["texte", 4.5, "--a2", "--" + base, solid("a2"), solid(base)]);
+    cases.push(["texte", 4.5, "--muted", "--okbg sur --" + base, solid("muted"), over(v("okbg"), solid(base))]);
+  }
   for (const base of ["bg", "bg2", "panel", "panel2"]) {
     cases.push(["texte", 4.5, "--faint", "--" + base, solid("faint"), solid(base)]);
     cases.push(["texte", 4.5, "--muted", "--" + base, solid("muted"), solid(base)]);
@@ -59,5 +64,54 @@ if (hardcodedStops.length) {
   console.log(`app.js | svg | stop-color codé en dur détecté (${hardcodedStops.join(", ")})  ÉCHEC`);
 } else {
   console.log("app.js | svg | aucun stop-color #c7f586/#75dec1 codé en dur | OK");
+}
+
+// Vérifie qu'aucun conteneur de contenu (.icard, .pcard, .card, .fb et variantes) n'applique opacity < 1.
+const CONTAINER_RE = /(?:^|\.)(?:icard|pcard|card|fb)(?:$|[-.:[])/;
+const isContentContainer = (sel) => {
+  const leaf = sel.trim().split(/[\s>+~]+/).pop() || "";
+  if (!leaf || /::?(?:before|after)\b/.test(leaf)) return false;
+  return CONTAINER_RE.test(leaf);
+};
+function collectRules(src, out = []) {
+  const clean = src.replace(/\/\*[\s\S]*?\*\//g, "");
+  let i = 0;
+  while (i < clean.length) {
+    const open = clean.indexOf("{", i);
+    if (open === -1) break;
+    const header = clean.slice(i, open).trim();
+    let depth = 1, j = open + 1;
+    while (j < clean.length && depth > 0) {
+      if (clean[j] === "{") depth++;
+      else if (clean[j] === "}") depth--;
+      j++;
+    }
+    const body = clean.slice(open + 1, j - 1);
+    if (/^@(?:-\w+-)?keyframes\b/i.test(header)) {
+      // ignorer les étapes d'animation
+    } else if (/^@/.test(header)) {
+      collectRules(body, out);
+    } else if (header) {
+      out.push({ selectors: header.split(",").map(s => s.trim()).filter(Boolean), body });
+    }
+    i = j;
+  }
+  return out;
+}
+for (const rel of ["web/app.css", "web/brand.css"]) {
+  const src = fs.readFileSync(path.join(__dirname, "..", rel), "utf8");
+  for (const { selectors, body } of collectRules(src)) {
+    for (const m of body.matchAll(/(?:^|;)\s*opacity\s*:\s*([0-9]*\.?[0-9]+)\s*(%?)/gi)) {
+      const val = parseFloat(m[1]) / (m[2] === "%" ? 100 : 1);
+      if (val < 1) {
+        for (const sel of selectors) {
+          if (isContentContainer(sel)) {
+            fail = 1;
+            console.log(`${rel} | ${sel} | opacity:${m[1]}${m[2]} | ÉCHEC (opacité conteneur < 1)`);
+          }
+        }
+      }
+    }
+  }
 }
 process.exit(fail);
