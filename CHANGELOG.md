@@ -13,6 +13,11 @@ dernière version.
   rejouer l'opération, et la panne n'est signalée qu'à son début et à sa fin.
 
 ### Sécurité
+- **Limite d'essais de connexion** : chaque essai (connexion et installation) est compté avant la vérification du
+  mot de passe ou du code, donc des essais simultanés ne dépassent plus 8 en 15 minutes. La limite est désormais
+  par adresse : un tiers ne bloque plus le propriétaire depuis une autre adresse. `X-Forwarded-For` n'est lu que
+  depuis la boucle locale : derrière un proxy, celui-ci doit poser cet en-tête (voir `deploy/nginx-private.conf`).
+  Une connexion réussie, ou le bon code d'installation, efface le compteur.
 - **AgentX** : le sous-programme ne reçoit plus qu'une liste blanche de variables d'environnement (système, proxys,
   certificats, `XDG_*`, `LC_*`, `AGENTX_HOME`, `AGENTX_ACCOUNT`, `AGENTX_PROXY`, `AGENTX_UTLS`, `AGENTX_QID_*`). Un
   texte de post ou une recherche exactement égal à l'une de ses options (`--thread`, `--media`, etc.) est refusé.
