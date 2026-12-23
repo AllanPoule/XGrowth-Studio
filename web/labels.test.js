@@ -86,3 +86,23 @@ test("WCAG 2.5.8 : cibles tactiles minimales de 24x24px dans web/app.css", () =>
   assert.match(appCss, /\.toggle \.sw\{[^}]*height:24px/);
   assert.match(appCss, /\.head\s*>\s*a\{[^}]*min-width:24px[^}]*min-height:24px/);
 });
+
+test("WCAG 2.2 mobile nav, scroll-padding et défilement de .side", () => {
+  const appCss = fs.readFileSync("web/app.css", "utf8");
+  const brandCss = fs.readFileSync("web/brand.css", "utf8");
+  const appJs = fs.readFileSync("web/app.js", "utf8");
+  for (const css of [appCss, brandCss]) {
+    assert.match(css, /\.side\s*\{[^}]*overflow-y:\s*auto/);
+    assert.match(css, /\.side\s*\{[^}]*overscroll-behavior:\s*contain/);
+    assert.match(css, /@media\s*\(max-width:\s*900px\)\s*\{[\s\S]*--mtop-h:/);
+    assert.match(css, /@media\s*\(max-width:\s*900px\)\s*\{[\s\S]*--mnav-h:/);
+    assert.match(css, /@media\s*\(max-width:\s*900px\)\s*\{[\s\S]*html\s*\{[^}]*scroll-padding-top:/);
+    assert.match(css, /@media\s*\(max-width:\s*900px\)\s*\{[\s\S]*html\s*\{[^}]*scroll-padding-bottom:/);
+    assert.match(css, /\.mnav a,\s*\.mnav \.mnav-more\s*\{[^}]*font-size:\s*11px/);
+  }
+  assert.match(appJs, /const MOBILE_PRIMARY = \["home", "queue", "compose", "calendar"\];/);
+  assert.match(appJs, /id="mnav-more-btn"[^>]*aria-expanded=/);
+  assert.match(appJs, /aria-controls="mnav-menu"/);
+  assert.match(appJs, /id="mnav-menu"/);
+  assert.match(appJs, /e\.key === "Escape" && mobileMenuOpen/);
+});

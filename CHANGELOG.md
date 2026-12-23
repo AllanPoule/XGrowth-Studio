@@ -6,6 +6,12 @@ dernière version.
 
 ## Non publié
 
+### Fiabilité
+- **Panne d'écriture** : chaque passage du planificateur commence par une écriture à vide ; tant qu'elle échoue, ni
+  publication ni appel IA, et un post programmé reste programmé puis part une seule fois au retour du disque. La
+  réservation d'un envoi n'est gardée que si elle est écrite, ce qui n'a pas pu être enregistré est réécrit sans
+  rejouer l'opération, et la panne n'est signalée qu'à son début et à sa fin.
+
 ### Sécurité
 - **Isolation des CLI d'IA (Codex, Gemini, Claude Code)** : Codex reçoit un `CODEX_HOME` temporaire avec un
   `config.toml` sans shell, sans MCP (et les mêmes réglages en `-c`), `web_search` désactivé, sandbox lecture seule,

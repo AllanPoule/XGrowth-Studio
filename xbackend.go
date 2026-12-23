@@ -18,6 +18,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -97,6 +98,30 @@ type XBackend interface {
 	Tweet(ctx context.Context, id string) (*Tweet, error)
 }
 
+const defaultXAPITokenEnv = "X_USER_TOKEN"
+
+// xapiTokenEnvRe restreint les variables d'environnement lisibles par le
+// backend xapi à un préfixe dédié aux jetons X (majuscules, chiffres, _).
+var xapiTokenEnvRe = regexp.MustCompile(`^(X_USER_TOKEN(_[A-Z0-9_]+)?|X_TOKEN_[A-Z0-9_]+)$`)
+
+func validateXAPITokenEnv(name string) error {
+	if name == "" || xapiTokenEnvRe.MatchString(name) {
+		return nil
+	}
+	return fmt.Errorf("variable du jeton API X %q refusée : utilisez X_USER_TOKEN, X_USER_TOKEN_<NOM> ou X_TOKEN_<NOM> (majuscules, chiffres, _)", name)
+}
+
+func resolveXAPITokenEnv(name string) (string, error) {
+	env := strings.TrimSpace(name)
+	if err := validateXAPITokenEnv(env); err != nil {
+		return "", err
+	}
+	if env == "" {
+		return defaultXAPITokenEnv, nil
+	}
+	return env, nil
+}
+
 func BackendFor(a *Account) (XBackend, error) {
 	if isLinkedIn(a) {
 		switch a.Backend {
@@ -113,9 +138,9 @@ func BackendFor(a *Account) (XBackend, error) {
 	case "agentx":
 		return &agentxBackend{bin: agentxBin(), account: a.AgentxAccount}, nil
 	case "xapi":
-		env := a.XAPITokenEnv
-		if env == "" {
-			env = "X_USER_TOKEN"
+		env, err := resolveXAPITokenEnv(a.XAPITokenEnv)
+		if err != nil {
+			return nil, fmt.Errorf("compte %s : %w", a.Name, err)
 		}
 		tok := os.Getenv(env)
 		if tok == "" {
