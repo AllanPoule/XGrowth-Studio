@@ -367,7 +367,9 @@ func TestWeeklySynthesisInTick(t *testing.T) {
 // en place ne bougent pas.
 func TestLegacyRulesAutoAcceptIgnored(t *testing.T) {
 	dir := t.TempDir()
-	legacy := `{"version":3,"settings":{"aiProvider":"claude-code","rulesAutoAccept":true},
+	// sans minGapMinutes ni maxItemsPerRun, tous les réglages du fichier
+	// seraient remplacés par ceux par défaut et le test ne prouverait rien
+	legacy := `{"version":3,"settings":{"aiProvider":"claude-code","minGapMinutes":77,"maxItemsPerRun":40,"rulesAutoAccept":true},
 "accounts":[{"name":"main","handle":"moi","backend":"dryrun","timezone":"UTC","slots":["09:00"],"dailyLimit":3,"watch":[]}],
 "posts":[],"items":[],"log":[],"auth":{},
 "learnings":[{"id":"l_a","account":"main","text":"trop long","createdAt":"2026-11-01T08:00:00Z"},
@@ -380,6 +382,9 @@ func TestLegacyRulesAutoAcceptIgnored(t *testing.T) {
 	store, err := OpenStore(dir)
 	if err != nil {
 		t.Fatalf("un ancien réglage à vrai doit se charger : %v", err)
+	}
+	if got := store.Snapshot().Settings.MinGapMinutes; got != 77 {
+		t.Fatalf("réglages du fichier non lus : minGapMinutes %d", got)
 	}
 	ai := &fakeAI{}
 	st := NewStudio(store)
