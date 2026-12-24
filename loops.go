@@ -40,7 +40,13 @@ type guardedAI struct {
 	timeout time.Duration
 }
 
+// JSON est le passage de tous les appels IA du studio : aucune erreur n'en sort
+// avec le texte du fournisseur (aierror.go).
 func (g guardedAI) JSON(ctx context.Context, system, user string, schema map[string]any, out any) error {
+	return safeAIError(g.call(ctx, system, user, schema, out))
+}
+
+func (g guardedAI) call(ctx context.Context, system, user string, schema map[string]any, out any) error {
 	if v, _ := ctx.Value(schedCtxKey{}).(bool); !v {
 		return g.AI.JSON(ctx, system, user, schema, out)
 	}
