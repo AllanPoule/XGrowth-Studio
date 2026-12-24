@@ -191,7 +191,11 @@ func extractJSON(s string) string {
 
 func decodeInto(raw []byte, out any, who string) error {
 	if err := json.Unmarshal(raw, out); err != nil {
-		return fmt.Errorf("réponse de %s illisible : %w", who, err)
+		e := fmt.Errorf("réponse de %s illisible : %w", who, err)
+		if len(bytes.TrimSpace(raw)) == 0 {
+			return e // rien reçu : sans réponse
+		}
+		return answered(e)
 	}
 	return nil
 }
@@ -201,6 +205,9 @@ func decodeInto(raw []byte, out any, who string) error {
 type claudeCodeAI struct{ model string }
 
 func (c *claudeCodeAI) JSON(ctx context.Context, system, user string, schema map[string]any, out any) error {
+	if err := validateModel(c.model); err != nil {
+		return err
+	}
 	stdout, stderr, err := runCLI(ctx, "claude", claudeArgs(system, c.model, schema), user,
 		buildCLIEnv(os.Environ(), "claude-code", nil))
 	var res struct {
@@ -218,6 +225,10 @@ func (c *claudeCodeAI) JSON(ctx context.Context, system, user string, schema map
 	if res.IsError {
 		return fmt.Errorf("Claude Code : %s", firstNonEmpty(res.Result, res.Subtype, lastLines(stderr, 3)))
 	}
+	// CLI en échec sans is_error : on ne sait pas si l'IA a répondu.
+	if err != nil {
+		return fmt.Errorf("Claude Code : %v %s", err, lastLines(stderr, 3))
+	}
 	if len(res.StructuredOutput) > 0 && string(res.StructuredOutput) != "null" {
 		return decodeInto(res.StructuredOutput, out, "Claude Code")
 	}
@@ -229,6 +240,9 @@ func (c *claudeCodeAI) JSON(ctx context.Context, system, user string, schema map
 type codexAI struct{ model string }
 
 func (c *codexAI) JSON(ctx context.Context, system, user string, schema map[string]any, out any) error {
+	if err := validateModel(c.model); err != nil {
+		return err
+	}
 	tmp, err := os.MkdirTemp("", "xgrowth-codex-")
 	if err != nil {
 		return err
@@ -292,6 +306,9 @@ func codexError(stderr []byte, err error) string {
 type geminiAI struct{ model string }
 
 func (g *geminiAI) JSON(ctx context.Context, system, user string, schema map[string]any, out any) error {
+	if err := validateModel(g.model); err != nil {
+		return err
+	}
 	sch, _ := json.MarshalIndent(schema, "", " ")
 	prompt := system + "\n\nRéponds UNIQUEMENT avec un objet JSON conforme à ce schéma, sans texte autour :\n" + string(sch) + "\n\n---\n\n" + user
 	tmp, err := os.MkdirTemp("", "xgrowth-gemini-")

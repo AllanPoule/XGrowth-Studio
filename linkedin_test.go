@@ -391,7 +391,7 @@ func TestLinkedInTickMakesNoXCalls(t *testing.T) {
 		return nil
 	})
 	acc := &Account{Name: "pro", Platform: "linkedin", Line: "perso", Backend: "manual", Timezone: "UTC", AutoTriage: true, AutoDraft: true,
-		Slots: []string{"09:00"}, Sources: SourceSettings{News: true, Changelog: "http://127.0.0.1:1/changelog", GitHubUser: "personne"}}
+		Slots: []string{"09:00"}, Sources: SourceSettings{News: true, Changelog: "https://changelog.example.com/changelog", GitHubUser: "personne"}}
 	if err := e.st.SaveAccount(acc); err != nil {
 		t.Fatal(err)
 	}
