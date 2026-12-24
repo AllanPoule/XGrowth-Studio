@@ -6,6 +6,20 @@ dernière version.
 
 ## Non publié
 
+### Accessibilité
+- **Messages** : chaque message a un bouton Fermer, et Échap ferme le dernier (le menu mobile d'abord, s'il est ouvert).
+  Les erreurs restent affichées jusqu'à leur fermeture, trois au plus, et un message identique n'est plus empilé.
+- **Focus gardé pendant une action** : le bouton utilisé garde le focus et son nom pendant l'attente et après. Supprimer
+  un type de post ou une douleur place le focus sur la ligne voisine.
+- **Assistant** : une étape ne part qu'une fois, même avec plusieurs appuis (le compte et les cibles de veille pouvaient
+  être envoyés en double), et le titre reçoit le focus à chaque changement d'étape.
+- **Graphiques et icônes** : les graphiques ont une description, les icônes décoratives sont ignorées par les lecteurs
+  d'écran, et les symboles ♥, ↻ et 👁 ont un nom.
+- **Vues inconnues** : un post sans mesure de vues n'entre plus dans la courbe de l'accueil, et sa carte affiche
+  « indisponible » au lieu de 0. La courbe compare le dernier post au précédent, sans annoncer de tendance.
+- **Contrastes** : bords des champs et des boutons, interrupteurs, courbes et zone de dépôt d'image à 3:1 au moins, en
+  clair et en sombre (`node scripts/contrast.js`).
+
 ### Fiabilité
 - **Échecs de l'IA à l'écran** : un tri, une actualité, une analyse, une campagne ou une idée qui échoue s'affiche en
   erreur, sans coche verte, et un résultat partiel dit ce qui a réussi et ce qui a échoué. Le texte du fournisseur
