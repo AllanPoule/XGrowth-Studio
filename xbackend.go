@@ -287,7 +287,7 @@ func (b *agentxBackend) runEnv(ctx context.Context, out any, env []string, args 
 	var exitErr *exec.ExitError
 	ran := ctx.Err() != nil || errors.As(runErr, &exitErr) || runErr == nil
 	if errors.Is(runErr, exec.ErrNotFound) {
-		return fmt.Errorf("binaire agentx introuvable (%s) : compilez github.com/DezXBT/AgentX ou définissez AGENTX_BIN", b.bin)
+		return ownError{fmt.Errorf("binaire agentx introuvable (%s) : compilez github.com/DezXBT/AgentX ou définissez AGENTX_BIN", b.bin)}
 	}
 	var resp agentxEnvelope
 	if err := json.Unmarshal(bytes.TrimSpace(stdout.Bytes()), &resp); err != nil {
@@ -304,7 +304,7 @@ func (b *agentxBackend) runEnv(ctx context.Context, out any, env []string, args 
 	}
 	if !resp.OK {
 		if resp.Error != nil {
-			return fmt.Errorf("agentx %s : %s (%s)", sub, resp.Error.Message, resp.Error.Code)
+			return &agentxError{sub, resp.Error.Message, resp.Error.Code}
 		}
 		return fmt.Errorf("agentx %s : échec", sub)
 	}

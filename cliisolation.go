@@ -33,8 +33,8 @@ func validateModel(model string) error {
 		return nil
 	}
 	if !modelNameRe.MatchString(model) {
-		return fmt.Errorf("nom de modèle %.80q invalide : videz le champ Modèle pour reprendre le modèle par défaut "+
-			"(en ligne de commande : « settings --model= », ou « account set <nom> --ai-model= » pour un compte)", model)
+		return ownError{fmt.Errorf("nom de modèle %.80q invalide : videz le champ Modèle pour reprendre le modèle par défaut "+
+			"(en ligne de commande : « settings --model= », ou « account set <nom> --ai-model= » pour un compte)", model)}
 	}
 	return nil
 }

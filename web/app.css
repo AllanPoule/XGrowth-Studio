@@ -134,6 +134,8 @@ label.chip input[type=checkbox]{width:auto;margin:0;padding:0;accent-color:var(-
 .tw-target .who{font-weight:650;color:var(--muted);font-size:12px;margin-bottom:2px}
 .tw-actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:12px;padding-top:12px;border-top:1px solid var(--line)}
 .tw-err{margin-top:8px;font-size:13px;color:var(--bad);background:var(--badbg);padding:8px 10px;border-radius:10px}
+.ai-stopped{display:flex;gap:8px;align-items:flex-start;margin:8px 0 0;font-size:13px;color:var(--ink2);background:var(--warnbg);border:1px solid var(--warn);padding:8px 10px;border-radius:10px}
+.ai-stopped svg{width:16px;height:16px;flex:none;margin-top:2px;color:var(--warn)}
 .ring{width:26px;height:26px;flex:none}
 .ring .bgc{stroke:var(--line2)}
 .ring .fg{stroke:var(--a2);transition:stroke-dashoffset .2s,stroke .2s}

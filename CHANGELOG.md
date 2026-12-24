@@ -7,6 +7,21 @@ dernière version.
 ## Non publié
 
 ### Fiabilité
+- **Échecs de l'IA à l'écran** : un tri, une actualité, une analyse, une campagne ou une idée qui échoue s'affiche en
+  erreur, sans coche verte, et un résultat partiel dit ce qui a réussi et ce qui a échoué. Le texte du fournisseur
+  d'IA est remplacé partout (écran, API, CLI, journal) par une phrase fixe, qui dit la cause quand elle est reconnue
+  (connexion, droits, quota ou dépense, trop de demandes, service indisponible, modèle introuvable, commande non
+  installée, délai dépassé). La veille X, la recherche des campagnes, « Répondre », « Citer » et le relevé des sources
+  signalent aussi leurs échecs avec un code et sans le message brut ; les anciennes lignes du journal ne sont pas
+  réécrites.
+- **Synthétiser maintenant** : une synthèse sans nouvelle règle affiche son bilan au lieu d'une erreur.
+- **Essais automatiques arrêtés** : un contenu, une actualité ou un retour que l'automatisme n'essaie plus le dit à
+  l'écran, avec la façon de le reprendre à la main, et le journal écrit une seule ligne à l'arrêt.
+- **Un post fautif ne bloque plus sa source** : après deux réponses inutilisables ou six essais sans réponse (environ
+  une demi-heure de panne) sur le fil entier, les actualités d'une source sont essayées par morceaux, puis post par
+  post. Un fil ainsi découpé peut donner plusieurs brouillons, dans la limite du
+  jour. Après un tri, la rédaction automatique s'arrête au bout de deux échecs d'affilée, au lieu d'un appel par
+  contenu gardé.
 - **Panne d'écriture** : chaque passage du planificateur commence par une écriture à vide ; tant qu'elle échoue, ni
   publication ni appel IA, et un post programmé reste programmé puis part une seule fois au retour du disque. La
   réservation d'un envoi n'est gardée que si elle est écrite, ce qui n'a pas pu être enregistré est réécrit sans
