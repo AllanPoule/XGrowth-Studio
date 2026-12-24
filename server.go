@@ -111,6 +111,7 @@ func buildHandler(st *Studio, opt ServeOptions) http.Handler {
 		reply(w, map[string]any{
 			"accounts": orEmpty(d.Accounts), "posts": orEmpty(d.Posts), "items": orEmpty(items), "settings": d.Settings,
 			"learnings": orEmpty(d.Learnings), "rules": orEmpty(sortedRules(d.RuleProposals)), "rulesReview": ComputeRulesReview(d, st.now()), "typeMix": mix, "perf": perf, "ideas": orEmpty(d.Ideas),
+			"aiStopped":          d.aiStopped(st.sourceStatesSnapshot(), st.now()),
 			"feedbackCategories": FeedbackCategories, "mediaLimits": mediaLimitsByAccount(d),
 			"campaigns": orEmpty(d.Campaigns), "candidates": orEmpty(sortedCandidates(d.Candidates, 300)), "campaignStats": campaignStats(d, time.Now()),
 			"commentsDefault": DefaultCommentsPrompt,
@@ -184,6 +185,11 @@ func buildHandler(st *Studio, opt ServeOptions) http.Handler {
 				return nil, err
 			}
 			cfg.AIProvider, cfg.Model = p, s(b, "model")
+		} else if _, ok := b["model"]; ok {
+			cfg.Model = s(b, "model")
+		}
+		if err := validateModel(cfg.Model); err != nil {
+			return nil, err
 		}
 		return TestAI(r.Context(), cfg), nil
 	})
@@ -192,8 +198,12 @@ func buildHandler(st *Studio, opt ServeOptions) http.Handler {
 		if err := providerOK(p); err != nil {
 			return nil, err
 		}
+		m := s(b, "model")
 		return nil, st.store.Update(func(d *Data) error {
-			d.Settings.AIProvider, d.Settings.Model = p, s(b, "model")
+			if err := normalizeModel(&m, d.Settings.Model); err != nil {
+				return err
+			}
+			d.Settings.AIProvider, d.Settings.Model = p, m
 			if e := s(b, "effort"); e != "" {
 				d.Settings.Effort = e
 			}
@@ -511,6 +521,9 @@ func buildHandler(st *Studio, opt ServeOptions) http.Handler {
 			}
 			cur.Onboarded, cur.LastSynthesisAt = d.Settings.Onboarded, d.Settings.LastSynthesisAt
 			cur.LastPerfAnalysisAt, cur.PerfState = d.Settings.LastPerfAnalysisAt, d.Settings.PerfState
+			if err := normalizeModel(&cur.Model, d.Settings.Model); err != nil {
+				return err
+			}
 			if err := NormalizeSettings(&cur); err != nil {
 				return err
 			}

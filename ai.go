@@ -38,6 +38,9 @@ func NewClaudeAI(model, effort string) *claudeAI {
 }
 
 func (c *claudeAI) JSON(ctx context.Context, system, user string, schema map[string]any, out any) error {
+	if err := validateModel(c.model); err != nil {
+		return err
+	}
 	resp, err := c.client.Beta.Messages.New(ctx, anthropic.BetaMessageNewParams{
 		Model:     anthropic.Model(c.model),
 		MaxTokens: 16000,
@@ -54,7 +57,8 @@ func (c *claudeAI) JSON(ctx context.Context, system, user string, schema map[str
 	if err != nil {
 		var apiErr *anthropic.Error
 		if errors.As(err, &apiErr) {
-			e := fmt.Errorf("API Claude : HTTP %d : %s", apiErr.StatusCode, apiErr.Error())
+			e := aiFailure{fmt.Errorf("API Claude : HTTP %d : %s", apiErr.StatusCode, apiErr.Error()),
+				aiAdvice(apiErr.StatusCode, string(apiErr.Type()), string(apiErr.ErrorCode()))}
 			// 413 : le contenu lui-même est refusé. Pas le 400 : un plafond de
 			// dépense le renvoie aussi, avec le même type d'erreur et sans code
 			// documenté pour le distinguer. Dans le doute, sans réponse.
