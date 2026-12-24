@@ -48,7 +48,8 @@ dernière version.
   `ai-test --model` sans `--provider`, et le même essai par l'API, testent désormais le modèle donné au lieu de
   l'ignorer. **À vérifier avant mise à jour** : le modèle des réglages et celui de chaque compte. Un nom qui commence par
   un tiret, ou qui contient une espace, un accent ou un autre caractère, arrête les appels IA concernés avec un message
-  clair. Pour reprendre le modèle par défaut, vider le champ Modèle, ou lancer `xgrowth settings --model=` (réglages
+  clair pour une action faite à la main ; pour les tâches automatiques, le journal indique seulement un échec de l'appel
+  IA. Pour reprendre le modèle par défaut, vider le champ Modèle, ou lancer `xgrowth settings --model=` (réglages
   communs) ou `xgrowth account set <nom> --ai-model=` (compte).
 - **Isolation des CLI d'IA (Codex, Gemini, Claude Code)** : Codex reçoit un `CODEX_HOME` temporaire avec un
   `config.toml` sans shell, sans MCP (et les mêmes réglages en `-c`), `web_search` désactivé, sandbox lecture seule,
