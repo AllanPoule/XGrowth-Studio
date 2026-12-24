@@ -21,8 +21,15 @@ func TestMain(m *testing.M) {
 	if log := os.Getenv(fauxAgentxLog); log != "" {
 		os.Exit(runFauxAgentx(log, os.Args[1:]))
 	}
+	if os.Getenv(runMainEnv) != "" {
+		main()
+		os.Exit(0)
+	}
 	os.Exit(m.Run())
 }
+
+// runMainEnv : le binaire de test relancé se comporte comme xgrowth (startMain).
+const runMainEnv = "XGROWTH_TEST_RUN_MAIN"
 
 // agentxCall : ce qu'AgentX aurait compris d'un appel.
 type agentxCall struct {

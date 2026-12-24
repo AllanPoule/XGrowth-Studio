@@ -23,6 +23,15 @@ dernière version.
   « Ne pas apprendre ».
 
 ### Sécurité
+- **Source « Changelog du produit »** : une URL doit mener à une adresse publique, redirections comprises, et un fichier
+  local n'est lu que dans le dossier donné par `--changelog-dir` ou `XGROWTH_CHANGELOG_DIR` (aucun par défaut). La source
+  est contrôlée quand elle change et à chaque relevé ; une ancienne source refusée n'empêche pas d'enregistrer les autres
+  réglages du compte. Un dossier absent ou refusé donne un avertissement au démarrage, sans arrêter le studio. Les
+  messages d'erreur ne montrent ni chemin, ni adresse, ni paramètres d'URL, et une panne qui dure n'écrit qu'une ligne de
+  journal. **À vérifier avant mise à jour** : le champ « Changelog du produit » de chaque compte. Un chemin local demande
+  désormais ce dossier (dans le service et dans le terminal de la CLI) ; une adresse locale ou privée (dont NetBird et
+  Tailscale, `100.64.0.0/10`) et une URL avec identifiants sont refusées ; `HTTP_PROXY` et `HTTPS_PROXY` ne servent plus
+  à ce relevé. Voir le README, section « Sources ».
 - **Limite d'essais de connexion** : chaque essai (connexion et installation) est compté avant la vérification du
   mot de passe ou du code, donc des essais simultanés ne dépassent plus 8 en 15 minutes. La limite est désormais
   par adresse : un tiers ne bloque plus le propriétaire depuis une autre adresse. `X-Forwarded-For` n'est lu que
