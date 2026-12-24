@@ -85,7 +85,7 @@ func TestPoisonTriageItem(t *testing.T) {
 		count, lost int
 	}{
 		"sans réponse": {errDown, 0, aiMaxLost},
-		"refusé (400)": {answered(errDown), aiMaxTries, 0},
+		"refusé (413)": {answered(errDown), aiMaxTries, 0},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -227,7 +227,8 @@ func TestAIErrorFamilies(t *testing.T) {
 		{"illisible", claudeMsg("end_turn", `{"text": `), 200, true},
 		{"refus", claudeMsg("refusal", ""), 200, true},
 		{"tronquée", claudeMsg("max_tokens", `{"text":`), 200, true},
-		{"HTTP 400", apiErr, 400, true},
+		// un plafond de dépense répond aussi en 400 : dans le doute, sans réponse
+		{"HTTP 400", apiErr, 400, false},
 		{"HTTP 413", apiErr, 413, true},
 		{"HTTP 401", apiErr, 401, false},
 		{"HTTP 403", apiErr, 403, false},
@@ -253,6 +254,8 @@ func TestAIErrorFamilies(t *testing.T) {
 		{"erreur signalée", `echo '{"is_error":true,"result":"API Error: 529"}'; exit 1`, false},
 		{"sortie sans réponse", `echo '{}'; exit 1`, false},
 		{"réponse vide", `echo '{"result":""}'`, false},
+		{"échec avec un texte", `echo '{"result":"pas du JSON"}'; exit 1`, false},
+		{"échec avec une réponse", `echo '{"structured_output":{"text":"t","rationale":"r"}}'; exit 1`, false},
 	}
 	for _, c := range cli {
 		t.Run("CLI "+c.name, func(t *testing.T) {
