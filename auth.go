@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
@@ -30,6 +31,10 @@ const (
 	pbkdf2Iterations = 600_000
 	sessionCookie    = "xg_session"
 	sessionTTL       = 30 * 24 * time.Hour
+
+	throttleWindow = 15 * time.Minute
+	throttleLimit  = 8
+	throttleMaxIPs = 1024
 )
 
 func randomToken(n int) string {
@@ -111,7 +116,7 @@ type authGate struct {
 	disable bool
 
 	mu       sync.Mutex
-	failures []time.Time
+	attempts map[string][]time.Time // par adresse, dans l'ordre chronologique
 }
 
 func (g *authGate) checkPassword(pw string) bool {
@@ -125,25 +130,72 @@ func (g *authGate) checkPassword(pw string) bool {
 	return err == nil && subtle.ConstantTimeCompare([]byte(h), []byte(a.PasswordHash)) == 1
 }
 
-// throttled limite les essais : 8 échecs en 15 minutes bloquent la connexion.
-func (g *authGate) throttled() bool {
+// reserve compte un essai pour cette adresse avant toute vérification du secret :
+// 8 essais en 15 minutes, puis refus. Contrôle et ajout se font sous le même
+// verrou, pour que des essais simultanés ne passent pas la limite. Une réussite
+// efface le compteur.
+func (g *authGate) reserve(ip string) bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	cut := time.Now().Add(-15 * time.Minute)
-	kept := g.failures[:0]
-	for _, t := range g.failures {
+	now := time.Now()
+	cut := now.Add(-throttleWindow)
+	kept := g.pruneLocked(ip, cut)
+	if len(kept) >= throttleLimit {
+		return false
+	}
+	if g.attempts == nil {
+		g.attempts = make(map[string][]time.Time)
+	}
+	if len(kept) == 0 && len(g.attempts) >= throttleMaxIPs {
+		g.evictLocked(cut)
+	}
+	g.attempts[ip] = append(kept, now)
+	return true
+}
+
+// pruneLocked retire les essais expirés d'une adresse, et la clé si elle est vide.
+func (g *authGate) pruneLocked(ip string, cut time.Time) []time.Time {
+	var kept []time.Time
+	for _, t := range g.attempts[ip] {
 		if t.After(cut) {
 			kept = append(kept, t)
 		}
 	}
-	g.failures = kept
-	return len(g.failures) >= 8
+	if len(kept) == 0 {
+		delete(g.attempts, ip)
+		return nil
+	}
+	g.attempts[ip] = kept
+	return kept
 }
 
-func (g *authGate) fail() {
+// evictLocked libère de la place : les adresses expirées d'abord, sinon celle
+// dont le dernier essai est le plus ancien.
+func (g *authGate) evictLocked(cut time.Time) {
+	for ip := range g.attempts {
+		g.pruneLocked(ip, cut)
+	}
+	if len(g.attempts) < throttleMaxIPs {
+		return
+	}
+	var oldestIP string
+	var oldest time.Time
+	for ip, list := range g.attempts {
+		if last := list[len(list)-1]; oldestIP == "" || last.Before(oldest) {
+			oldestIP, oldest = ip, last
+		}
+	}
+	delete(g.attempts, oldestIP)
+}
+
+func (g *authGate) clearAttempts(ip string) {
 	g.mu.Lock()
-	g.failures = append(g.failures, time.Now())
-	g.mu.Unlock()
+	defer g.mu.Unlock()
+	delete(g.attempts, ip)
+}
+
+// fail ralentit la réponse à un essai refusé ; l'essai est déjà compté.
+func (g *authGate) fail() {
 	time.Sleep(700 * time.Millisecond)
 }
 
@@ -176,6 +228,39 @@ func fromLoopback(r *http.Request) bool {
 	host, _, _ := net.SplitHostPort(r.RemoteAddr)
 	ip := net.ParseIP(host)
 	return ip != nil && ip.IsLoopback()
+}
+
+func parseNormalizedIP(raw string) (string, bool) {
+	addr, err := netip.ParseAddr(strings.TrimSpace(raw))
+	if err != nil {
+		return "", false
+	}
+	return addr.WithZone("").Unmap().String(), true
+}
+
+// clientIP identifie le client pour la limite d'essais. X-Forwarded-For n'est lu
+// que s'il vient d'un proxy sur la boucle locale, et seule sa dernière entrée
+// compte : les précédentes sont fournies par le client.
+func clientIP(r *http.Request) string {
+	if fromLoopback(r) {
+		parts := strings.Split(strings.Join(r.Header.Values("X-Forwarded-For"), ","), ",")
+		for i := len(parts) - 1; i >= 0; i-- {
+			if part := strings.TrimSpace(parts[i]); part != "" {
+				if ip, ok := parseNormalizedIP(part); ok {
+					return ip
+				}
+				break
+			}
+		}
+	}
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		host = r.RemoteAddr
+	}
+	if ip, ok := parseNormalizedIP(host); ok {
+		return ip
+	}
+	return "unknown"
 }
 
 func (g *authGate) authenticated(r *http.Request) bool {
@@ -217,7 +302,8 @@ func (g *authGate) routes(mux *http.ServeMux, decode func(http.ResponseWriter, *
 			reply(w, nil, errors.New("le mot de passe existe déjà"))
 			return
 		}
-		if g.throttled() {
+		ip := clientIP(r)
+		if !g.reserve(ip) {
 			reply(w, nil, errors.New("trop d'essais, réessayez dans 15 minutes"))
 			return
 		}
@@ -229,6 +315,9 @@ func (g *authGate) routes(mux *http.ServeMux, decode func(http.ResponseWriter, *
 			reply(w, nil, errors.New("code d'installation incorrect"))
 			return
 		}
+		// Le bon code prouve l'accès au serveur : un mot de passe refusé ensuite
+		// ne doit pas rapprocher le propriétaire du blocage.
+		g.clearAttempts(ip)
 		pw, _ := b["password"].(string)
 		if err := SetPassword(g.store, pw); err != nil {
 			reply(w, nil, err)
@@ -241,7 +330,8 @@ func (g *authGate) routes(mux *http.ServeMux, decode func(http.ResponseWriter, *
 		if !ok {
 			return
 		}
-		if g.throttled() {
+		ip := clientIP(r)
+		if !g.reserve(ip) {
 			reply(w, nil, errors.New("trop d'essais, réessayez dans 15 minutes"))
 			return
 		}
@@ -251,9 +341,14 @@ func (g *authGate) routes(mux *http.ServeMux, decode func(http.ResponseWriter, *
 			reply(w, nil, errors.New("mot de passe incorrect"))
 			return
 		}
+		g.clearAttempts(ip)
 		reply(w, map[string]bool{"ok": true}, g.newSession(w, r))
 	})
 	mux.HandleFunc("POST /api/auth/logout", func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-XGrowth") != "1" {
+			http.Error(w, "en-tête X-XGrowth manquant", http.StatusForbidden)
+			return
+		}
 		if c, err := r.Cookie(sessionCookie); err == nil {
 			h := sha(c.Value)
 			_ = g.store.Update(func(d *Data) error {
@@ -267,7 +362,8 @@ func (g *authGate) routes(mux *http.ServeMux, decode func(http.ResponseWriter, *
 				return nil
 			})
 		}
-		http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: "", Path: "/", MaxAge: -1, HttpOnly: true})
+		http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: "", Path: "/", MaxAge: -1, HttpOnly: true,
+			Secure: isHTTPS(r), SameSite: http.SameSiteStrictMode})
 		reply(w, map[string]bool{"ok": true}, nil)
 	})
 }
