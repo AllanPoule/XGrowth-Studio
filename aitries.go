@@ -87,6 +87,47 @@ func (d *Data) aiExhausted(kind, id string) bool {
 	return t.Count >= aiMaxTries || t.Lost >= aiMaxLost
 }
 
+// aiStopped : contenus que l'automatisme n'essaie plus, par traitement. Déduit
+// des compteurs, rien n'est enregistré. Un contenu traité ou écarté depuis n'y
+// est plus.
+func (d *Data) aiStopped() map[string][]string {
+	out := map[string][]string{aiTriage: {}, aiNews: {}, aiSynthesis: {}}
+	add := func(kind, id string) {
+		if d.aiExhausted(kind, id) {
+			out[kind] = append(out[kind], id)
+		}
+	}
+	for _, it := range d.Items {
+		if it.Status != ItemPending {
+			continue
+		}
+		if it.TriagedAt == nil {
+			add(aiTriage, it.ID)
+		}
+		add(aiNews, it.ID)
+	}
+	for _, l := range d.Learnings {
+		if l.SynthesizedAt == nil && !l.Ignored {
+			add(aiSynthesis, l.ID)
+		}
+	}
+	return out
+}
+
+// aiLogStopped écrit, après un essai, la ligne unique de l'arrêt : les contenus
+// essayés étaient tous dus avant lui, ceux qui sont épuisés viennent de l'être.
+func (d *Data) aiLogStopped(kind, what string, ids []string) {
+	n := 0
+	for _, id := range ids {
+		if d.aiExhausted(kind, id) {
+			n++
+		}
+	}
+	if n > 0 {
+		d.AddLog("warn", "Essais automatiques arrêtés pour %d contenu(s) (%s), à reprendre à la main", n, what)
+	}
+}
+
 // aiUseless : l'IA a répondu sans résultat utilisable pour ces contenus.
 // L'essai réservé comme « sans réponse » passe dans les aiMaxTries.
 func (d *Data) aiUseless(kind string, ids ...string) {

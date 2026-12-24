@@ -489,6 +489,7 @@ func (s *Studio) DraftNews(ctx context.Context) []NewsResult {
 							d.aiUseless(aiNews, ids...)
 						}
 						d.AddLog("error", "actualité de %s pour @%s, essai %d : échec (%s)", strings.TrimPrefix(k, "watch:user:"), a.Handle, try, aiFailureKind(err))
+						d.aiLogStopped(aiNews, "actualités de "+strings.TrimPrefix(k, "watch:user:")+" pour @"+a.Handle, ids)
 						return nil
 					})
 				}

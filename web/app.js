@@ -917,6 +917,16 @@ function sortItems(items) {
 // pas pour une entrée de changelog, un dépôt GitHub ou une news.
 const isXPost = i => /^\d{1,25}$/.test(String(i.tweetId || "")) && /(^|\/\/)(x|twitter)\.com\//.test(String(i.url || "https://x.com/"));
 
+// Contenu que l'automatisme n'essaie plus (S.aiStopped, déduit des compteurs
+// par le serveur) : la mention dit comment le reprendre à la main.
+function stoppedNote(i) {
+  const has = k => (S.aiStopped?.[k] || []).includes(i.id), ways = [];
+  if (has("triage")) ways.push(`Pour le trier, cliquez « Trier avec l'IA »${isRedditItem(i) ? " dans la Veille" : ""}.`);
+  if (has("news")) ways.push("Pour rédiger l'actualité, cliquez « En faire un post ».");
+  return ways.length ? stoppedBox(ways.join(" ")) : "";
+}
+const stoppedBox = how => `<p class="ai-stopped">${I.alert}<span><b>Essais automatiques arrêtés.</b> ${esc(how)}</span></p>`;
+
 function itemCard(i) {
   if (isRedditItem(i)) return redditItemCard(i); // Reddit : fil à commenter, jamais un post X
   const src = i.source.replace("watch:user:", "@").replace("watch:search:", "🔎 ").replace("bookmarks", "signet").replace("manual", "ajout manuel");
@@ -928,6 +938,7 @@ function itemCard(i) {
     <div class="ic-head"><div class="av sm">${esc((i.author || "?")[0])}</div><div class="ic-who"><b>@${esc(i.author)}</b><span class="small muted">${rel(i.fetchedAt)} · ${esc(src)}</span></div>${isNew(i) ? `<span class="pill new" title="Récupéré depuis votre dernière visite">New</span>` : ""}</div>
     ${sugg || st ? `<div class="ic-pills">${sugg}${st}</div>` : ""}
     <div class="ic-text">${esc(i.text)}</div>
+    ${stoppedNote(i)}
     <div class="small muted">♥ ${nf(i.likes)} · 👁 ${nf(i.views)}${url ? ` · <a href="${esc(url)}" target="_blank" rel="noopener">Ouvrir sur X</a>` : ""}</div>
     ${i.reason ? `<div class="tw-why ic-why">${I.bulb}<span>${esc(i.reason)}${i.angle ? ` — <b>angle :</b> ${esc(i.angle)}` : ""}</span></div>` : ""}
     <div class="ic-actions">
@@ -1135,6 +1146,7 @@ function rulesBlock() {
       <label class="small muted lbl-flex">Réexamen des règles (jours)<input type="number" min="1" max="730" value="${S.settings.ruleReviewDays || 90}" class="w-70" data-setting="ruleReviewDays"></label>
       <span class="spacer"></span><span class="small muted">${pending} retour${pending > 1 ? "s" : ""} à synthétiser</span>
       <button class="btn sm" data-act="synthesize" ${pending < 2 ? "disabled title=\"2 retours au moins\"" : ""}>${I.spark} Synthétiser maintenant</button></div>
+    ${S.aiStopped?.synthesis?.length ? stoppedBox(`${S.aiStopped.synthesis.length} retour(s) ne sont plus synthétisés tout seuls. Pour les reprendre, cliquez « Synthétiser maintenant »${pending < 2 ? " (2 retours au moins : ajoutez une leçon)" : ""}.`) : ""}
     <div class="row mt-8"><label class="toggle"><input type="checkbox" data-setting="autoPerfAnalysis" ${S.settings.autoPerfAnalysis ? "checked" : ""}><span class="sw"></span>Analyse hebdomadaire des performances</label>
       <span class="spacer"></span><span class="small muted">Les règles de performance restent à valider.</span>
       <button class="btn sm" data-act="perf-analyze">${I.spark} Analyser les performances</button></div>
@@ -1957,6 +1969,7 @@ function redditItemCard(i) {
     <div class="ic-head"><div class="av sm">r/</div><div class="ic-who"><b>r/${esc(sub)}</b><span class="small muted">${i.postedAt ? rel(i.postedAt) : rel(i.fetchedAt)}${i.author ? ` · u/${esc(i.author)}` : ""}</span></div></div>
     ${st ? `<div class="ic-pills">${st}</div>` : ""}
     <div class="ic-text"><b>${esc(title)}</b>${rest ? `<div class="small mt-6 pre-wrap">${esc(rest.length > 400 ? rest.slice(0, 400) + "…" : rest)}</div>` : ""}</div>
+    ${stoppedNote(i)}
     ${url ? `<div class="small muted"><a href="${esc(url)}" target="_blank" rel="noopener noreferrer">Ouvrir le fil dans votre navigateur</a></div>` : ""}
     <div class="ic-actions">
       <button class="btn primary sm" data-act="reddit-draft" data-id="${esc(i.id)}" data-acc="${esc(i.account)}">${I.spark} Rédiger une réponse</button>

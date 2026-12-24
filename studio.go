@@ -1394,6 +1394,7 @@ func (s *Studio) TriagePending(ctx context.Context, account string, onlyAuto, dr
 							d.aiUseless(aiTriage, ids...)
 						}
 						d.AddLog("error", "tri IA de @%s, essai %d, %d contenu(s) : échec (%s)", a.Handle, try, len(batch), aiFailureKind(err))
+						d.aiLogStopped(aiTriage, "tri de @"+a.Handle, ids)
 						return nil
 					})
 				}
@@ -1423,12 +1424,14 @@ func (s *Studio) TriagePending(ctx context.Context, account string, onlyAuto, dr
 				d.aiAnswered(aiTriage, a.Name, answered...)
 				if onlyAuto {
 					// contenus oubliés : l'IA a répondu
-					d.aiUseless(aiTriage, slices.Collect(maps.Keys(asked))...)
+					forgotten := slices.Collect(maps.Keys(asked))
+					d.aiUseless(aiTriage, forgotten...)
 					if len(answered) == len(batch) {
 						d.AddLog("info", "tri IA de @%s, essai %d : %d contenu(s) noté(s)", a.Handle, try, len(batch))
 					} else {
 						d.AddLog("warn", "tri IA de @%s, essai %d : réponse incomplète, %d contenu(s) noté(s) sur %d", a.Handle, try, len(answered), len(batch))
 					}
+					d.aiLogStopped(aiTriage, "tri de @"+a.Handle, forgotten)
 				}
 				return nil
 			})

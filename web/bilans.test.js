@@ -44,6 +44,18 @@ test("performances, campagne, idées", () => {
   failed(B.ideaMsg([{ status: "drafted" }, { status: "proposed" }], true), "2 idée(s)", "1 non rédigée(s)");
   ok(B.ideaMsg([{ status: "proposed" }], false));
 });
+test("mention d'arrêt : seulement les contenus signalés, avec la façon de reprendre", () => {
+  const code = src.slice(src.indexOf("function stoppedNote(i)"), src.indexOf("function itemCard(i)"));
+  const note = new Function("S", "I", "esc", "isRedditItem", code + "\nreturn stoppedNote;")(
+    { aiStopped: { triage: ["t", "r", "d"], news: ["n", "d"] } }, { alert: "" }, s => s, i => i.id === "r");
+  assert.equal(note({ id: "autre" }), "");
+  assert.match(note({ id: "t" }), /Essais automatiques arrêtés\..*« Trier avec l'IA »\./);
+  assert.match(note({ id: "n" }), /« En faire un post »/);
+  assert.match(note({ id: "r" }), /dans la Veille/);
+  assert.match(note({ id: "d" }), /Trier avec l'IA.*En faire un post/);
+  assert.equal([...src.matchAll(/\$\{stoppedNote\(i\)\}/g)].length, 2, "carte X et carte Reddit");
+  assert.match(src, /S\.aiStopped\?\.synthesis\?\.length \? stoppedBox\(/);
+});
 test("run() affiche un bilan en échec en erreur, et les boutons s'en servent", () => {
   assert.match(src, /if \(m\) toast\(m\.msg \?\? m, !!m\.err\);/);
   for (const [act, fn] of [["fetch", "fetchMsg"], ["triage", "triageMsg"], ['"src-poll"', "pollMsg"], ['"news-now"', "newsMsg"], ['"camp-run"', "campMsg"], ['"perf-analyze"', "perfMsg"], ['"idea-suggest"', "ideaMsg"]])
