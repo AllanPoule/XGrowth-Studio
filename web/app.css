@@ -224,9 +224,14 @@ tr:last-child td{border-bottom:0}
 /* ---------- toast */
 #toasts{position:fixed;right:20px;bottom:calc(20px + env(safe-area-inset-bottom));z-index:60;display:flex;flex-direction:column;gap:8px;max-width:min(420px,calc(100vw - 40px))}
 .toast{background:var(--panel2);border:1px solid var(--line2);box-shadow:var(--shadow);border-radius:12px;padding:12px 14px;display:flex;gap:10px;align-items:flex-start;animation:pop .25s ease}
-.toast:focus-visible{outline:2px solid var(--accent,currentColor);outline-offset:2px}
-.toast svg{width:18px;height:18px;flex:none;margin-top:1px;color:var(--ok)}
-.toast.err svg{color:var(--bad)}
+.toast:focus-visible{outline:2px solid var(--a1);outline-offset:2px}
+.toast>svg{width:18px;height:18px;flex:none;margin-top:1px;color:var(--ok)}
+.toast.err>svg{color:var(--bad)}
+.toast-msg{flex:1;min-width:0}
+.toast-close{flex:none;width:28px;height:28px;margin:-4px -6px -4px 4px;padding:0;border:0;border-radius:8px;background:transparent;color:var(--muted);cursor:pointer;display:grid;place-items:center;transition:color .15s,background .15s}
+.toast-close:hover{color:var(--ink);background:var(--line)}
+.toast-close:focus-visible{outline:2px solid var(--a1);outline-offset:2px;color:var(--ink)}
+.toast-close svg{width:15px;height:15px;display:block}
 @keyframes pop{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
 
 /* ---------- mobile */
