@@ -222,21 +222,41 @@ new MutationObserver(() => syncSeg()).observe(document.body, { subtree: true, ch
 
 // exécute une action avec un bouton en attente puis recharge l'état
 async function run(btn, fn, okMsg, opts = {}) {
+  if (btn && btn.getAttribute("aria-disabled") === "true") return;
+  const snap = focusSnap();
   let label;
-  if (btn) { label = btn.innerHTML; btn.disabled = true; btn.innerHTML = '<span class="spin"></span>' + (opts.wait || "") }
+  if (btn) {
+    label = btn.innerHTML;
+    btn.setAttribute("aria-disabled", "true");
+    btn.setAttribute("aria-busy", "true");
+    const waitText = (opts.wait || "").trim() || (btn.textContent || "").trim();
+    btn.innerHTML = '<span class="spin" aria-hidden="true"></span>' + (waitText ? esc(waitText) : "");
+  }
   busy = true;
   try {
     const r = await fn();
     // un bilan { err: true, msg } s'affiche en erreur (icône et annonce), sans coche verte
     const m = typeof okMsg === "function" ? okMsg(r) : okMsg;
     if (m) toast(m.msg ?? m, !!m.err);
-    if (!opts.noReload) await refresh();
+    if (!opts.noReload) {
+      const keepFocus = snap && (!btn
+        ? (!document.activeElement || document.activeElement === document.body)
+        : (document.activeElement === btn || (!btn.isConnected && (!document.activeElement || document.activeElement === document.body))));
+      await refresh(keepFocus ? snap : null);
+    }
     return r;
   } catch (e) { toast(e.message, true); throw e }
-  finally { busy = false; if (btn && btn.isConnected) { btn.disabled = false; btn.innerHTML = label } }
+  finally {
+    busy = false;
+    if (btn && btn.isConnected) {
+      btn.removeAttribute("aria-disabled");
+      btn.removeAttribute("aria-busy");
+      btn.innerHTML = label;
+    }
+  }
 }
 
-async function refresh() { S = await api("/api/state"); render() }
+async function refresh(snap) { S = await api("/api/state"); render(snap) }
 
 // ------------------------------------------------------------------ formats
 const fmtDate = (t, opts = { dateStyle: "medium", timeStyle: "short" }) => t ? new Intl.DateTimeFormat("fr-FR", opts).format(new Date(t)) : "";
@@ -376,9 +396,10 @@ function renderSetup() {
     <div class="row mt-18"><button class="btn primary w-100">Créer le mot de passe</button></div></form>`);
   $("#f").onsubmit = async e => {
     e.preventDefault();
-    const f = e.target;
+    const f = e.target, btn = f.querySelector("button");
+    if (btn?.getAttribute("aria-disabled") === "true") return;
     if (f.pw.value !== f.pw2.value) return toast("Les deux mots de passe diffèrent", true);
-    await run(f.querySelector("button"), () => api("/api/auth/setup", { code: f.code.value, password: f.pw.value }), "Studio sécurisé", { noReload: true }).then(boot).catch(() => {});
+    await run(btn, () => api("/api/auth/setup", { code: f.code.value, password: f.pw.value }), "Studio sécurisé", { noReload: true }).then(boot).catch(() => {});
   };
 }
 
@@ -388,7 +409,9 @@ function renderLogin() {
     <div class="row mt-18"><button class="btn primary w-100">Entrer</button></div></form>`);
   $("#f").onsubmit = async e => {
     e.preventDefault();
-    await run(e.target.querySelector("button"), () => api("/api/auth/login", { password: e.target.pw.value }), null, { noReload: true }).then(boot).catch(() => {});
+    const btn = e.target.querySelector("button");
+    if (btn?.getAttribute("aria-disabled") === "true") return;
+    await run(btn, () => api("/api/auth/login", { password: e.target.pw.value }), null, { noReload: true }).then(boot).catch(() => {});
   };
 }
 
@@ -447,14 +470,22 @@ function focusRestore(snap, routeChanged) {
   if (routeChanged && h1) { h1.tabIndex = -1; h1.focus(opt); return }
   if (!snap) return;
   const el = snap.idx >= 0 && $$(snap.sel, $("#root"))[snap.idx];
-  const t = el || $("#view") || $("#obv h1");
+  const t = (el && !el.disabled) ? el : ($("#view") || $("#obv h1"));
   if (t) { if (!t.matches("a,button,select,input,[tabindex]")) t.tabIndex = -1; t.focus(opt) }
 }
+// Supprime une ligne éditable et replace le focus sur la ligne suivante, précédente, ou le bouton d'ajout (WCAG 2.4.3).
+function removeRowFocus(row, targetSel, fallback) {
+  if (!row) return;
+  const sibling = row.nextElementSibling || row.previousElementSibling;
+  row.remove();
+  const next = sibling?.querySelector(targetSel) || sibling?.querySelector("input,textarea,select,button") || fallback;
+  next?.focus();
+}
 
-function render() {
+function render(fallbackSnap) {
   if (!S) return;
   // sortie de l'assistant : lastRoute est encore indéfini, mais le focus doit atterrir sur le h1 de la vue d'arrivée
-  const snap = focusSnap(), r0 = route(), routeChanged = (lastRoute !== undefined && r0 !== lastRoute) || !!$("#root .ob");
+  const snap = focusSnap() || fallbackSnap || null, r0 = route(), routeChanged = (lastRoute !== undefined && r0 !== lastRoute) || !!$("#root .ob");
   lastRoute = r0;
   restoreEdits();
   dirty = false;
@@ -1617,7 +1648,12 @@ const actions = {
     if (box.children.length && !confirm("Remplacer les types affichés par les 4 types par défaut ?")) return;
     box.innerHTML = (S.defaults?.postTypes || []).map(typeRow).join(""); syncTypesEmpty(box);
   },
-  async "pt-del"(b) { dirty = true; const box = b.closest("[data-types]"); b.closest(".ptype").remove(); syncTypesEmpty(box) },
+  async "pt-del"(b) {
+    dirty = true;
+    const box = b.closest("[data-types]");
+    removeRowFocus(b.closest(".ptype"), '[data-act="pt-del"]', box?.parentElement?.querySelector('[data-act="pt-add"]'));
+    syncTypesEmpty(box);
+  },
   async synthesize(b) { await run(b, () => api("/api/rules/synthesize", {}), synthMsg, { wait: "Synthèse…" }) },
   async "perf-analyze"(b) { await run(b, () => api("/api/rules/analyze", {}), perfMsg, { wait: "Analyse…" }) },
   async "rule-accept"(b) { await run(b, () => api(`/api/rules/${b.dataset.id}/accept`, { text: $(`[data-rule="${b.dataset.id}"]`)?.value || "" }), "Règle en place") },
@@ -1796,6 +1832,7 @@ document.addEventListener("click", async e => {
   if (go) { location.hash = "#/" + go.dataset.go; return }
   const b = e.target.closest("[data-act]");
   if (!b) return;
+  if (b.getAttribute("aria-disabled") === "true") { e.preventDefault(); return }
   const fn = actions[b.dataset.act] || wizard.actions[b.dataset.act];
   if (!fn) return;
   try { await fn(b, e) } catch {}
@@ -1820,9 +1857,9 @@ const wizard = {
     this.render();
   },
   steps: ["Bienvenue", "IA", "Compte X", "Voix", "Rythme", "Veille", "Premier post"],
-  render() {
-    const snap = focusSnap(), w = this.w, st = this.steps;
-    // run() a désactivé le bouton focalisé : le focus est retombé sur BODY, on le pose sur le h1 de l'étape
+  render(fallbackSnap) {
+    const snap = focusSnap() || fallbackSnap || null, w = this.w, st = this.steps;
+    // repli sur le h1 de l'étape si le focus était perdu sur BODY dans l'assistant
     const lost = !snap && !!$("#root .ob") && (!document.activeElement || document.activeElement === document.body);
     const first = w.addOnly ? 2 : 0;
     $("#root").innerHTML = `<div class="overlay"><div class="ob">
@@ -2246,7 +2283,11 @@ Object.assign(actions, {
   },
   async "camp-del"(b) { if (confirm("Supprimer cette campagne ? Ses réponses déjà rédigées restent dans l'onglet.")) await run(b, () => api(`/api/campaigns/${b.dataset.id}/remove`, {}), "Campagne supprimée") },
   async "pain-add"(b) { b.closest("[data-camp]").querySelector(".pains").insertAdjacentHTML("beforeend", painRow({ active: true })); dirty = true },
-  async "pain-del"(b) { b.closest(".pain").remove(); dirty = true },
+  async "pain-del"(b) {
+    dirty = true;
+    const camp = b.closest("[data-camp]");
+    removeRowFocus(b.closest(".pain"), '[data-act="pain-del"]', camp?.querySelector('[data-act="pain-add"]'));
+  },
   async "cprompt-save"(b) { await run(b, () => api("/api/settings", { commentsPrompt: $("#cprompt").value.trim() }), "Consigne enregistrée") },
 });
 
