@@ -191,7 +191,11 @@ func extractJSON(s string) string {
 
 func decodeInto(raw []byte, out any, who string) error {
 	if err := json.Unmarshal(raw, out); err != nil {
-		return fmt.Errorf("réponse de %s illisible : %w", who, err)
+		e := fmt.Errorf("réponse de %s illisible : %w", who, err)
+		if len(bytes.TrimSpace(raw)) == 0 {
+			return e // rien reçu : sans réponse
+		}
+		return answered(e)
 	}
 	return nil
 }
