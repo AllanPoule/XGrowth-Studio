@@ -256,7 +256,6 @@ type Settings struct {
 	Rules           []string   `json:"rules,omitempty"`          // règles d'écriture communes
 	PostTypes       []PostType `json:"postTypes,omitempty"`      // types de posts communs
 	Prompts         AIPrompts  `json:"prompts,omitzero"`         // consignes communes par demande
-	RulesAutoAccept bool       `json:"rulesAutoAccept"`          // applique d'office les règles proposées
 	AutoSynthesis   bool       `json:"autoSynthesis"`            // synthèse hebdomadaire des retours
 	RuleReviewDays  int        `json:"ruleReviewDays,omitempty"` // échéance de réexamen des règles en place (0 = 90 jours)
 	LastSynthesisAt *time.Time `json:"lastSynthesisAt,omitempty"`
