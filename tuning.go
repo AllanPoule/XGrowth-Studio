@@ -492,6 +492,7 @@ func (s *Studio) synthesize(ctx context.Context, account string, auto bool) (*Sy
 					d.aiUseless(aiSynthesis, ids...)
 				}
 				d.AddLog("error", "synthèse des retours : %s", aiFailureKind(err))
+				d.aiLogStopped(aiSynthesis, "retours à synthétiser", ids)
 				return nil
 			})
 		}

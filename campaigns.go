@@ -420,7 +420,7 @@ func (s *Studio) RunCampaign(ctx context.Context, id string, force bool) Campaig
 				done++
 				r.Searches++
 				if err != nil {
-					r.Error = err.Error()
+					r.Error = xReadError(err)
 					continue
 				}
 				for _, t := range ts {

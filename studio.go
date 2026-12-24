@@ -347,11 +347,14 @@ func (s *Studio) SaveAccount(a *Account) error {
 	}
 	return s.store.Update(func(d *Data) error {
 		old := d.Account(a.Name)
-		var saved string
+		var saved, savedModel string
 		if old != nil {
-			saved = old.Sources.Changelog
+			saved, savedModel = old.Sources.Changelog, old.AIModel
 		}
 		if err := normalizeSources(&a.Sources, saved, s.changelogDir); err != nil {
+			return err
+		}
+		if err := normalizeModel(&a.AIModel, savedModel); err != nil {
 			return err
 		}
 		if old != nil {
@@ -646,7 +649,7 @@ func (s *Studio) DraftReply(ctx context.Context, account, ref string, quote bool
 	}
 	t, err := be.Tweet(ctx, id)
 	if err != nil {
-		return nil, err
+		return nil, ownError{reworded{xReadError(err), err}}
 	}
 	if t.Text == "" {
 		return nil, fmt.Errorf("impossible de lire le post %s", id)
@@ -1417,7 +1420,7 @@ func (s *Studio) PollWatch(ctx context.Context, account string, force bool) []Fe
 			}
 			r := FetchResult{Account: a.Name, Source: src}
 			if err != nil {
-				r.Error = err.Error()
+				r.Error = xReadError(err)
 			} else {
 				r.Added = s.addItems(a.Name, src, ts, 20)
 			}
@@ -1506,6 +1509,10 @@ type TriageResult struct {
 	Error   string `json:"error,omitempty"`
 }
 
+// maxDraftFails : rédactions en échec d'affilée après un tri au-delà desquelles
+// les contenus restants d'un compte ne sont plus demandés à l'IA.
+const maxDraftFails = 2
+
 // TriagePending fait noter par l'IA les contenus « à trier » qu'elle n'a pas
 // encore vus. L'IA ne fait que suggérer (Suggestion, Score, Reason, Angle) :
 // le contenu reste « à trier » jusqu'à une action de l'utilisateur. Seule
@@ -1540,6 +1547,8 @@ func (s *Studio) TriagePending(ctx context.Context, account string, onlyAuto, dr
 			pending = pending[:max]
 		}
 		r := TriageResult{Account: a.Name}
+		undrafted, draftErr := 0, error(nil) // brouillons restés à faire, et la dernière erreur
+		draftFails := 0                      // échecs de rédaction d'affilée
 		for start, size := 0, 0; start < len(pending); start += size {
 			size = min(20, len(pending)-start)
 			if onlyAuto {
@@ -1575,6 +1584,7 @@ func (s *Studio) TriagePending(ctx context.Context, account string, onlyAuto, dr
 							d.aiUseless(aiTriage, ids...)
 						}
 						d.AddLog("error", "tri IA de @%s, essai %d, %d contenu(s) : échec (%s)", a.Handle, try, len(batch), aiFailureKind(err))
+						d.aiLogStopped(aiTriage, "tri de @"+a.Handle, ids)
 						return nil
 					})
 				}
@@ -1604,21 +1614,32 @@ func (s *Studio) TriagePending(ctx context.Context, account string, onlyAuto, dr
 				d.aiAnswered(aiTriage, a.Name, answered...)
 				if onlyAuto {
 					// contenus oubliés : l'IA a répondu
-					d.aiUseless(aiTriage, slices.Collect(maps.Keys(asked))...)
+					forgotten := slices.Collect(maps.Keys(asked))
+					d.aiUseless(aiTriage, forgotten...)
 					if len(answered) == len(batch) {
 						d.AddLog("info", "tri IA de @%s, essai %d : %d contenu(s) noté(s)", a.Handle, try, len(batch))
 					} else {
 						d.AddLog("warn", "tri IA de @%s, essai %d : réponse incomplète, %d contenu(s) noté(s) sur %d", a.Handle, try, len(answered), len(batch))
 					}
+					d.aiLogStopped(aiTriage, "tri de @"+a.Handle, forgotten)
 				}
 				return nil
 			})
 			r.Kept += len(kept)
 			if draft || a.AutoDraft {
 				for _, id := range kept {
+					// l'IA est tombée après le tri : pas un appel de plus par contenu
+					if draftFails >= maxDraftFails {
+						undrafted++
+						continue
+					}
 					_, err := s.GenerateDrafts(ctx, a.Name, "", id, 1, "")
 					if err == nil {
 						r.Drafted++
+						draftFails = 0
+					} else {
+						undrafted, draftErr = undrafted+1, err
+						draftFails++
 					}
 					if !onlyAuto {
 						continue
@@ -1627,12 +1648,19 @@ func (s *Studio) TriagePending(ctx context.Context, account string, onlyAuto, dr
 						s.aiLog("info", "brouillon IA de @%s rédigé après le tri", a.Handle)
 					} else {
 						s.aiLog("error", "brouillon IA de @%s après le tri : échec (%s)", a.Handle, aiFailureKind(err))
+						if draftFails == maxDraftFails {
+							s.aiLog("warn", "brouillons IA de @%s : rédaction arrêtée après %d échecs d'affilée, les contenus restants sont à rédiger à la main", a.Handle, maxDraftFails)
+						}
 					}
 				}
 			}
 			if len(answered) == 0 {
 				break // rien d'exploitable : la file attend
 			}
+		}
+		if draftErr != nil && !onlyAuto {
+			msg := fmt.Sprintf("%d brouillon(s) non rédigé(s), à faire avec « En faire un post ». %s", undrafted, draftErr)
+			r.Error = strings.TrimPrefix(r.Error+" "+msg, " ")
 		}
 		res = append(res, r)
 	}

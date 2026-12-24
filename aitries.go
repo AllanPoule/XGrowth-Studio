@@ -87,6 +87,51 @@ func (d *Data) aiExhausted(kind, id string) bool {
 	return t.Count >= aiMaxTries || t.Lost >= aiMaxLost
 }
 
+// aiStopped : contenus que l'automatisme n'essaie plus, par traitement. Déduit
+// des compteurs, rien n'est enregistré. Un contenu traité ou écarté depuis n'y
+// est plus, ni une actualité que DraftNews ne prendrait plus (newsItems).
+func (d *Data) aiStopped(states sourceStates, now time.Time) map[string][]string {
+	out := map[string][]string{aiTriage: {}, aiNews: {}, aiSynthesis: {}}
+	add := func(kind, id string) {
+		if d.aiExhausted(kind, id) {
+			out[kind] = append(out[kind], id)
+		}
+	}
+	for _, it := range d.Items {
+		if it.Status != ItemPending {
+			continue
+		}
+		if it.TriagedAt == nil {
+			add(aiTriage, it.ID)
+		}
+	}
+	for _, a := range d.Accounts {
+		for _, it := range d.newsItems(a, states.get(a.Name), now) {
+			add(aiNews, it.ID)
+		}
+	}
+	for _, l := range d.Learnings {
+		if l.SynthesizedAt == nil && !l.Ignored {
+			add(aiSynthesis, l.ID)
+		}
+	}
+	return out
+}
+
+// aiLogStopped écrit, après un essai, la ligne unique de l'arrêt : les contenus
+// essayés étaient tous dus avant lui, ceux qui sont épuisés viennent de l'être.
+func (d *Data) aiLogStopped(kind, what string, ids []string) {
+	n := 0
+	for _, id := range ids {
+		if d.aiExhausted(kind, id) {
+			n++
+		}
+	}
+	if n > 0 {
+		d.AddLog("warn", "Essais automatiques arrêtés pour %d contenu(s) (%s), à reprendre à la main", n, what)
+	}
+}
+
 // aiUseless : l'IA a répondu sans résultat utilisable pour ces contenus.
 // L'essai réservé comme « sans réponse » passe dans les aiMaxTries.
 func (d *Data) aiUseless(kind string, ids ...string) {
@@ -120,6 +165,47 @@ func (d *Data) aiBatchLen(kind string, ids []string, full, floor int) int {
 		n++
 	}
 	return n
+}
+
+// aiNewsWholeUnusable et aiNewsWholeLost : essais d'un fil entier avant de le
+// diviser. Six essais sans réponse couvrent environ une demi-heure de panne.
+const (
+	aiNewsWholeUnusable = 2
+	aiNewsWholeLost     = 6
+)
+
+// aiNewsChunk : les posts d'un fil à rédiger maintenant, en un seul appel. Le
+// fil entier est essayé tant qu'il n'a eu ni aiNewsWholeUnusable réponses
+// inutilisables ni aiNewsWholeLost essais sans réponse (une panne brève ne le
+// découpe pas), puis il est divisé par deux à chaque nouvel échec : un post qui
+// fait échouer chaque appel ne prive pas les autres. Les moins essayés passent
+// d'abord ; le morceau est rendu dans l'ordre chronologique.
+func (d *Data) aiNewsChunk(thread []*Item, now time.Time) []*Item {
+	var due []*Item
+	for _, it := range thread {
+		if d.aiDue(aiNews, it.ID, now) {
+			due = append(due, it)
+		}
+	}
+	total := func(it *Item) int { return d.AITries[aiKey(aiNews, it.ID)].total() }
+	slices.SortStableFunc(due, func(a, b *Item) int {
+		if c := total(a) - total(b); c != 0 {
+			return c
+		}
+		return d.aiOldestFirst(aiNews, a.ID, b.ID)
+	})
+	n, halvings := 0, 0
+	for _, it := range due {
+		t := d.AITries[aiKey(aiNews, it.ID)]
+		halvings = max(halvings, t.Count-aiNewsWholeUnusable+1, t.Lost-aiNewsWholeLost+1)
+		if n > 0 && n >= max(1, len(due)>>min(halvings, 30)) {
+			break
+		}
+		n++
+	}
+	due = due[:n]
+	slices.SortStableFunc(due, func(a, b *Item) int { return a.FetchedAt.Compare(b.FetchedAt) })
+	return due
 }
 
 // aiLearningBatch choisit le lot avec aiOldestFirst puis aiBatchLen, en gardant

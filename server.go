@@ -118,6 +118,7 @@ func buildHandler(st *Studio, opt ServeOptions) http.Handler {
 			reply(w, map[string]any{
 				"accounts": orEmpty(d.Accounts), "posts": orEmpty(d.Posts), "items": orEmpty(items), "settings": d.Settings,
 				"learnings": orEmpty(d.Learnings), "rules": orEmpty(sortedRules(d.RuleProposals)), "rulesReview": st.stateCache.getRulesReview(d, rev, day, now), "typeMix": st.stateCache.getTypeMix(d, rev, day, now), "perf": st.stateCache.getPerf(d, rev, day, now), "ideas": orEmpty(d.Ideas),
+				"aiStopped":          d.aiStopped(st.sourceStatesSnapshot(), now),
 				"feedbackCategories": FeedbackCategories, "mediaLimits": mediaLimitsByAccount(d),
 				"campaigns": orEmpty(d.Campaigns), "candidates": orEmpty(sortedCandidates(d.Candidates, 300)), "campaignStats": st.stateCache.getCampaignStats(d, rev, day, now),
 				"commentsDefault": DefaultCommentsPrompt,
@@ -154,6 +155,7 @@ func buildHandler(st *Studio, opt ServeOptions) http.Handler {
 			payload["rulesReview"] = st.stateCache.getRulesReview(d, rev, day, now)
 			payload["typeMix"] = st.stateCache.getTypeMix(d, rev, day, now)
 			payload["ideas"] = orEmpty(d.Ideas)
+			payload["aiStopped"] = d.aiStopped(st.sourceStatesSnapshot(), now)
 			payload["candidates"] = orEmpty(sortedCandidates(d.Candidates, 300))
 			payload["campaignStats"] = st.stateCache.getCampaignStats(d, rev, day, now)
 			payload["inboxState"] = st.stateCache.getInboxState(d, rev, day, now)
@@ -163,6 +165,8 @@ func buildHandler(st *Studio, opt ServeOptions) http.Handler {
 		case "compose":
 			payload["typeMix"] = st.stateCache.getTypeMix(d, rev, day, now)
 			payload["ideas"] = orEmpty(d.Ideas)
+		case "watch", "reddit":
+			payload["aiStopped"] = d.aiStopped(st.sourceStatesSnapshot(), now)
 		case "comments":
 			payload["candidates"] = orEmpty(sortedCandidates(d.Candidates, 300))
 			payload["campaignStats"] = st.stateCache.getCampaignStats(d, rev, day, now)
@@ -177,6 +181,7 @@ func buildHandler(st *Studio, opt ServeOptions) http.Handler {
 			payload["rules"] = orEmpty(sortedRules(d.RuleProposals))
 			payload["rulesReview"] = st.stateCache.getRulesReview(d, rev, day, now)
 			payload["typeMix"] = st.stateCache.getTypeMix(d, rev, day, now)
+			payload["aiStopped"] = d.aiStopped(st.sourceStatesSnapshot(), now)
 			payload["log"] = orEmpty(logs)
 		}
 		reply(w, payload, nil)
@@ -243,6 +248,11 @@ func buildHandler(st *Studio, opt ServeOptions) http.Handler {
 				return nil, err
 			}
 			cfg.AIProvider, cfg.Model = p, s(b, "model")
+		} else if _, ok := b["model"]; ok {
+			cfg.Model = s(b, "model")
+		}
+		if err := validateModel(cfg.Model); err != nil {
+			return nil, err
 		}
 		return TestAI(r.Context(), cfg), nil
 	})
@@ -251,8 +261,12 @@ func buildHandler(st *Studio, opt ServeOptions) http.Handler {
 		if err := providerOK(p); err != nil {
 			return nil, err
 		}
+		m := s(b, "model")
 		return nil, st.store.Update(func(d *Data) error {
-			d.Settings.AIProvider, d.Settings.Model = p, s(b, "model")
+			if err := normalizeModel(&m, d.Settings.Model); err != nil {
+				return err
+			}
+			d.Settings.AIProvider, d.Settings.Model = p, m
 			if e := s(b, "effort"); e != "" {
 				d.Settings.Effort = e
 			}
@@ -570,6 +584,9 @@ func buildHandler(st *Studio, opt ServeOptions) http.Handler {
 			}
 			cur.Onboarded, cur.LastSynthesisAt = d.Settings.Onboarded, d.Settings.LastSynthesisAt
 			cur.LastPerfAnalysisAt, cur.PerfState = d.Settings.LastPerfAnalysisAt, d.Settings.PerfState
+			if err := normalizeModel(&cur.Model, d.Settings.Model); err != nil {
+				return err
+			}
 			if err := NormalizeSettings(&cur); err != nil {
 				return err
 			}
