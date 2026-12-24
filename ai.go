@@ -38,6 +38,9 @@ func NewClaudeAI(model, effort string) *claudeAI {
 }
 
 func (c *claudeAI) JSON(ctx context.Context, system, user string, schema map[string]any, out any) error {
+	if err := validateModel(c.model); err != nil {
+		return err
+	}
 	resp, err := c.client.Beta.Messages.New(ctx, anthropic.BetaMessageNewParams{
 		Model:     anthropic.Model(c.model),
 		MaxTokens: 16000,

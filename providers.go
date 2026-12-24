@@ -205,6 +205,9 @@ func decodeInto(raw []byte, out any, who string) error {
 type claudeCodeAI struct{ model string }
 
 func (c *claudeCodeAI) JSON(ctx context.Context, system, user string, schema map[string]any, out any) error {
+	if err := validateModel(c.model); err != nil {
+		return err
+	}
 	stdout, stderr, err := runCLI(ctx, "claude", claudeArgs(system, c.model, schema), user,
 		buildCLIEnv(os.Environ(), "claude-code", nil))
 	var res struct {
@@ -237,6 +240,9 @@ func (c *claudeCodeAI) JSON(ctx context.Context, system, user string, schema map
 type codexAI struct{ model string }
 
 func (c *codexAI) JSON(ctx context.Context, system, user string, schema map[string]any, out any) error {
+	if err := validateModel(c.model); err != nil {
+		return err
+	}
 	tmp, err := os.MkdirTemp("", "xgrowth-codex-")
 	if err != nil {
 		return err
@@ -300,6 +306,9 @@ func codexError(stderr []byte, err error) string {
 type geminiAI struct{ model string }
 
 func (g *geminiAI) JSON(ctx context.Context, system, user string, schema map[string]any, out any) error {
+	if err := validateModel(g.model); err != nil {
+		return err
+	}
 	sch, _ := json.MarshalIndent(schema, "", " ")
 	prompt := system + "\n\nRéponds UNIQUEMENT avec un objet JSON conforme à ce schéma, sans texte autour :\n" + string(sch) + "\n\n---\n\n" + user
 	tmp, err := os.MkdirTemp("", "xgrowth-gemini-")

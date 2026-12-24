@@ -613,7 +613,12 @@ func main() {
 	case "ai-test":
 		cfg := st.aiSettings()
 		if p := a.str("provider"); p != "" {
-			cfg.AIProvider, cfg.Model = p, a.str("model")
+			cfg.AIProvider, cfg.Model = p, strings.TrimSpace(a.str("model"))
+		} else if a.has("model") {
+			cfg.Model = strings.TrimSpace(a.str("model"))
+		}
+		if err := validateModel(cfg.Model); err != nil {
+			fail("invalid_input", err)
 		}
 		r := TestAI(ctx, cfg)
 		if !r.OK {
@@ -1106,6 +1111,7 @@ func cmdWatch(st *Studio, a args) {
 func cmdSettings(store *Store, a args) {
 	check(store.Update(func(d *Data) error {
 		s := &d.Settings
+		savedModel := s.Model
 		for flag, dst := range map[string]*int{"news-quiet": &s.NewsQuietMinutes, "news-max-age": &s.NewsMaxAgeHours,
 			"news-per-day": &s.NewsMaxPerDay, "sources-every": &s.SourcesEveryMinutes} {
 			if a.has(flag) {
@@ -1175,6 +1181,9 @@ func cmdSettings(store *Store, a args) {
 		if a.has("auto-perf-analysis") {
 			s.AutoPerfAnalysis = a.boolean("auto-perf-analysis")
 		}
+		if err := normalizeModel(&s.Model, savedModel); err != nil {
+			return err
+		}
 		return NormalizeSettings(s)
 	}))
 	emit(store.Snapshot().Settings)
@@ -1213,7 +1222,7 @@ COMPTES
            [--visual-guide …] [--rules-auto-accept[=false]] [--auto-synthesis[=false]] [--comments-prompt "..."]
            [--auto-perf-analysis[=false]]   analyse hebdomadaire des performances (désactivée par défaut)
   providers                              IA détectées sur cette machine (Claude Code, Codex, Gemini, API)
-  ai-test [--provider p] [--model m]     vérifie qu'une IA répond
+  ai-test [--provider p] [--model m]     vérifie qu'une IA répond (sans --provider : celle des réglages)
 
 SOURCES (changelog du produit, dépôts GitHub étoilés, actualités des sources primaires)
   account set <nom> [--changelog URL|/chemin] [--github-user login] [--news on|off] [--news-prompt "..."]

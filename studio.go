@@ -162,11 +162,14 @@ func (s *Studio) SaveAccount(a *Account) error {
 	}
 	return s.store.Update(func(d *Data) error {
 		old := d.Account(a.Name)
-		var saved string
+		var saved, savedModel string
 		if old != nil {
-			saved = old.Sources.Changelog
+			saved, savedModel = old.Sources.Changelog, old.AIModel
 		}
 		if err := normalizeSources(&a.Sources, saved, s.changelogDir); err != nil {
+			return err
+		}
+		if err := normalizeModel(&a.AIModel, savedModel); err != nil {
 			return err
 		}
 		if old != nil {
