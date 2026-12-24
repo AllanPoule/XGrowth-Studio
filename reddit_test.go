@@ -241,8 +241,12 @@ func TestRedditOutageStopsCleanly(t *testing.T) {
 		t.Fatalf("statut : %+v", acc)
 	}
 	// les autres sources restent intactes
-	cl := filepath.Join(t.TempDir(), "CHANGELOG.md")
+	clDir := t.TempDir()
+	cl := filepath.Join(clDir, "CHANGELOG.md")
 	_ = os.WriteFile(cl, []byte("v1\n"), 0o600)
+	if err := e.st.SetChangelogDir(clDir); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := e.st.SaveSources("main", SourceSettings{Changelog: cl, Reddit: RedditSettings{Subs: []string{"aaa"}}}, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -454,8 +458,12 @@ func TestRedditErrorClearedWhenSubsRemoved(t *testing.T) {
 	if e.st.sourcesStatus()["accounts"].(map[string]SourceStatus)["main"].RedditError == "" {
 		t.Fatal("erreur attendue")
 	}
-	cl := filepath.Join(t.TempDir(), "CHANGELOG.md")
+	clDir := t.TempDir()
+	cl := filepath.Join(clDir, "CHANGELOG.md")
 	_ = os.WriteFile(cl, []byte("v1\n"), 0o600)
+	if err := e.st.SetChangelogDir(clDir); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := e.st.SaveSources("main", SourceSettings{Changelog: cl}, nil); err != nil {
 		t.Fatal(err)
 	}
