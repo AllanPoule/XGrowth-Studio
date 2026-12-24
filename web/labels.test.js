@@ -87,6 +87,31 @@ test("WCAG 2.5.8 : cibles tactiles minimales de 24x24px dans web/app.css", () =>
   assert.match(appCss, /\.head\s*>\s*a\{[^}]*min-width:24px[^}]*min-height:24px/);
 });
 
+test("a11y SVG : aucun .replace(\"<svg\" et chaque <svg> est soit décoratif (aria-hidden + focusable=false), soit graphique nommé (role=img + aria-label)", () => {
+  const s = fs.readFileSync("web/app.js", "utf8");
+  assert.doesNotMatch(s, /\.replace\(\s*["']<svg/);
+  const svgs = [...s.matchAll(/<svg\b[^>]*>/g)].map(m => m[0]);
+  assert.ok(svgs.length >= 30, `attendu au moins 30 balises <svg>, trouvé ${svgs.length}`);
+  for (const tag of svgs) {
+    if (/\brole="img"/.test(tag)) {
+      assert.match(tag, /\baria-label="/, `SVG informatif sans aria-label : ${tag}`);
+    } else if (tag.includes('${esc(cls)}')) {
+      // helper icon() qui préfixe un SVG déjà issu de I
+      continue;
+    } else {
+      assert.match(tag, /\baria-hidden="true"/, `SVG décoratif sans aria-hidden : ${tag}`);
+      assert.match(tag, /\bfocusable="false"/, `SVG décoratif sans focusable="false" : ${tag}`);
+    }
+  }
+});
+
+test("a11y symboles & tableaux vPublished : metricGlyph() utilisé et scope=col sur les en-têtes", () => {
+  const s = fs.readFileSync("web/app.js", "utf8");
+  const stripped = s.replace(/metricGlyph\([^)]*\)/g, "");
+  assert.doesNotMatch(stripped, /[♥↻👁]/u, "aucun symbole ♥, ↻ ou 👁 nu ne doit subsister hors metricGlyph()");
+  assert.match(s, /<th scope="col">Date<\/th><th scope="col">Post<\/th><th scope="col" class="num">Vues<\/th>/);
+});
+
 test("WCAG 2.2 mobile nav, scroll-padding et défilement de .side", () => {
   const appCss = fs.readFileSync("web/app.css", "utf8");
   const brandCss = fs.readFileSync("web/brand.css", "utf8");
