@@ -13,14 +13,25 @@ dernière version.
   rejouer l'opération, et la panne n'est signalée qu'à son début et à sa fin.
 - **Essais de l'IA** : après un échec ou une réponse incomplète, le tri, les actualités et la synthèse attendent
   1, 2, 4, 8, 16 puis 32 min (60 au plus), par file et par compte. Un contenu n'est essayé que 5 fois quand l'IA répond
-  sans résultat utilisable ; une panne (réseau, délai, clé, quota, erreur serveur) ne compte pas dans ces 5 essais, et
-  le contenu reste essayé jusqu'à 24 fois sans réponse. Après un appel sans résultat, les contenus les moins récemment
-  essayés passent d'abord, en lots plus petits. L'essai est écrit avant l'appel : un redémarrage ne remet rien à zéro.
+  sans résultat utilisable ; une panne (réseau, délai, clé, quota, plafond de dépense, erreur serveur) ne compte pas
+  dans ces 5 essais, et le contenu reste essayé jusqu'à 24 fois sans réponse. Une demande refusée en HTTP 400 par
+  l'API Claude, ou un échec de la CLI Claude Code, compte comme sans réponse. Un plafond qui dure arrête encore un
+  contenu après ces 24 essais (environ 18 h pour un contenu seul) : il se reprend à la main. Après un appel sans
+  résultat, les contenus les moins récemment essayés passent d'abord, en lots plus petits. L'essai est écrit avant l'appel : un redémarrage ne remet rien à zéro.
   Une ligne de journal par essai. Les contenus restent visibles et les demandes faites à la main ne sont pas limitées.
   Une réponse sans aucun brouillon est désormais une erreur, et une synthèse ne se déclenche plus sur des retours
   « Ne pas apprendre ».
 
 ### Sécurité
+- **Source « Changelog du produit »** : une URL doit mener à une adresse publique, redirections comprises, et un fichier
+  local n'est lu que dans le dossier donné par `--changelog-dir` ou `XGROWTH_CHANGELOG_DIR` (aucun par défaut). La source
+  est contrôlée quand elle change et à chaque relevé ; une ancienne source refusée n'empêche pas d'enregistrer les autres
+  réglages du compte. Un dossier absent ou refusé donne un avertissement au démarrage, sans arrêter le studio. Les
+  messages d'erreur ne montrent ni chemin, ni adresse, ni paramètres d'URL, et une panne qui dure n'écrit qu'une ligne de
+  journal. **À vérifier avant mise à jour** : le champ « Changelog du produit » de chaque compte. Un chemin local demande
+  désormais ce dossier (dans le service et dans le terminal de la CLI) ; une adresse locale ou privée (dont NetBird et
+  Tailscale, `100.64.0.0/10`) et une URL avec identifiants sont refusées ; `HTTP_PROXY` et `HTTPS_PROXY` ne servent plus
+  à ce relevé. Voir le README, section « Sources ».
 - **Limite d'essais de connexion** : chaque essai (connexion et installation) est compté avant la vérification du
   mot de passe ou du code, donc des essais simultanés ne dépassent plus 8 en 15 minutes. La limite est désormais
   par adresse : un tiers ne bloque plus le propriétaire depuis une autre adresse. `X-Forwarded-For` n'est lu que

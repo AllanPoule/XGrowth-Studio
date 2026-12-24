@@ -58,8 +58,10 @@ func (c *claudeAI) JSON(ctx context.Context, system, user string, schema map[str
 		var apiErr *anthropic.Error
 		if errors.As(err, &apiErr) {
 			e := fmt.Errorf("API Claude : HTTP %d : %s", apiErr.StatusCode, apiErr.Error())
-			// 400 et 413 : le contenu lui-même est refusé
-			if apiErr.StatusCode == 400 || apiErr.StatusCode == 413 {
+			// 413 : le contenu lui-même est refusé. Pas le 400 : un plafond de
+			// dépense le renvoie aussi, avec le même type d'erreur et sans code
+			// documenté pour le distinguer. Dans le doute, sans réponse.
+			if apiErr.StatusCode == 413 {
 				return answered(e)
 			}
 			return e

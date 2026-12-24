@@ -36,6 +36,9 @@ type Studio struct {
 	loopSt loopState
 	// aiCallTimeout : délai d'un appel IA du planificateur (0 = défaut)
 	aiCallTimeout time.Duration
+	// changelogDir : dossier autorisé pour les changelogs locaux, posé par
+	// SetChangelogDir au démarrage (vide = fichiers locaux désactivés)
+	changelogDir string
 	// saveDown : data.json refuse l'écriture (voir diskReady)
 	saveDown atomic.Bool
 	// loopSaveDown : scheduler.json refuse l'écriture (protégé par loopSt.mu)
@@ -157,18 +160,19 @@ func (s *Studio) SaveAccount(a *Account) error {
 	if err := normalizeTuning(a); err != nil {
 		return err
 	}
-	if err := normalizeSources(&a.Sources); err != nil {
-		return err
-	}
 	return s.store.Update(func(d *Data) error {
-		savedModel := ""
-		if old := d.Account(a.Name); old != nil {
-			savedModel = old.AIModel
+		old := d.Account(a.Name)
+		var saved, savedModel string
+		if old != nil {
+			saved, savedModel = old.Sources.Changelog, old.AIModel
+		}
+		if err := normalizeSources(&a.Sources, saved, s.changelogDir); err != nil {
+			return err
 		}
 		if err := normalizeModel(&a.AIModel, savedModel); err != nil {
 			return err
 		}
-		if old := d.Account(a.Name); old != nil {
+		if old != nil {
 			if a.Watch == nil {
 				a.Watch = old.Watch
 			}

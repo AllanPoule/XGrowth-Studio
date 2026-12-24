@@ -225,6 +225,10 @@ func (c *claudeCodeAI) JSON(ctx context.Context, system, user string, schema map
 	if res.IsError {
 		return fmt.Errorf("Claude Code : %s", firstNonEmpty(res.Result, res.Subtype, lastLines(stderr, 3)))
 	}
+	// CLI en échec sans is_error : on ne sait pas si l'IA a répondu.
+	if err != nil {
+		return fmt.Errorf("Claude Code : %v %s", err, lastLines(stderr, 3))
+	}
 	if len(res.StructuredOutput) > 0 && string(res.StructuredOutput) != "null" {
 		return decodeInto(res.StructuredOutput, out, "Claude Code")
 	}
