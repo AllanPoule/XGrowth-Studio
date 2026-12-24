@@ -57,15 +57,22 @@ func (c *claudeAI) JSON(ctx context.Context, system, user string, schema map[str
 	if err != nil {
 		var apiErr *anthropic.Error
 		if errors.As(err, &apiErr) {
-			return fmt.Errorf("API Claude : HTTP %d : %s", apiErr.StatusCode, apiErr.Error())
+			e := fmt.Errorf("API Claude : HTTP %d : %s", apiErr.StatusCode, apiErr.Error())
+			// 413 : le contenu lui-même est refusé. Pas le 400 : un plafond de
+			// dépense le renvoie aussi, avec le même type d'erreur et sans code
+			// documenté pour le distinguer. Dans le doute, sans réponse.
+			if apiErr.StatusCode == 413 {
+				return answered(e)
+			}
+			return e
 		}
 		return fmt.Errorf("API Claude : %w", err)
 	}
 	if resp.StopReason == anthropic.BetaStopReasonRefusal {
-		return errors.New("Claude a décliné cette demande")
+		return answered(errors.New("Claude a décliné cette demande"))
 	}
 	if resp.StopReason == anthropic.BetaStopReasonMaxTokens {
-		return errors.New("réponse de Claude tronquée (max_tokens)")
+		return answered(errors.New("réponse de Claude tronquée (max_tokens)"))
 	}
 	var sb strings.Builder
 	for _, block := range resp.Content {
@@ -74,7 +81,7 @@ func (c *claudeAI) JSON(ctx context.Context, system, user string, schema map[str
 		}
 	}
 	if err := json.Unmarshal([]byte(sb.String()), out); err != nil {
-		return fmt.Errorf("réponse de Claude illisible : %w", err)
+		return answered(fmt.Errorf("réponse de Claude illisible : %w", err))
 	}
 	return nil
 }
