@@ -7,6 +7,10 @@ dernière version.
 ## Non publié
 
 ### Fiabilité
+- **Échecs de l'IA à l'écran** : un tri, une actualité, une analyse, une campagne ou une idée qui échoue s'affiche en
+  erreur, sans coche verte, et un résultat partiel dit ce qui a réussi et ce qui a échoué. Le texte du fournisseur
+  d'IA est remplacé partout (écran, API, CLI, journal) par une phrase fixe. La veille X et le relevé des sources
+  signalent aussi leurs échecs en erreur, avec un code et sans le message brut.
 - **Panne d'écriture** : chaque passage du planificateur commence par une écriture à vide ; tant qu'elle échoue, ni
   publication ni appel IA, et un post programmé reste programmé puis part une seule fois au retour du disque. La
   réservation d'un envoi n'est gardée que si elle est écrite, ce qui n'a pas pu être enregistré est réécrit sans

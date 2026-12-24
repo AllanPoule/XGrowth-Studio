@@ -187,7 +187,9 @@ async function run(btn, fn, okMsg, opts = {}) {
   busy = true;
   try {
     const r = await fn();
-    if (okMsg) toast(typeof okMsg === "function" ? okMsg(r) : okMsg);
+    // un bilan { err: true, msg } s'affiche en erreur (icône et annonce), sans coche verte
+    const m = typeof okMsg === "function" ? okMsg(r) : okMsg;
+    if (m) toast(m.msg ?? m, !!m.err);
     if (!opts.noReload) await refresh();
     return r;
   } catch (e) { toast(e.message, true); throw e }
@@ -1140,17 +1142,57 @@ function rulesBlock() {
     ${old.length ? `<details class="tune mt-10"><summary>Règles refusées ou retirées (${old.length})</summary><table><thead><tr><th>Portée</th><th>Règle</th><th>Actions</th></tr></thead><tbody>${old.map(row).join("")}</tbody></table></details>` : ""}`;
 }
 
-// bilan de POST /api/rules/analyze : nombre de règles proposées, suivi de
-// chaque compte en échec avec sa catégorie (a.error ne contient jamais le
-// message du fournisseur) ; sans proposition, l'issue de chaque compte
-// (texte brut : toast l'échappe)
+// ---- bilans:begin
+// Bilans des actions qui répondent 200 même quand une partie a échoué : run()
+// les affiche en erreur et le message dit aussi ce qui a réussi. Texte brut :
+// toast l'échappe. Les erreurs viennent du serveur, sans texte de fournisseur.
+const bilan = (msg, failed) => failed ? { err: true, msg } : msg;
+
+// POST /api/rules/analyze : nombre de règles proposées, suivi de chaque compte
+// en échec avec sa catégorie ; sans proposition, l'issue de chaque compte
 function perfMsg(r) {
   const accs = r?.accounts || [], n = accs.reduce((t, a) => t + (a.proposed || []).length, 0);
   if (!accs.length) return "Aucun compte à analyser";
   const failed = a => `@${handleOf(a.account)} : analyse en échec (${a.error})`;
-  if (n) return [`${n} règle(s) proposée(s)`, ...accs.filter(a => a.error).map(failed)].join(" · ");
-  return accs.map(a => a.error ? failed(a) : `@${handleOf(a.account)} : ${a.skipped || "aucune règle nouvelle"}`).join(" · ");
+  const ko = accs.some(a => a.error);
+  if (n) return bilan([`${n} règle(s) proposée(s)`, ...accs.filter(a => a.error).map(failed)].join(" · "), ko);
+  return bilan(accs.map(a => a.error ? failed(a) : `@${handleOf(a.account)} : ${a.skipped || "aucune règle nouvelle"}`).join(" · "), ko);
 }
+function triageMsg(r) {
+  const line = x => {
+    const done = x.triaged ? `${x.triaged} contenu(s) noté(s), ${x.kept} suggéré(s)` : "";
+    if (!x.error) return (r.length > 1 ? `@${handleOf(x.account)} : ` : "") + (done || "Tout est déjà noté");
+    return `@${handleOf(x.account)} : ${done ? done + ", puis un échec. " : "tri en échec. "}${x.error}`;
+  };
+  return bilan(r.map(line).join(" · ") || "Rien à trier", r.some(x => x.error));
+}
+function newsMsg(r) {
+  const line = x => !x.error ? `${x.drafted} actualité(s) rédigée(s)`
+    : `@${handleOf(x.account)} : ${x.drafted ? `${x.drafted} actualité(s) rédigée(s), puis un échec. ` : "actualité non rédigée. "}${x.error}`;
+  return bilan(r.map(line).join(" · ") || "Aucune actualité prête (fil encore actif, déjà traitée ou rien de nouveau)", r.some(x => x.error));
+}
+function fetchMsg(r) {
+  if (!r.length) return "Aucune cible suivie";
+  return bilan(r.map(x => x.error ? `${x.source || "@" + handleOf(x.account)} : ${x.error}` : `${x.source.replace("watch:", "")} +${x.added}`).join(" · "), r.some(x => x.error));
+}
+function pollMsg(r) {
+  const line = x => {
+    const errors = [x.error, x.redditError && "Reddit : " + x.redditError].filter(Boolean);
+    const found = x.baseline ? "Référence enregistrée" : `${x.changelog} nouveauté(s) du changelog, ${x.stars} dépôt(s) étoilé(s), ${x.reddit || 0} fil(s) Reddit`;
+    if (!errors.length) return found;
+    return [...errors, x.changelog || x.stars || x.reddit ? "Le reste a été relevé : " + found : ""].filter(Boolean).join(" · ");
+  };
+  return bilan(r.map(line).join(" · ") || "Aucune source réglée pour ce compte", r.some(x => x.error || x.redditError));
+}
+function campMsg(r) {
+  return bilan(`${r.searches} recherche(s), ${r.found} trouvé(s), ${r.qualified} réponse(s) à valider${r.error ? " ; " + r.error : ""}`, !!r.error);
+}
+// « rédiger directement » : une idée restée non rédigée est un échec de l'IA
+function ideaMsg(r, autoDraft) {
+  const left = autoDraft ? r.filter(i => i.status !== "drafted").length : 0;
+  return bilan(`${r.length} idée(s) proposée(s)` + (left ? `, mais ${left} non rédigée(s) : l'IA a échoué. Rédigez-les depuis la banque d'idées.` : ""), left > 0);
+}
+// ---- bilans:end
 
 function vSettings(v) {
   const s = S.settings, sel = S.ai?.provider;
@@ -1460,9 +1502,9 @@ const actions = {
       return p;
     }, "Ajouté à la file");
   },
-  async fetch(b) { await run(b, () => api("/api/fetch", {}), r => r.length ? r.map(x => x.error ? `${x.source} : ${x.error}` : `${x.source.replace("watch:", "")} +${x.added}`).join(" · ") : "Aucune cible suivie", { wait: "Lecture…" }) },
+  async fetch(b) { await run(b, () => api("/api/fetch", {}), fetchMsg, { wait: "Lecture…" }) },
   async bookmarks(b) { await run(b, () => api("/api/bookmarks", { account: $("#wacc").value, n: 20 }), r => `${r.added} signet(s) importé(s)`) },
-  async triage(b) { await run(b, () => api("/api/triage", { account: $("#wacc").value }), r => r.map(x => x.error || (x.triaged ? `${x.triaged} contenu(s) noté(s), ${x.kept} suggéré(s)` : "Tout est déjà noté")).join(" · ") || "Rien à trier", { wait: "Tri…" }) },
+  async triage(b) { await run(b, () => api("/api/triage", { account: $("#wacc").value }), triageMsg, { wait: "Tri…" }) },
   async "watch-add"(b) {
     const kind = $("#wk .on").dataset.k;
     await run(b, () => api("/api/watch", { account: $("#wacc").value, kind, value: $("#wv").value, every: +$("#we").value }), "Ajouté à la veille");
@@ -1501,7 +1543,7 @@ const actions = {
   },
   async "fb-all"() { store.set("fbAll", 1); render() },
   async "fb-ignore"(b) { await run(null, () => api(`/api/learnings/${b.dataset.id}`, { ignored: b.checked })) },
-  async "idea-suggest"(b) { await run(b, () => api("/api/ideas/suggest", { account: $("#idea-acc").value }), r => `${r.length} idée(s) proposée(s)`, { wait: "Réflexion…" }) },
+  async "idea-suggest"(b) { const acc = $("#idea-acc").value; await run(b, () => api("/api/ideas/suggest", { account: acc }), r => ideaMsg(r, acct(acc)?.ideas?.autoDraft), { wait: "Réflexion…" }) },
   async "idea-keep"(b) { await run(b, () => api(`/api/ideas/${b.dataset.id}/keep`, {}), "Idée retenue") },
   async "idea-dismiss"(b) { await run(b, () => api(`/api/ideas/${b.dataset.id}/dismiss`, {}), "Idée écartée") },
   async "idea-draft"(b) { await run(b, () => api(`/api/ideas/${b.dataset.id}/draft`, {}), "Post rédigé : il attend dans « À valider »", { wait: "Écriture…" }) },
@@ -1600,8 +1642,8 @@ Object.assign(actions, {
     const primary = $$("[data-primary]", box).filter(c => c.checked).map(c => c.dataset.primary);
     await run(b, () => api(`/api/accounts/${encodeURIComponent(b.dataset.name)}/sources`, { sources, primary }), "Sources enregistrées");
   },
-  async "src-poll"(b) { await run(b, () => api("/api/sources/poll", { account: b.dataset.name }), r => r.length ? r.map(x => x.error || x.redditError || (x.baseline ? "Référence enregistrée" : `${x.changelog} nouveauté(s) du changelog, ${x.stars} dépôt(s) étoilé(s), ${x.reddit || 0} fil(s) Reddit`)).join(" · ") : "Aucune source réglée pour ce compte", { wait: "Relevé…" }) },
-  async "news-now"(b) { await run(b, () => api("/api/news/draft", {}), r => r.length ? r.map(x => x.error || `${x.drafted} actualité(s) rédigée(s)`).join(" · ") : "Aucune actualité prête (fil encore actif, déjà traitée ou rien de nouveau)", { wait: "Écriture…" }) },
+  async "src-poll"(b) { await run(b, () => api("/api/sources/poll", { account: b.dataset.name }), pollMsg, { wait: "Relevé…" }) },
+  async "news-now"(b) { await run(b, () => api("/api/news/draft", {}), newsMsg, { wait: "Écriture…" }) },
   async "src-common-save"(b) {
     const box = $("#src-common"), o = {};
     $$("[data-srcg]", box).forEach(i => { o[i.dataset.srcg] = i.type === "number" ? (+i.value || 0) : i.value.trim() });
@@ -1641,7 +1683,7 @@ async function mkReply(b, quote) {
 
 function aiTestResult(r) {
   return r.ok ? `<div class="sample"><div class="row small muted mb-6">${I.check.replace("<svg", '<svg class="ico-14-ok"')} ${esc(providerName(r.provider))} répond en ${(r.ms / 1000).toFixed(1)} s</div>« ${esc(r.sample)} »</div>`
-    : `<div class="tw-err mt-12">${esc(r.error)}</div>`;
+    : `<div class="tw-err mt-12" role="alert">${esc(r.error)}</div>`;
 }
 
 async function dropMedia(id, file) {
@@ -2134,7 +2176,7 @@ function readCampaign(box) {
 }
 
 Object.assign(actions, {
-  async "camp-run"(b) { await run(b, () => api(`/api/campaigns/${b.dataset.id}/run`, {}), r => `${r.searches} recherche(s), ${r.found} trouvé(s), ${r.qualified} réponse(s) à valider${r.error ? " ; " + r.error : ""}`, { wait: "Recherche…" }) },
+  async "camp-run"(b) { await run(b, () => api(`/api/campaigns/${b.dataset.id}/run`, {}), campMsg, { wait: "Recherche…" }) },
   async "camp-new"() { const box = $("#camp-new"); box.innerHTML = box.innerHTML ? "" : campaignForm(null); dirty = true },
   async "camp-save"(b) {
     const box = b.closest("[data-camp]"), c = readCampaign(box);

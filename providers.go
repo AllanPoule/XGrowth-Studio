@@ -148,7 +148,7 @@ const cliTimeout = 5 * time.Minute
 func runCLI(ctx context.Context, bin string, args []string, stdin string, env []string) ([]byte, []byte, error) {
 	path := lookPath(bin)
 	if path == "" {
-		return nil, nil, fmt.Errorf("%s n'est pas installé sur cette machine", bin)
+		return nil, nil, ownError{fmt.Errorf("%s n'est pas installé sur cette machine", bin)}
 	}
 	dir, err := os.MkdirTemp("", "xgrowth-ai-")
 	if err != nil {
@@ -385,7 +385,7 @@ func TestAI(ctx context.Context, s Settings) AITestResult {
 		draftSchema, &out)
 	r := AITestResult{Provider: s.AIProvider, Millis: time.Since(start).Milliseconds()}
 	if err != nil {
-		r.Error = err.Error()
+		r.Error = safeAIError(err).Error()
 	} else {
 		r.OK, r.Sample = true, out.Text
 	}

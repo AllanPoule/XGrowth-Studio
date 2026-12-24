@@ -219,7 +219,7 @@ func fetchStars(ctx context.Context, user string) ([]githubRepo, error) {
 	req.Header.Set("User-Agent", "xgrowth-studio")
 	resp, err := httpClient.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, errors.New("GitHub : injoignable")
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 300 {

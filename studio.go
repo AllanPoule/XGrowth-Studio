@@ -1235,7 +1235,7 @@ func (s *Studio) PollWatch(ctx context.Context, account string, force bool) []Fe
 			}
 			r := FetchResult{Account: a.Name, Source: src}
 			if err != nil {
-				r.Error = err.Error()
+				r.Error = xReadError(err)
 			} else {
 				r.Added = s.addItems(a.Name, src, ts, 20)
 			}
@@ -1358,6 +1358,7 @@ func (s *Studio) TriagePending(ctx context.Context, account string, onlyAuto, dr
 			pending = pending[:max]
 		}
 		r := TriageResult{Account: a.Name}
+		undrafted, draftErr := 0, error(nil) // brouillons demandés à la main et restés à faire
 		for start, size := 0, 0; start < len(pending); start += size {
 			size = min(20, len(pending)-start)
 			if onlyAuto {
@@ -1439,6 +1440,9 @@ func (s *Studio) TriagePending(ctx context.Context, account string, onlyAuto, dr
 						r.Drafted++
 					}
 					if !onlyAuto {
+						if err != nil {
+							undrafted, draftErr = undrafted+1, err
+						}
 						continue
 					}
 					if err == nil {
@@ -1451,6 +1455,10 @@ func (s *Studio) TriagePending(ctx context.Context, account string, onlyAuto, dr
 			if len(answered) == 0 {
 				break // rien d'exploitable : la file attend
 			}
+		}
+		if draftErr != nil {
+			msg := fmt.Sprintf("%d brouillon(s) non rédigé(s), à faire avec « En faire un post ». %s", undrafted, draftErr)
+			r.Error = strings.TrimPrefix(r.Error+" "+msg, " ")
 		}
 		res = append(res, r)
 	}
