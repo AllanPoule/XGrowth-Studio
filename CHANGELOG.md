@@ -13,9 +13,11 @@ dernière version.
   rejouer l'opération, et la panne n'est signalée qu'à son début et à sa fin.
 - **Essais de l'IA** : après un échec ou une réponse incomplète, le tri, les actualités et la synthèse attendent
   1, 2, 4, 8, 16 puis 32 min (60 au plus), par file et par compte. Un contenu n'est essayé que 5 fois quand l'IA répond
-  sans résultat utilisable ; une panne (réseau, délai, clé, quota, erreur serveur) ne compte pas dans ces 5 essais, et
-  le contenu reste essayé jusqu'à 24 fois sans réponse. Après un appel sans résultat, les contenus les moins récemment
-  essayés passent d'abord, en lots plus petits. L'essai est écrit avant l'appel : un redémarrage ne remet rien à zéro.
+  sans résultat utilisable ; une panne (réseau, délai, clé, quota, plafond de dépense, erreur serveur) ne compte pas
+  dans ces 5 essais, et le contenu reste essayé jusqu'à 24 fois sans réponse. Une demande refusée en HTTP 400 par
+  l'API Claude, ou un échec de la CLI Claude Code, compte comme sans réponse. Un plafond qui dure arrête encore un
+  contenu après ces 24 essais (environ 18 h pour un contenu seul) : il se reprend à la main. Après un appel sans
+  résultat, les contenus les moins récemment essayés passent d'abord, en lots plus petits. L'essai est écrit avant l'appel : un redémarrage ne remet rien à zéro.
   Une ligne de journal par essai. Les contenus restent visibles et les demandes faites à la main ne sont pas limitées.
   Une réponse sans aucun brouillon est désormais une erreur, et une synthèse ne se déclenche plus sur des retours
   « Ne pas apprendre ».
