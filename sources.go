@@ -456,6 +456,9 @@ func (s *Studio) DraftNews(ctx context.Context) []NewsResult {
 			if count >= perDay {
 				break
 			}
+			if th = d.aiNewsChunk(th, s.now().UTC()); len(th) == 0 {
+				continue // tous les posts de la source attendent
+			}
 			var brief strings.Builder
 			brief.WriteString("Actualité d'une source primaire suivie. ")
 			brief.WriteString(newsPrompt(a, d.Settings))

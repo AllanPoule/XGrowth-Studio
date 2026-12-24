@@ -1324,6 +1324,10 @@ type TriageResult struct {
 	Error   string `json:"error,omitempty"`
 }
 
+// maxDraftFails : rédactions en échec d'affilée après un tri au-delà desquelles
+// les contenus restants d'un compte ne sont plus demandés à l'IA.
+const maxDraftFails = 2
+
 // TriagePending fait noter par l'IA les contenus « à trier » qu'elle n'a pas
 // encore vus. L'IA ne fait que suggérer (Suggestion, Score, Reason, Angle) :
 // le contenu reste « à trier » jusqu'à une action de l'utilisateur. Seule
@@ -1358,7 +1362,8 @@ func (s *Studio) TriagePending(ctx context.Context, account string, onlyAuto, dr
 			pending = pending[:max]
 		}
 		r := TriageResult{Account: a.Name}
-		undrafted, draftErr := 0, error(nil) // brouillons demandés à la main et restés à faire
+		undrafted, draftErr := 0, error(nil) // brouillons restés à faire, et la dernière erreur
+		draftFails := 0                      // échecs de rédaction d'affilée
 		for start, size := 0, 0; start < len(pending); start += size {
 			size = min(20, len(pending)-start)
 			if onlyAuto {
@@ -1438,20 +1443,29 @@ func (s *Studio) TriagePending(ctx context.Context, account string, onlyAuto, dr
 			r.Kept += len(kept)
 			if draft || a.AutoDraft {
 				for _, id := range kept {
+					// l'IA est tombée après le tri : pas un appel de plus par contenu
+					if draftFails >= maxDraftFails {
+						undrafted++
+						continue
+					}
 					_, err := s.GenerateDrafts(ctx, a.Name, "", id, 1, "")
 					if err == nil {
 						r.Drafted++
+						draftFails = 0
+					} else {
+						undrafted, draftErr = undrafted+1, err
+						draftFails++
 					}
 					if !onlyAuto {
-						if err != nil {
-							undrafted, draftErr = undrafted+1, err
-						}
 						continue
 					}
 					if err == nil {
 						s.aiLog("info", "brouillon IA de @%s rédigé après le tri", a.Handle)
 					} else {
 						s.aiLog("error", "brouillon IA de @%s après le tri : échec (%s)", a.Handle, aiFailureKind(err))
+						if draftFails == maxDraftFails {
+							s.aiLog("warn", "brouillons IA de @%s : rédaction arrêtée après %d échecs d'affilée, les contenus restants sont à rédiger à la main", a.Handle, maxDraftFails)
+						}
 					}
 				}
 			}
@@ -1459,7 +1473,7 @@ func (s *Studio) TriagePending(ctx context.Context, account string, onlyAuto, dr
 				break // rien d'exploitable : la file attend
 			}
 		}
-		if draftErr != nil {
+		if draftErr != nil && !onlyAuto {
 			msg := fmt.Sprintf("%d brouillon(s) non rédigé(s), à faire avec « En faire un post ». %s", undrafted, draftErr)
 			r.Error = strings.TrimPrefix(r.Error+" "+msg, " ")
 		}

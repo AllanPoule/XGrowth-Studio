@@ -163,6 +163,38 @@ func (d *Data) aiBatchLen(kind string, ids []string, full, floor int) int {
 	return n
 }
 
+// aiNewsChunk : les posts d'un fil à rédiger maintenant, en un seul appel. Le
+// fil entier est essayé deux fois (une panne brève ne le découpe pas), puis il
+// est divisé comme un lot (aiBatchLen) : un post qui fait échouer chaque appel
+// ne prive pas les autres. Les moins essayés passent d'abord ; le morceau est
+// rendu dans l'ordre chronologique.
+func (d *Data) aiNewsChunk(thread []*Item, now time.Time) []*Item {
+	var due []*Item
+	for _, it := range thread {
+		if d.aiDue(aiNews, it.ID, now) {
+			due = append(due, it)
+		}
+	}
+	total := func(it *Item) int { return d.AITries[aiKey(aiNews, it.ID)].total() }
+	slices.SortStableFunc(due, func(a, b *Item) int {
+		if c := total(a) - total(b); c != 0 {
+			return c
+		}
+		return d.aiOldestFirst(aiNews, a.ID, b.ID)
+	})
+	n, worst := 0, 0
+	for _, it := range due {
+		worst = max(worst, total(it))
+		if n > 0 && n >= max(1, len(due)>>min(max(worst-1, 0), 30)) {
+			break
+		}
+		n++
+	}
+	due = due[:n]
+	slices.SortStableFunc(due, func(a, b *Item) int { return a.FetchedAt.Compare(b.FetchedAt) })
+	return due
+}
+
 // aiLearningBatch choisit le lot avec aiOldestFirst puis aiBatchLen, en gardant
 // les plus récents à égalité. Le lot est rendu dans l'ordre inverse de ce choix :
 // les derniers essayés d'abord, les jamais essayés à la fin. L'ordre n'est

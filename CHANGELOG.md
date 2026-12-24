@@ -13,6 +13,10 @@ dernière version.
   signalent aussi leurs échecs en erreur, avec un code et sans le message brut.
 - **Essais automatiques arrêtés** : un contenu, une actualité ou un retour que l'automatisme n'essaie plus le dit à
   l'écran, avec la façon de le reprendre à la main, et le journal écrit une seule ligne à l'arrêt.
+- **Un post fautif ne bloque plus sa source** : après deux essais du fil entier, les actualités d'une source sont
+  essayées par morceaux, puis post par post. Un fil ainsi découpé peut donner plusieurs brouillons, dans la limite du
+  jour. Après un tri, la rédaction automatique s'arrête au bout de deux échecs d'affilée, au lieu d'un appel par
+  contenu gardé.
 - **Panne d'écriture** : chaque passage du planificateur commence par une écriture à vide ; tant qu'elle échoue, ni
   publication ni appel IA, et un post programmé reste programmé puis part une seule fois au retour du disque. La
   réservation d'un envoi n'est gardée que si elle est écrite, ce qui n'a pas pu être enregistré est réécrit sans
