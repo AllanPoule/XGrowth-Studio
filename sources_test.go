@@ -30,8 +30,15 @@ func itemsFrom(d *Data, source string) []*Item {
 func TestChangelogBringsOnlyNewEntries(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()
-	f := filepath.Join(t.TempDir(), "CHANGELOG.md")
+	dir := t.TempDir()
+	f := filepath.Join(dir, "CHANGELOG.md")
 	_ = os.WriteFile(f, []byte("# Changelog\n- 1.0 : première version\n"), 0o600)
+	if _, err := e.st.SaveSources("main", SourceSettings{Changelog: f}, nil); err == nil {
+		t.Fatal("sans --changelog-dir, un chemin local doit être refusé")
+	}
+	if err := e.st.SetChangelogDir(dir); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := e.st.SaveSources("main", SourceSettings{Changelog: "CHANGELOG.md"}, nil); err == nil {
 		t.Fatal("un chemin relatif doit être refusé")
 	}
@@ -62,7 +69,10 @@ func TestChangelogBringsOnlyNewEntries(t *testing.T) {
 		t.Fatalf("contenu de veille : %+v", items[0])
 	}
 
-	// changelog par URL
+	// changelog par URL (fonctionne même sans --changelog-dir)
+	if err := e.st.SetChangelogDir(""); err != nil {
+		t.Fatal(err)
+	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, "v2 : nouveautés\n") }))
 	defer srv.Close()
 	oldClient := changelogHTTPClient
@@ -80,6 +90,124 @@ func TestChangelogBringsOnlyNewEntries(t *testing.T) {
 	}
 	if r := e.st.PollSources(ctx, "main", true); r[0].Error != "" || r[0].Changelog != 1 {
 		t.Fatalf("changelog par URL : %+v", r)
+	}
+}
+
+func TestChangelogLocalPathRestrictions(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	allowedDir := t.TempDir()
+	outsideDir := t.TempDir()
+
+	canary := filepath.Join(outsideDir, "secret.txt")
+	if err := os.WriteFile(canary, []byte("CANARY_SECRET_VALUE\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	validFile := filepath.Join(allowedDir, "CHANGELOG.md")
+	if err := os.WriteFile(validFile, []byte("v1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	subDir := filepath.Join(allowedDir, "sub")
+	if err := os.Mkdir(subDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	escapingLink := filepath.Join(allowedDir, "escape.md")
+	if err := os.Symlink(canary, escapingLink); err != nil {
+		t.Fatal(err)
+	}
+	escapingDirLink := filepath.Join(allowedDir, "outlink")
+	if err := os.Symlink(outsideDir, escapingDirLink); err != nil {
+		t.Fatal(err)
+	}
+	traversalPath := filepath.Join(allowedDir, "sub", "..", "..", filepath.Base(outsideDir), "secret.txt")
+	rawDotDot := allowedDir + string(filepath.Separator) + "sub" + string(filepath.Separator) + ".." + string(filepath.Separator) + "CHANGELOG.md"
+
+	// Validation de SetChangelogDir
+	if err := e.st.SetChangelogDir(filepath.Join(outsideDir, "inexistant")); err == nil {
+		t.Fatal("un dossier inexistant doit être refusé")
+	}
+	if err := e.st.SetChangelogDir(canary); err == nil {
+		t.Fatal("un fichier régulier ne doit pas être accepté comme dossier")
+	}
+
+	// Par défaut (changelogDir vide), tous les chemins locaux sont refusés à l'enregistrement et au relevé
+	for _, p := range []string{validFile, canary, "/dev/null", "CHANGELOG.md"} {
+		if _, err := e.st.SaveSources("main", SourceSettings{Changelog: p}, nil); err == nil || !strings.Contains(err.Error(), "XGROWTH_CHANGELOG_DIR") {
+			t.Fatalf("sans racine configurée, %q doit être refusé avec consigne claire : %v", p, err)
+		}
+		acc := e.st.store.Snapshot().Account("main")
+		acc.Sources.Changelog = p
+		if err := e.st.SaveAccount(acc); err == nil || !strings.Contains(err.Error(), "XGROWTH_CHANGELOG_DIR") {
+			t.Fatalf("SaveAccount sans racine : %q doit être refusé : %v", p, err)
+		}
+	}
+
+	// Simulation d'un data.json existant ou modifié manuellement sans racine configurée
+	_ = e.st.store.Update(func(d *Data) error {
+		d.Account("main").Sources.Changelog = canary
+		return nil
+	})
+	if r := e.st.PollSources(ctx, "main", true); len(r) != 1 || r[0].Error == "" || !strings.Contains(r[0].Error, "XGROWTH_CHANGELOG_DIR") {
+		t.Fatalf("relevé d'un chemin local sans racine doit échouer clairement : %+v", r)
+	}
+	if len(itemsFrom(e.st.store.Snapshot(), "changelog")) != 0 {
+		t.Fatal("aucun contenu ne doit être extrait d'un fichier refusé")
+	}
+
+	// Avec une racine configurée, les chemins hors racine, traversées .., symlinks sortants, dossiers et périphériques sont refusés.
+	// La source est vidée d'abord : une valeur inchangée n'est pas recontrôlée à l'enregistrement (voir changelog_test.go).
+	setChangelog(t, e, "")
+	if err := e.st.SetChangelogDir(allowedDir); err != nil {
+		t.Fatal(err)
+	}
+	rejected := []struct {
+		name string
+		path string
+	}{
+		{"outside", canary},
+		{"devnull", "/dev/null"},
+		{"relative", "CHANGELOG.md"},
+		{"traversal", traversalPath},
+		{"dotdot", rawDotDot},
+		{"escaping_symlink", escapingLink},
+		{"escaping_dir_symlink", filepath.Join(escapingDirLink, "secret.txt")},
+		{"directory", subDir},
+		{"root_itself", allowedDir},
+	}
+	for _, tc := range rejected {
+		t.Run("save_"+tc.name, func(t *testing.T) {
+			if _, err := e.st.SaveSources("main", SourceSettings{Changelog: tc.path}, nil); err == nil {
+				t.Fatalf("SaveSources a accepté %q (%s)", tc.path, tc.name)
+			}
+			acc := e.st.store.Snapshot().Account("main")
+			acc.Sources.Changelog = tc.path
+			if err := e.st.SaveAccount(acc); err == nil {
+				t.Fatalf("SaveAccount a accepté %q (%s)", tc.path, tc.name)
+			}
+		})
+		t.Run("poll_"+tc.name, func(t *testing.T) {
+			_ = e.st.store.Update(func(d *Data) error {
+				d.Account("main").Sources.Changelog = tc.path
+				return nil
+			})
+			r := e.st.PollSources(ctx, "main", true)
+			if len(r) != 1 || r[0].Error == "" || r[0].Changelog != 0 {
+				t.Fatalf("PollSources a accepté %q (%s) : %+v", tc.path, tc.name, r)
+			}
+			for _, it := range itemsFrom(e.st.store.Snapshot(), "changelog") {
+				if strings.Contains(it.Text, "CANARY_SECRET_VALUE") {
+					t.Fatalf("fuite du fichier canari via %q (%s)", tc.path, tc.name)
+				}
+			}
+		})
+	}
+
+	// Un fichier régulier dans la racine configurée fonctionne
+	if _, err := e.st.SaveSources("main", SourceSettings{Changelog: validFile}, nil); err != nil {
+		t.Fatalf("fichier valide dans --changelog-dir refusé : %v", err)
+	}
+	if r := e.st.PollSources(ctx, "main", true); len(r) != 1 || r[0].Error != "" || !r[0].Baseline {
+		t.Fatalf("relevé d'un fichier valide échoué : %+v", r)
 	}
 }
 
@@ -194,8 +322,19 @@ func TestAPISources(t *testing.T) {
 	srv, e := tuningServer(t)
 	c := &http.Client{}
 	w, _ := e.st.AddWatch("main", "user", "editeur", 30)
-	f := filepath.Join(t.TempDir(), "CHANGELOG")
+	dir := t.TempDir()
+	f := filepath.Join(dir, "CHANGELOG")
 	_ = os.WriteFile(f, []byte("v1\n"), 0o600)
+	// Sans --changelog-dir, un chemin local est refusé par l'API
+	if st, _ := call(t, c, "POST", srv.URL+"/api/accounts/main/sources", fmt.Sprintf(`{"sources":{"changelog":%q}}`, f)); st != 400 {
+		t.Fatalf("chemin local accepté sans --changelog-dir : HTTP %d", st)
+	}
+	if st, _ := call(t, c, "POST", srv.URL+"/api/accounts/main/sources", `{"sources":{"changelog":"/dev/null"}}`); st != 400 {
+		t.Fatalf("/dev/null accepté sans --changelog-dir : HTTP %d", st)
+	}
+	if err := e.st.SetChangelogDir(dir); err != nil {
+		t.Fatal(err)
+	}
 	body := fmt.Sprintf(`{"sources":{"changelog":%q,"news":true,"method":"m"},"primary":[%q]}`, f, w.ID)
 	if st, m := call(t, c, "POST", srv.URL+"/api/accounts/main/sources", body); st != 200 {
 		t.Fatalf("sources refusées : %v", m)
@@ -308,8 +447,8 @@ func TestChangelogRejectsBlockedURLsOnSaveAndPoll(t *testing.T) {
 		if _, err := e.st.SaveSources("main", SourceSettings{Changelog: u}, nil); err == nil {
 			t.Errorf("SaveSources aurait dû refuser %s", u)
 		}
-		if _, err := fetchText(ctx, u); err == nil {
-			t.Errorf("fetchText aurait dû refuser %s", u)
+		if _, err := fetchChangelog(ctx, u, ""); err == nil {
+			t.Errorf("fetchChangelog aurait dû refuser %s", u)
 		}
 	}
 
@@ -450,31 +589,31 @@ func TestChangelogRedirectToBlockedTargetIsRejected(t *testing.T) {
 
 	// 1. Redirection vers loopback littéral (bloquée par CheckRedirect)
 	redirectLocation = canary.URL + "/marker"
-	if _, err := fetchText(ctx, "http://allowed.example.com/start"); err == nil {
+	if _, err := fetchChangelog(ctx, "http://allowed.example.com/start", ""); err == nil {
 		t.Fatal("la redirection vers loopback aurait dû être refusée")
 	}
 
 	// 2. Redirection vers metadata cloud (bloquée par CheckRedirect)
 	redirectLocation = "http://169.254.169.254/latest/meta-data/"
-	if _, err := fetchText(ctx, "http://allowed.example.com/start"); err == nil {
+	if _, err := fetchChangelog(ctx, "http://allowed.example.com/start", ""); err == nil {
 		t.Fatal("la redirection vers 169.254.169.254 aurait dû être refusée")
 	}
 
 	// 3. Redirection vers un schéma non-HTTP (bloquée par CheckRedirect)
 	redirectLocation = "file:///etc/passwd"
-	if _, err := fetchText(ctx, "http://allowed.example.com/start"); err == nil {
+	if _, err := fetchChangelog(ctx, "http://allowed.example.com/start", ""); err == nil {
 		t.Fatal("la redirection vers file:// aurait dû être refusée")
 	}
 
 	// 4. Redirection vers un hôte résolvant vers loopback (bloquée par DialContext)
 	redirectLocation = "http://rebind.example.com/secret"
-	if _, err := fetchText(ctx, "http://allowed.example.com/start"); err == nil {
+	if _, err := fetchChangelog(ctx, "http://allowed.example.com/start", ""); err == nil {
 		t.Fatal("la redirection vers un hôte résolvant en loopback aurait dû être refusée")
 	}
 
 	// 5. Boucle de redirections dépassant le plafond
 	redirectLocation = "http://allowed.example.com/loop"
-	if _, err := fetchText(ctx, "http://allowed.example.com/start"); err == nil {
+	if _, err := fetchChangelog(ctx, "http://allowed.example.com/start", ""); err == nil {
 		t.Fatal("la boucle de redirections aurait dû être refusée")
 	}
 
