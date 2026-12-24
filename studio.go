@@ -161,6 +161,13 @@ func (s *Studio) SaveAccount(a *Account) error {
 		return err
 	}
 	return s.store.Update(func(d *Data) error {
+		savedModel := ""
+		if old := d.Account(a.Name); old != nil {
+			savedModel = old.AIModel
+		}
+		if err := normalizeModel(&a.AIModel, savedModel); err != nil {
+			return err
+		}
 		if old := d.Account(a.Name); old != nil {
 			if a.Watch == nil {
 				a.Watch = old.Watch

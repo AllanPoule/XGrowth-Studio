@@ -15,11 +15,39 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 )
+
+// modelNameRe : identifiant de modèle IA autorisé (ni tiret initial, ni espace, ni accent, ni caractère de contrôle).
+// Le suffixe [1m] est celui de Claude Code (opus[1m], sonnet[1m]…).
+var modelNameRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,127}(\[1m\])?$`)
+
+// validateModel vérifie qu'un nom de modèle est vide (modèle par défaut du fournisseur) ou conforme à modelNameRe.
+func validateModel(model string) error {
+	if model == "" {
+		return nil
+	}
+	if !modelNameRe.MatchString(model) {
+		return fmt.Errorf("nom de modèle %.80q invalide : videz le champ Modèle pour reprendre le modèle par défaut "+
+			"(en ligne de commande : « settings --model= », ou « account set <nom> --ai-model= » pour un compte)", model)
+	}
+	return nil
+}
+
+// normalizeModel nettoie un modèle à enregistrer et ne le contrôle que s'il diffère de la valeur déjà
+// enregistrée : un ancien nom refusé ne bloque pas les autres réglages. Chaque appel IA le contrôle toujours.
+func normalizeModel(model *string, saved string) error {
+	*model = strings.TrimSpace(*model)
+	if *model == strings.TrimSpace(saved) {
+		return nil
+	}
+	return validateModel(*model)
+}
 
 // baseEnvAllow : variables transmises à toutes les CLI. Aucune ne porte de secret.
 var baseEnvAllow = []string{
@@ -70,7 +98,7 @@ func claudeArgs(system, model string, schema map[string]any) []string {
 	sch, _ := json.Marshal(schema)
 	args := []string{"-p", "--tools", "", "--strict-mcp-config", "--setting-sources", "", "--no-session-persistence",
 		"--output-format", "json", "--json-schema", string(sch), "--system-prompt", system}
-	if model != "" {
+	if model != "" && validateModel(model) == nil {
 		args = append(args, "--model", model)
 	}
 	return args
@@ -130,7 +158,7 @@ func codexArgs(model, cwd, schemaFile, lastFile string) []string {
 	for _, kv := range codexConfig {
 		args = append(args, "-c", kv[0]+"="+kv[1])
 	}
-	if model != "" {
+	if model != "" && validateModel(model) == nil {
 		args = append(args, "-m", model)
 	}
 	return append(args, "-")
@@ -170,7 +198,7 @@ func geminiSettings(authType string) []byte {
 
 func geminiArgs(model, adminPolicy string) []string {
 	args := []string{"--output-format", "json", "--approval-mode", "default", "--admin-policy", adminPolicy}
-	if model != "" {
+	if model != "" && validateModel(model) == nil {
 		args = append(args, "-m", model)
 	}
 	return append(args, "-p", "")
