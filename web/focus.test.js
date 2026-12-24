@@ -134,7 +134,7 @@ test("run() utilise aria-disabled et aria-busy sans disabled, garde le texte et 
   assert.equal(during.ariaDisabled, "true");
   assert.equal(during.ariaBusy, "true");
   assert.equal(during.innerHTML, '<span class="spin" aria-hidden="true"></span>Détecter à nouveau');
-  assert.equal(during.activeElement, btn);
+  assert.ok(during.activeElement === btn, "le bouton garde le focus pendant l'attente");
   assert.equal(btn.getAttribute("aria-disabled"), null);
   assert.equal(btn.getAttribute("aria-busy"), null);
   assert.equal(btn.innerHTML, "<svg></svg> Détecter à nouveau");
@@ -164,7 +164,7 @@ test("run() conserve aria-label sur un bouton icône seul (ob-redetect) et resta
   assert.equal(btn.getAttribute("aria-disabled"), null);
   assert.equal(btn.getAttribute("aria-busy"), null);
   assert.equal(btn.innerHTML, '<svg aria-hidden="true"></svg>');
-  assert.equal(app.document.activeElement, btn);
+  assert.ok(app.document.activeElement === btn, "le bouton garde le focus après l'action");
 });
 
 test("run() et le gestionnaire [data-act] bloquent une seconde activation tant que aria-disabled=true", async () => {
@@ -320,14 +320,14 @@ test("messages : ni le remplacement ni le plafond ne font perdre le focus", () =
   close(0).focus();
   toast("A", true); // remplace le message qui a le focus
   assert.deepEqual(list(), ["B", "C", "A"]);
-  assert.equal(d.activeElement, close(2));
+  assert.ok(d.activeElement === close(2), "focus sur le message de remplacement");
   close(0).focus();
   toast("D", true); // B, la plus ancienne, a le focus : C part
   assert.deepEqual(list(), ["B", "A", "D"]);
-  assert.equal(d.activeElement, close(0));
+  assert.ok(d.activeElement === close(0), "focus sur la plus ancienne, gardée");
   d.press("Escape"); d.press("Escape"); d.press("Escape");
   assert.deepEqual(list(), []);
-  assert.equal(d.activeElement, go);
+  assert.ok(d.activeElement === go, "focus rendu au départ");
 });
 
 test("messages : le bouton Fermer ferme et rend le focus au message suivant, puis à l'élément de départ", () => {
@@ -337,10 +337,10 @@ test("messages : le bouton Fermer ferme et rend le focus au message suivant, pui
   close(0).focus();
   d.pressEnter();
   assert.deepEqual(list(), ["B"]);
-  assert.equal(d.activeElement, close(0));
+  assert.ok(d.activeElement === close(0), "focus au message suivant");
   d.pressEnter();
   assert.deepEqual(list(), []);
-  assert.equal(d.activeElement, go);
+  assert.ok(d.activeElement === go, "focus rendu au départ");
   toast("C", true); close(0).focus(); go.remove(); d.pressEnter();
   assert.equal(d.activeElement.id, "view");
 });
@@ -393,7 +393,7 @@ for (const [how, hit] of [["au clavier", a => { a.next().focus(); a.d.pressEnter
     assert.deepEqual(a.calls.filter(c => c.url === "/api/watch").map(c => c.body.value), ["cible0", "cible1", "cible2", "cible3"]);
     assert.equal(a.count("/api/onboarding/complete"), 0);
     assert.equal(a.wizard.w.step, 6);
-    assert.equal(a.d.activeElement, a.title());
+    assert.ok(a.d.activeElement === a.title(), "focus au titre de l'étape 6");
   });
 }
 
@@ -431,19 +431,19 @@ test("assistant : le titre reçoit le focus à chaque changement d'étape, dans 
     a.next().focus(); a.d.pressEnter();
     await a.release();
     assert.equal(a.wizard.w.step, step);
-    assert.equal(a.d.activeElement, a.title(), `étape ${step}`);
+    assert.ok(a.d.activeElement === a.title(), `étape ${step}`);
   }
   for (let step = 5; step >= 0; step--) {
     a.d.querySelector('[data-act="ob-back"]').focus(); a.d.pressEnter();
     assert.equal(a.wizard.w.step, step);
-    assert.equal(a.d.activeElement, a.title(), `retour à l'étape ${step}`);
+    assert.ok(a.d.activeElement === a.title(), `retour à l'étape ${step}`);
   }
 });
 
 test("assistant : un choix dans la même étape garde le focus sur le choix", () => {
   const a = wizardApp({ step: 4 });
   a.d.querySelector('[data-act="ob-rhythm"][data-i="2"]').focus(); a.d.pressEnter();
-  assert.equal(a.d.activeElement, a.d.querySelector('[data-act="ob-rhythm"][data-i="2"]'));
+  assert.ok(a.d.activeElement === a.d.querySelector('[data-act="ob-rhythm"][data-i="2"]'), "focus gardé sur le choix");
 });
 
 for (const [name, fields] of [["renderSetup", { code: "1", pw: "secret", pw2: "secret" }], ["renderLogin", { pw: "secret" }]]) {
@@ -476,7 +476,7 @@ test("render() : l'empreinte reçue de run() replace le focus quand il était re
   const app = loadStudio({ names: ["render"], hash: "#/settings" }), d = app.document;
   app.setState(STATE());
   app.render();
-  assert.equal(d.activeElement, d.body);
+  assert.ok(d.activeElement === d.body, "sans empreinte, le focus est perdu");
   app.render({ sel: 'button[data-act="logout"]', idx: 0 });
   assert.equal(d.activeElement.dataset.act, "logout");
 });
@@ -490,9 +490,9 @@ for (const [act, row, html] of [
     d.querySelector("#root").innerHTML = html([1, 2, 3].map(() => mk({})).join(""));
     const dels = d.querySelectorAll(`[data-act="${act}"]`);
     dels[0].focus(); await d.pressEnter().done;
-    assert.equal(d.activeElement, dels[1]);
+    assert.ok(d.activeElement === dels[1], "focus à la ligne suivante");
     dels[2].focus(); await d.pressEnter().done;
-    assert.equal(d.activeElement, dels[1]);
+    assert.ok(d.activeElement === dels[1], "focus à la ligne précédente");
     await d.pressEnter().done;
     assert.equal(d.querySelectorAll(row).length, 0);
     assert.equal(d.activeElement.dataset.act, act.replace("del", "add"));
