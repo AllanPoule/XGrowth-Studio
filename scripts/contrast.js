@@ -5,6 +5,13 @@
 const fs = require("fs"), path = require("path");
 const css = fs.readFileSync(path.join(__dirname, "../web/brand.css"), "utf8");
 const appJs = fs.readFileSync(path.join(__dirname, "../web/app.js"), "utf8");
+const appCss = fs.readFileSync(path.join(__dirname, "../web/app.css"), "utf8");
+// Opacité d'un bouton en attente qui a le focus : elle s'applique aussi à l'anneau (outline).
+const waitOpacity = () => {
+  const own = appCss.match(/\.btn\[aria-disabled="true"\]:focus-visible\{[^}]*?opacity:([\d.]+)/);
+  const base = appCss.match(/\.btn\[aria-disabled="true"\]\{[^}]*?opacity:([\d.]+)/);
+  return Number((own || base || [0, 1])[1]);
+};
 const block = (re) => css.match(re)[1];
 const themes = {
   sombre: block(/:root\s*\{([^}]*)\}/),
@@ -50,6 +57,13 @@ for (const [t, b] of Object.entries(themes)) {
     cases.push(["non-texte", 3.0, "--a1", "--" + base, solid("a1"), solid(base)]);
     cases.push(["non-texte", 3.0, "--chart-start", "--" + base, solid("chart-start"), solid(base)]);
     cases.push(["non-texte", 3.0, "--chart-end", "--" + base, solid("chart-end"), solid(base)]);
+  }
+  // zone de dépôt d'image : posée sur .tw-why (--okbg), dans une carte .tweet (--panel)
+  cases.push(["non-texte", 3.0, "--control-border", "--okbg sur --panel (dépôt d'image)", solid("control-border"), over(v("okbg"), solid("panel"))]);
+  // anneau de focus d'un bouton en attente
+  const op = waitOpacity();
+  for (const base of ["bg", "bg2", "panel", "panel2"]) {
+    cases.push(["non-texte", 3.0, "--a1 à " + op, "--" + base + " (focus en attente)", over([...solid("a1"), op], solid(base)), solid(base)]);
   }
   cases.push(["non-texte", 3.0, "--toggle-track-off", "#ffffff", solid("toggle-track-off"), white]);
   cases.push(["non-texte", 3.0, "--toggle-thumb-on", "--a1", solid("toggle-thumb-on"), solid("a1")]);
