@@ -56,6 +56,7 @@ const I = {
   arrowR: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg>',
   arrowL: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5M11 6l-6 6 6 6"/></svg>',
   ext: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h6v6M10 14 21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg>',
+  more: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="5" cy="12" r="1.5" fill="currentColor"/><circle cx="12" cy="12" r="1.5" fill="currentColor"/><circle cx="19" cy="12" r="1.5" fill="currentColor"/></svg>',
 };
 
 // AGPL-3.0 : tout utilisateur du service doit pouvoir obtenir le code source.
@@ -186,7 +187,9 @@ async function run(btn, fn, okMsg, opts = {}) {
   busy = true;
   try {
     const r = await fn();
-    if (okMsg) toast(typeof okMsg === "function" ? okMsg(r) : okMsg);
+    // un bilan { err: true, msg } s'affiche en erreur (icône et annonce), sans coche verte
+    const m = typeof okMsg === "function" ? okMsg(r) : okMsg;
+    if (m) toast(m.msg ?? m, !!m.err);
     if (!opts.noReload) await refresh();
     return r;
   } catch (e) { toast(e.message, true); throw e }
@@ -301,8 +304,19 @@ function applyTheme() {
   const t = pref === "auto" ? (systemLight?.matches ? "light" : "dark") : pref;
   document.documentElement.dataset.theme = t;
   document.querySelector('meta[name="theme-color"]')?.setAttribute("content", t === "light" ? "#f3f5f1" : "#0b1015");
-  const b = document.querySelector('[data-act="theme"]');
-  if (b) { b.innerHTML = themeIcon(); b.title = `Thème : ${THEME_LABEL[pref]}`; b.setAttribute("aria-label", b.title) }
+  const title = `Thème : ${THEME_LABEL[pref]}`;
+  for (const b of $$('[data-act="theme"]')) {
+    b.title = title;
+    b.setAttribute("aria-label", title);
+    const ico = b.querySelector(".mnav-theme-ico");
+    if (ico) {
+      ico.innerHTML = themeIcon();
+      const lbl = b.querySelector(".mnav-theme-lbl");
+      if (lbl) lbl.textContent = title;
+    } else {
+      b.innerHTML = themeIcon();
+    }
+  }
 }
 systemLight?.addEventListener?.("change", () => { if (themePref() === "auto") applyTheme() });
 
@@ -357,7 +371,17 @@ const routesShown = () => ROUTES.filter(x => (x[0] !== "replies" || (S.accounts 
 const route = () => (location.hash.replace(/^#\/?/, "") || "home").split("/")[0];
 // titre d'onglet français propre à chaque vue : « Vue · XGrowth Studio »
 const pageTitle = (k) => { const x = ROUTES.find(y => y[0] === k); return (x ? x[1] : "Accueil") + " · XGrowth Studio" };
-window.addEventListener("hashchange", () => S && render());
+const MOBILE_PRIMARY = ["home", "queue", "compose", "calendar"];
+let mobileMenuOpen = false;
+function setMobileMenu(open, { restoreFocus = false } = {}) {
+  mobileMenuOpen = !!open;
+  const btn = $("#mnav-more-btn"), panel = $("#mnav-menu"), bd = $("#mnav-backdrop");
+  if (btn) btn.setAttribute("aria-expanded", mobileMenuOpen ? "true" : "false");
+  if (panel) panel.hidden = !mobileMenuOpen;
+  if (bd) bd.hidden = !mobileMenuOpen;
+  if (!mobileMenuOpen && restoreFocus) btn?.focus({ preventScroll: true });
+}
+window.addEventListener("hashchange", () => { mobileMenuOpen = false; if (S) render() });
 
 function counts() {
   const q = S.posts.filter(p => inCtx(p.account) && (p.status === "draft" || p.status === "failed") && !p.campaignId && !isHand(p)).length;
@@ -398,13 +422,18 @@ function render() {
   document.title = pageTitle(r);
   if (r !== "watch") watchBaseline = undefined;
   const prov = S.ai?.provider, pinfo = (P || []).find(p => p.id === prov);
+  const shown = routesShown();
+  const mPrimary = MOBILE_PRIMARY.map(k => shown.find(x => x[0] === k)).filter(Boolean);
+  const mOverflow = shown.filter(x => !MOBILE_PRIMARY.includes(x[0]));
+  const mOverflowCount = mOverflow.reduce((n, [k]) => n + (c[k] || 0), 0);
+  const mOverflowActive = mOverflow.some(([k]) => k === r);
   const navItem = ([k, l, ic], cls = "") => `<a href="#/${k}" class="${k === r ? "on" : ""} ${cls}"${k === r ? ' aria-current="page"' : ""}>${ic}<span>${l}</span>${c[k] ? `<span class="count">${c[k]}</span>` : ""}</a>`;
   $("#root").innerHTML = `<div class="app">
     <a class="skip" href="#/${esc(r)}" data-skip>Aller au contenu</a>
     <aside class="side">
       <div class="brand"><span class="mark">${I.logo}</span><span class="brandword">XGrowth<span class="brand-sub">STUDIO</span></span></div>
       ${S.accounts.length > 1 ? `<div class="ctxbox"><label for="ctx-acc">Compte</label>${ctxSelect(true)}</div>` : ""}
-      <nav class="nav">${routesShown().map(x => navItem(x)).join("")}</nav>
+      <nav class="nav" aria-label="Navigation principale">${shown.map(x => navItem(x)).join("")}</nav>
       <div class="grow"></div>
       <button class="aipill" data-go="settings">
         <span class="dot ${pinfo && !pinfo.available ? "off" : ""}"></span>
@@ -416,7 +445,12 @@ function render() {
       <div class="mtop"><span class="mark">${I.logo}</span><span class="brandword">XGrowth<span class="brand-sub">STUDIO</span></span><span class="spacer"></span>${S.accounts.length > 1 ? ctxSelect(true, "ctx-acc-m") : ""}<button class="btn ghost sm" data-go="settings">${esc(providerName(prov))}</button></div>
       <main class="main"><div class="wrap" id="view" tabindex="-1"></div></main>
     </div>
-    <nav class="mnav">${routesShown().filter(x => x[0] !== "published" && (x[0] !== "comments" || (S.campaigns || []).length)).map(([k, l, ic]) => `<a href="#/${k}" class="${k === r ? "on" : ""}"${k === r ? ' aria-current="page"' : ""}>${ic}<span>${l}</span>${c[k] ? `<span class="count">${c[k]}</span>` : ""}</a>`).join("")}</nav>
+    <nav class="mnav" aria-label="Navigation mobile">${mPrimary.map(([k, l, ic]) => `<a href="#/${k}" class="${k === r ? "on" : ""}"${k === r ? ' aria-current="page"' : ""}>${ic}<span>${l}</span>${c[k] ? `<span class="count">${c[k]}</span>` : ""}</a>`).join("")}<button type="button" id="mnav-more-btn" class="mnav-more${mOverflowActive ? " on" : ""}" data-act="mnav-toggle" aria-expanded="${mobileMenuOpen ? "true" : "false"}" aria-controls="mnav-menu">${I.more}<span>Plus</span>${mOverflowCount ? `<span class="count">${mOverflowCount}</span>` : ""}</button></nav>
+    <div id="mnav-backdrop" class="mnav-backdrop" data-act="mnav-close"${mobileMenuOpen ? "" : " hidden"}></div>
+    <div id="mnav-menu" class="mnav-panel" role="region" aria-label="Autres sections"${mobileMenuOpen ? "" : " hidden"}>
+      <nav class="mnav-links" aria-label="Autres sections">${mOverflow.map(([k, l, ic]) => `<a href="#/${k}" data-mnav-link class="${k === r ? "on" : ""}"${k === r ? ' aria-current="page"' : ""}>${ic}<span>${l}</span>${c[k] ? `<span class="count">${c[k]}</span>` : ""}</a>`).join("")}</nav>
+      <div class="mnav-foot"><button type="button" class="btn ghost sm" data-act="theme" title="Thème : ${THEME_LABEL[themePref()]}" aria-label="Thème : ${THEME_LABEL[themePref()]}"><span class="mnav-theme-ico">${themeIcon()}</span><span class="mnav-theme-lbl">Thème : ${THEME_LABEL[themePref()]}</span></button><a class="btn ghost sm" href="${SOURCE_URL}" target="_blank" rel="noopener" title="Code source (AGPL-3.0)">Code source</a><span class="spacer"></span><button type="button" class="btn ghost sm danger" data-act="logout" title="Se déconnecter" aria-label="Se déconnecter">${I.out}<span>Déconnexion</span></button></div>
+    </div>
   </div>`;
   const views = { home: vHome, queue: vQueue, compose: vCompose, calendar: vCalendar, watch: vWatch, published: vPublished, settings: vSettings, comments: vComments, inbox: vInbox, replies: vReplies, reddit: vReddit, control: vControl };
   (views[r] || vHome)($("#view"));
@@ -588,7 +622,7 @@ function vControl(v) {
     <h2>Boucles du planificateur${stale.length ? ` <span class="pill warn">${stale.length}</span>` : ""}</h2>${c.loops.map(l => `<div class="card"><div class="row"><b>${esc(l.label)}</b><span class="spacer"></span>${l.lastAt ? `<span class="muted small">dernier passage ${rel(l.lastAt)} (toutes les ${dur(l.everySec)})</span>` : `<span class="muted small">aucun passage connu</span>`}<span class="pill ${l.stale ? "bad" : "ok"}">${l.stale ? (l.lastAt ? "Trop ancien" : "Jamais passé") : "À l'heure"}</span></div>${l.stale ? `<p class="small mt-8">${l.lastAt ? `Dernier passage il y a ${dur(l.ageSec)}.` : ""} Le planificateur est peut-être arrêté : lancez <code>xgrowth run</code> ou <code>xgrowth serve</code>.</p>` : ""}</div>`).join("")}
     ${sect("Publications en retard", late.filter(l => !l.paused).length || late.length, late.map(l => `<div class="card"><div class="row"><span class="pill ${l.paused ? "" : "warn"}">${l.paused ? "Compte en pause" : l.status === "manual" ? "À publier à la main" : "En retard"}</span><b>@${esc(handleOf(l.account))}</b><span class="muted small">prévu ${fmtDate(l.scheduledAt)} · ${dur(l.lateMin * 60)} de retard</span></div>
         <p class="mt-8-b0">${esc(l.preview)}</p>${l.error ? `<p class="small muted mt-4">${esc(l.error)}</p>` : ""}</div>`).join(""), "Aucune publication en retard.")}
-    ${sect("Connexions à renouveler", conns.length, conns.map(k => `<div class="card"><div class="row"><span class="pill ${k.state === "expiring" ? "warn" : "bad"}">${{ expired: "Expirée", expiring: "Bientôt expirée", disconnected: "Non connecté", missing: "Jeton absent" }[k.state] || k.state}</span><b>@${esc(handleOf(k.account))}</b><span class="muted small">${esc(k.backend)}${k.expiresAt ? ` · échéance ${fmtDate(k.expiresAt)}` : ""}</span><span class="spacer"></span>${k.backend === "linkedin" ? `<button class="btn sm primary" data-act="li-connect" data-name="${esc(k.account)}">${k.state === "disconnected" ? "Se connecter" : "Reconnecter"}</button>` : ""}</div><p class="small muted mt-8">${esc(k.detail)}</p></div>`).join(""), "Aucune connexion à renouveler.")}
+    ${sect("Connexions à renouveler", conns.length, conns.map(k => `<div class="card"><div class="row"><span class="pill ${k.state === "expiring" ? "warn" : "bad"}">${{ expired: "Expirée", expiring: "Bientôt expirée", disconnected: "Non connecté", missing: "Jeton absent", invalid: "Configuration invalide" }[k.state] || k.state}</span><b>@${esc(handleOf(k.account))}</b><span class="muted small">${esc(k.backend)}${k.expiresAt ? ` · échéance ${fmtDate(k.expiresAt)}` : ""}</span><span class="spacer"></span>${k.backend === "linkedin" ? `<button class="btn sm primary" data-act="li-connect" data-name="${esc(k.account)}">${k.state === "disconnected" ? "Se connecter" : "Reconnecter"}</button>` : ""}</div><p class="small muted mt-8">${esc(k.detail)}</p></div>`).join(""), "Aucune connexion à renouveler.")}
     ${c.unmonitored.length ? `<p class="hint">Pas de date d'expiration exposée par le backend de : ${c.unmonitored.map(n => "@" + esc(handleOf(n))).join(", ")}. Une panne de connexion apparaît alors comme un échec de publication.</p>` : ""}
     <h2>Pause par compte</h2>
     ${accs.map(a => `<div class="card"><div class="row"><b>@${esc(a.handle || a.name)}</b><span class="pill ${a.paused ? "warn" : "ok"}">${a.paused ? "En pause" : "Actif"}</span>${a.paused && a.since ? `<span class="muted small">depuis ${fmtDate(a.since)}</span>` : ""}<span class="spacer"></span>
@@ -883,6 +917,16 @@ function sortItems(items) {
 // pas pour une entrée de changelog, un dépôt GitHub ou une news.
 const isXPost = i => /^\d{1,25}$/.test(String(i.tweetId || "")) && /(^|\/\/)(x|twitter)\.com\//.test(String(i.url || "https://x.com/"));
 
+// Contenu que l'automatisme n'essaie plus (S.aiStopped, déduit des compteurs
+// par le serveur) : la mention dit comment le reprendre à la main.
+function stoppedNote(i) {
+  const has = k => (S.aiStopped?.[k] || []).includes(i.id), ways = [];
+  if (has("triage")) ways.push(`Pour le trier, cliquez « Trier avec l'IA »${isRedditItem(i) ? " dans la Veille" : ""}. Si le tri échoue encore, cliquez « Ignorer ».`);
+  if (has("news")) ways.push("Pour rédiger l'actualité, cliquez « En faire un post ».");
+  return ways.length ? stoppedBox(ways.join(" ")) : "";
+}
+const stoppedBox = how => `<p class="ai-stopped">${I.alert}<span><b>Essais automatiques arrêtés.</b> ${esc(how)}</span></p>`;
+
 function itemCard(i) {
   if (isRedditItem(i)) return redditItemCard(i); // Reddit : fil à commenter, jamais un post X
   const src = i.source.replace("watch:user:", "@").replace("watch:search:", "🔎 ").replace("bookmarks", "signet").replace("manual", "ajout manuel");
@@ -894,6 +938,7 @@ function itemCard(i) {
     <div class="ic-head"><div class="av sm">${esc((i.author || "?")[0])}</div><div class="ic-who"><b>@${esc(i.author)}</b><span class="small muted">${rel(i.fetchedAt)} · ${esc(src)}</span></div>${isNew(i) ? `<span class="pill new" title="Récupéré depuis votre dernière visite">New</span>` : ""}</div>
     ${sugg || st ? `<div class="ic-pills">${sugg}${st}</div>` : ""}
     <div class="ic-text">${esc(i.text)}</div>
+    ${stoppedNote(i)}
     <div class="small muted">♥ ${nf(i.likes)} · 👁 ${nf(i.views)}${url ? ` · <a href="${esc(url)}" target="_blank" rel="noopener">Ouvrir sur X</a>` : ""}</div>
     ${i.reason ? `<div class="tw-why ic-why">${I.bulb}<span>${esc(i.reason)}${i.angle ? ` — <b>angle :</b> ${esc(i.angle)}` : ""}</span></div>` : ""}
     <div class="ic-actions">
@@ -1053,7 +1098,7 @@ function feedbackList() {
     ? `<div class="fb-diff"><div><span class="small faint">IA</span> ${esc(l.before)}</div><div><span class="small faint">Vous</span> ${esc(l.after)}</div></div>`
     : `<div>${esc(l.text)}</div>`;
   return `<h3 class="mt-18">Vos derniers retours</h3><div class="fb-list">${shown.map(l => `<div class="fb ${l.ignored ? "off" : ""}">
-    <div class="fb-head"><span class="pill ${l.source === "edit" ? "accent" : ""}">${FB_SOURCE[l.source || ""]}</span>
+    <div class="fb-head"><span class="pill ${l.source === "edit" ? "accent" : ""}">${FB_SOURCE[l.source || ""]}</span>${l.ignored ? `<span class="pill">Ignoré</span>` : ""}
       <span class="small muted">${fmtDate(l.createdAt, { dateStyle: "short" })} · ${l.account ? "@" + esc(handleOf(l.account)) : "tous les comptes"}${l.postId ? ` · post ${esc(l.postId)}` : ""}${l.synthesizedAt ? " · synthétisé" : ""}</span>
       <span class="spacer"></span><button class="btn ghost sm" data-act="unlearn" data-id="${esc(l.id)}" title="Supprimer ce retour" aria-label="Supprimer ce retour">✕</button></div>
     ${body(l)}
@@ -1101,6 +1146,7 @@ function rulesBlock() {
       <label class="small muted lbl-flex">Réexamen des règles (jours)<input type="number" min="1" max="730" value="${S.settings.ruleReviewDays || 90}" class="w-70" data-setting="ruleReviewDays"></label>
       <span class="spacer"></span><span class="small muted">${pending} retour${pending > 1 ? "s" : ""} à synthétiser</span>
       <button class="btn sm" data-act="synthesize" ${pending < 2 ? "disabled title=\"2 retours au moins\"" : ""}>${I.spark} Synthétiser maintenant</button></div>
+    ${S.aiStopped?.synthesis?.length ? stoppedBox(`${S.aiStopped.synthesis.length} retour(s) ne sont plus synthétisés tout seuls. Pour les reprendre, cliquez « Synthétiser maintenant »${pending < 2 ? " (2 retours au moins : ajoutez une leçon)" : ""}.`) : ""}
     <div class="row mt-8"><label class="toggle"><input type="checkbox" data-setting="autoPerfAnalysis" ${S.settings.autoPerfAnalysis ? "checked" : ""}><span class="sw"></span>Analyse hebdomadaire des performances</label>
       <span class="spacer"></span><span class="small muted">Les règles de performance restent à valider.</span>
       <button class="btn sm" data-act="perf-analyze">${I.spark} Analyser les performances</button></div>
@@ -1108,17 +1154,60 @@ function rulesBlock() {
     ${old.length ? `<details class="tune mt-10"><summary>Règles refusées ou retirées (${old.length})</summary><table><thead><tr><th>Portée</th><th>Règle</th><th>Actions</th></tr></thead><tbody>${old.map(row).join("")}</tbody></table></details>` : ""}`;
 }
 
-// bilan de POST /api/rules/analyze : nombre de règles proposées, suivi de
-// chaque compte en échec avec sa catégorie (a.error ne contient jamais le
-// message du fournisseur) ; sans proposition, l'issue de chaque compte
-// (texte brut : toast l'échappe)
+// ---- bilans:begin
+// Bilans des actions qui répondent 200 même quand une partie a échoué : run()
+// les affiche en erreur et le message dit aussi ce qui a réussi. Texte brut :
+// toast l'échappe. Les erreurs viennent du serveur, sans texte de fournisseur.
+const bilan = (msg, failed) => failed ? { err: true, msg } : msg;
+
+// POST /api/rules/synthesize : proposed vaut null sans nouvelle règle
+const synthMsg = r => r.proposed?.length ? `${r.proposed.length} règle(s) tirée(s) de ${r.examined} retours` : `${r.examined} retours relus, aucune règle nouvelle`;
+
+// POST /api/rules/analyze : nombre de règles proposées, suivi de chaque compte
+// en échec avec sa catégorie ; sans proposition, l'issue de chaque compte
 function perfMsg(r) {
   const accs = r?.accounts || [], n = accs.reduce((t, a) => t + (a.proposed || []).length, 0);
   if (!accs.length) return "Aucun compte à analyser";
   const failed = a => `@${handleOf(a.account)} : analyse en échec (${a.error})`;
-  if (n) return [`${n} règle(s) proposée(s)`, ...accs.filter(a => a.error).map(failed)].join(" · ");
-  return accs.map(a => a.error ? failed(a) : `@${handleOf(a.account)} : ${a.skipped || "aucune règle nouvelle"}`).join(" · ");
+  const ko = accs.some(a => a.error);
+  if (n) return bilan([`${n} règle(s) proposée(s)`, ...accs.filter(a => a.error).map(failed)].join(" · "), ko);
+  return bilan(accs.map(a => a.error ? failed(a) : `@${handleOf(a.account)} : ${a.skipped || "aucune règle nouvelle"}`).join(" · "), ko);
 }
+function triageMsg(r) {
+  const line = x => {
+    const done = x.triaged ? `${x.triaged} contenu(s) noté(s), ${x.kept} suggéré(s)` : "";
+    if (!x.error) return (r.length > 1 ? `@${handleOf(x.account)} : ` : "") + (done || "Tout est déjà noté");
+    return `@${handleOf(x.account)} : ${done ? done + ", puis un échec. " : "tri en échec. "}${x.error}`;
+  };
+  return bilan(r.map(line).join(" · ") || "Rien à trier", r.some(x => x.error));
+}
+function newsMsg(r) {
+  const line = x => !x.error ? `${x.drafted} actualité(s) rédigée(s)`
+    : `@${handleOf(x.account)} : ${x.drafted ? `${x.drafted} actualité(s) rédigée(s), puis un échec. ` : "actualité non rédigée. "}${x.error}`;
+  return bilan(r.map(line).join(" · ") || "Aucune actualité prête (fil encore actif, déjà traitée ou rien de nouveau)", r.some(x => x.error));
+}
+function fetchMsg(r) {
+  if (!r.length) return "Aucune cible suivie";
+  return bilan(r.map(x => x.error ? `${x.source || "@" + handleOf(x.account)} : ${x.error}` : `${x.source.replace("watch:", "")} +${x.added}`).join(" · "), r.some(x => x.error));
+}
+function pollMsg(r) {
+  const line = x => {
+    const errors = [x.error, x.redditError && "Reddit : " + x.redditError].filter(Boolean);
+    const found = x.baseline ? "Référence enregistrée" : `${x.changelog} nouveauté(s) du changelog, ${x.stars} dépôt(s) étoilé(s), ${x.reddit || 0} fil(s) Reddit`;
+    if (!errors.length) return found;
+    return [...errors, x.changelog || x.stars || x.reddit ? "Le reste a été relevé : " + found : ""].filter(Boolean).join(" · ");
+  };
+  return bilan(r.map(line).join(" · ") || "Aucune source réglée pour ce compte", r.some(x => x.error || x.redditError));
+}
+function campMsg(r) {
+  return bilan(`${r.searches} recherche(s), ${r.found} trouvé(s), ${r.qualified} réponse(s) à valider${r.error ? " ; " + r.error : ""}`, !!r.error);
+}
+// « rédiger directement » : une idée restée non rédigée est un échec de l'IA
+function ideaMsg(r, autoDraft) {
+  const left = autoDraft ? r.filter(i => i.status !== "drafted").length : 0;
+  return bilan(`${r.length} idée(s) proposée(s)` + (left ? `, mais ${left} non rédigée(s) : l'IA a échoué. Rédigez-les depuis la banque d'idées.` : ""), left > 0);
+}
+// ---- bilans:end
 
 function vSettings(v) {
   const s = S.settings, sel = S.ai?.provider;
@@ -1179,7 +1268,7 @@ function accountForm(a) {
       <div class="grid"><div><label class="l">Handle X</label><input name="handle" value="${esc(a.handle)}"></div>
         <div><label class="l">Connexion</label><select name="backend">${["agentx", "xapi", "dryrun"].map(b => `<option value="${b}" ${a.backend === b ? "selected" : ""}>${{ agentx: "AgentX (session X)", xapi: "API X officielle", dryrun: "Simulation" }[b]}</option>`).join("")}</select></div>
         <div><label class="l">Session agentx</label><input name="agentxAccount" value="${esc(a.agentxAccount || "")}"></div>
-        <div><label class="l">Variable du jeton API X</label><input name="xapiTokenEnv" value="${esc(a.xapiTokenEnv || "")}" placeholder="X_USER_TOKEN"></div>
+        <div><label class="l">Variable du jeton API X</label><input name="xapiTokenEnv" value="${esc(a.xapiTokenEnv || "")}" placeholder="X_USER_TOKEN"><div class="hint">Vide (<code>X_USER_TOKEN</code>), <code>X_USER_TOKEN_…</code> ou <code>X_TOKEN_…</code>.</div></div>
         <div><label class="l">Fuseau horaire</label><input name="timezone" value="${esc(a.timezone)}"></div></div>
       <h3 class="mt-20">Profil</h3>
       <div class="grid"><div><label class="l">Rôle</label><select name="role">${ROLES.map(([k, l]) => `<option value="${k}" ${(a.role || "personnel") === k ? "selected" : ""}>${l}</option>`).join("")}</select>
@@ -1280,7 +1369,9 @@ const actions = {
     const next = THEMES[(THEMES.indexOf(themePref()) + 1) % THEMES.length];
     store.set("theme", next); applyTheme(); toast(`Thème : ${THEME_LABEL[next]}`);
   },
-  async logout() { await api("/api/auth/logout", {}); S = null; boot() },
+  async logout() { mobileMenuOpen = false; await api("/api/auth/logout", {}); S = null; boot() },
+  "mnav-toggle"() { setMobileMenu(!mobileMenuOpen) },
+  "mnav-close"() { setMobileMenu(false, { restoreFocus: true }) },
   async generate(b) {
     const ctx = b.dataset.ctx, acc = $("#acc-" + ctx).value, topic = $("#brief-" + ctx).value, n = +store.get("n", 3), type = $("#type-" + ctx)?.value || "";
     const ps = await run(b, () => api("/api/draft", { account: acc, topic, n, type }), r => `${r.length} brouillon${r.length > 1 ? "s" : ""} prêt${r.length > 1 ? "s" : ""} à valider`, { wait: "Écriture…", noReload: true });
@@ -1426,9 +1517,9 @@ const actions = {
       return p;
     }, "Ajouté à la file");
   },
-  async fetch(b) { await run(b, () => api("/api/fetch", {}), r => r.length ? r.map(x => x.error ? `${x.source} : ${x.error}` : `${x.source.replace("watch:", "")} +${x.added}`).join(" · ") : "Aucune cible suivie", { wait: "Lecture…" }) },
+  async fetch(b) { await run(b, () => api("/api/fetch", {}), fetchMsg, { wait: "Lecture…" }) },
   async bookmarks(b) { await run(b, () => api("/api/bookmarks", { account: $("#wacc").value, n: 20 }), r => `${r.added} signet(s) importé(s)`) },
-  async triage(b) { await run(b, () => api("/api/triage", { account: $("#wacc").value }), r => r.map(x => x.error || (x.triaged ? `${x.triaged} contenu(s) noté(s), ${x.kept} suggéré(s)` : "Tout est déjà noté")).join(" · ") || "Rien à trier", { wait: "Tri…" }) },
+  async triage(b) { await run(b, () => api("/api/triage", { account: $("#wacc").value }), triageMsg, { wait: "Tri…" }) },
   async "watch-add"(b) {
     const kind = $("#wk .on").dataset.k;
     await run(b, () => api("/api/watch", { account: $("#wacc").value, kind, value: $("#wv").value, every: +$("#we").value }), "Ajouté à la veille");
@@ -1467,7 +1558,7 @@ const actions = {
   },
   async "fb-all"() { store.set("fbAll", 1); render() },
   async "fb-ignore"(b) { await run(null, () => api(`/api/learnings/${b.dataset.id}`, { ignored: b.checked })) },
-  async "idea-suggest"(b) { await run(b, () => api("/api/ideas/suggest", { account: $("#idea-acc").value }), r => `${r.length} idée(s) proposée(s)`, { wait: "Réflexion…" }) },
+  async "idea-suggest"(b) { const acc = $("#idea-acc").value; await run(b, () => api("/api/ideas/suggest", { account: acc }), r => ideaMsg(r, acct(acc)?.ideas?.autoDraft), { wait: "Réflexion…" }) },
   async "idea-keep"(b) { await run(b, () => api(`/api/ideas/${b.dataset.id}/keep`, {}), "Idée retenue") },
   async "idea-dismiss"(b) { await run(b, () => api(`/api/ideas/${b.dataset.id}/dismiss`, {}), "Idée écartée") },
   async "idea-draft"(b) { await run(b, () => api(`/api/ideas/${b.dataset.id}/draft`, {}), "Post rédigé : il attend dans « À valider »", { wait: "Écriture…" }) },
@@ -1482,7 +1573,7 @@ const actions = {
     box.innerHTML = (S.defaults?.postTypes || []).map(typeRow).join(""); syncTypesEmpty(box);
   },
   async "pt-del"(b) { dirty = true; const box = b.closest("[data-types]"); b.closest(".ptype").remove(); syncTypesEmpty(box) },
-  async synthesize(b) { await run(b, () => api("/api/rules/synthesize", {}), r => r.proposed.length ? `${r.proposed.length} règle(s) tirée(s) de ${r.examined} retours` : `${r.examined} retours relus, aucune règle nouvelle`, { wait: "Synthèse…" }) },
+  async synthesize(b) { await run(b, () => api("/api/rules/synthesize", {}), synthMsg, { wait: "Synthèse…" }) },
   async "perf-analyze"(b) { await run(b, () => api("/api/rules/analyze", {}), perfMsg, { wait: "Analyse…" }) },
   async "rule-accept"(b) { await run(b, () => api(`/api/rules/${b.dataset.id}/accept`, { text: $(`[data-rule="${b.dataset.id}"]`)?.value || "" }), "Règle en place") },
   async "rule-refuse"(b) { await run(b, () => api(`/api/rules/${b.dataset.id}/refuse`, {}), "Règle refusée") },
@@ -1499,7 +1590,7 @@ let SRC = null; // état des sources (GET /api/sources), chargé avec les régla
 function sourcesBox(a) {
   const src = a.sources || {}, rd = src.reddit || {}, users = (a.watch || []).filter(w => w.kind === "user");
   return `<details class="tune mt-18" data-sources="${esc(a.name)}"><summary>${I.radar} Sources de ce compte</summary>
-    <label class="l">Changelog du produit (build in public)</label><input aria-label="Changelog du produit" data-src="changelog" value="${esc(src.changelog || "")}" placeholder="https://exemple.fr/CHANGELOG.md ou /chemin/absolu/CHANGELOG.md">
+    <label class="l">Changelog du produit (build in public)</label><input aria-label="Changelog du produit" data-src="changelog" value="${esc(src.changelog || "")}" placeholder="https://exemple.fr/CHANGELOG.md">
     <div class="hint">Les nouvelles lignes arrivent dans la veille ; le premier relevé sert de référence.</div>
     <label class="l">Dépôts GitHub étoilés</label><input aria-label="Dépôts GitHub étoilés" data-src="githubUser" value="${esc(src.githubUser || "")}" placeholder="Votre identifiant GitHub">
     <div class="hint">Chaque nouveau dépôt étoilé devient un contenu de veille.</div>
@@ -1566,8 +1657,8 @@ Object.assign(actions, {
     const primary = $$("[data-primary]", box).filter(c => c.checked).map(c => c.dataset.primary);
     await run(b, () => api(`/api/accounts/${encodeURIComponent(b.dataset.name)}/sources`, { sources, primary }), "Sources enregistrées");
   },
-  async "src-poll"(b) { await run(b, () => api("/api/sources/poll", { account: b.dataset.name }), r => r.length ? r.map(x => x.error || x.redditError || (x.baseline ? "Référence enregistrée" : `${x.changelog} nouveauté(s) du changelog, ${x.stars} dépôt(s) étoilé(s), ${x.reddit || 0} fil(s) Reddit`)).join(" · ") : "Aucune source réglée pour ce compte", { wait: "Relevé…" }) },
-  async "news-now"(b) { await run(b, () => api("/api/news/draft", {}), r => r.length ? r.map(x => x.error || `${x.drafted} actualité(s) rédigée(s)`).join(" · ") : "Aucune actualité prête (fil encore actif, déjà traitée ou rien de nouveau)", { wait: "Écriture…" }) },
+  async "src-poll"(b) { await run(b, () => api("/api/sources/poll", { account: b.dataset.name }), pollMsg, { wait: "Relevé…" }) },
+  async "news-now"(b) { await run(b, () => api("/api/news/draft", {}), newsMsg, { wait: "Écriture…" }) },
   async "src-common-save"(b) {
     const box = $("#src-common"), o = {};
     $$("[data-srcg]", box).forEach(i => { o[i.dataset.srcg] = i.type === "number" ? (+i.value || 0) : i.value.trim() });
@@ -1607,7 +1698,7 @@ async function mkReply(b, quote) {
 
 function aiTestResult(r) {
   return r.ok ? `<div class="sample"><div class="row small muted mb-6">${I.check.replace("<svg", '<svg class="ico-14-ok"')} ${esc(providerName(r.provider))} répond en ${(r.ms / 1000).toFixed(1)} s</div>« ${esc(r.sample)} »</div>`
-    : `<div class="tw-err mt-12">${esc(r.error)}</div>`;
+    : `<div class="tw-err mt-12" role="alert">${esc(r.error)}</div>`;
 }
 
 async function dropMedia(id, file) {
@@ -1634,7 +1725,27 @@ document.addEventListener("change", async e => {
   if (lf) { store.set("lineFilter", lf.value); render() }
 });
 
+document.addEventListener("keydown", e => {
+  if (e.key === "Escape" && mobileMenuOpen) {
+    e.preventDefault();
+    setMobileMenu(false, { restoreFocus: true });
+  }
+});
+
 document.addEventListener("click", async e => {
+  if (mobileMenuOpen) {
+    const mLink = e.target.closest("#mnav-menu a[data-mnav-link]");
+    if (mLink) {
+      const target = (mLink.getAttribute("href") || "").replace(/^#\/?/, "").split("/")[0];
+      setMobileMenu(false, { restoreFocus: target === route() });
+      return;
+    }
+    if (!e.target.closest("#mnav-menu, #mnav-more-btn")) {
+      const primaryLink = e.target.closest(".mnav a");
+      setMobileMenu(false, { restoreFocus: !primaryLink });
+      if (e.target.closest("[data-act='mnav-close']")) return;
+    }
+  }
   if (e.target.closest("[data-skip]")) { e.preventDefault(); $("#view")?.focus(); return }
   const go = e.target.closest("[data-go]");
   if (go) { location.hash = "#/" + go.dataset.go; return }
@@ -1718,7 +1829,7 @@ const wizard = {
     } else if (w.method === "xapi") {
       x.innerHTML = `<div class="card"><label class="l">Votre handle X</label><input aria-label="Votre handle X" id="oh" value="${esc(w.handle)}" placeholder="@moncompte">
         <label class="l">Variable d'environnement du jeton (sur le serveur)</label><input aria-label="Variable d'environnement du jeton" id="otk" value="${esc(w.tokenEnv || "X_USER_TOKEN")}">
-        <p class="hint">Créez une app sur developer.x.com, générez un jeton OAuth 2.0 utilisateur (scopes tweet.read tweet.write users.read bookmark.read) et définissez-le dans l'environnement du service.</p></div>`;
+        <p class="hint">Créez une app sur developer.x.com, générez un jeton OAuth 2.0 utilisateur (scopes tweet.read tweet.write users.read bookmark.read) et définissez-le dans l'environnement du service (nom autorisé : <code>X_USER_TOKEN</code>, <code>X_USER_TOKEN_…</code> ou <code>X_TOKEN_…</code>).</p></div>`;
     } else {
       x.innerHTML = `<div class="card"><label class="l">Handle X à simuler</label><input aria-label="Handle X à simuler" id="oh" value="${esc(w.handle)}" placeholder="@moncompte"><p class="hint">Vous pourrez passer à une vraie connexion plus tard dans les réglages.</p></div>`;
     }
@@ -1861,6 +1972,7 @@ function redditItemCard(i) {
     <div class="ic-head"><div class="av sm">r/</div><div class="ic-who"><b>r/${esc(sub)}</b><span class="small muted">${i.postedAt ? rel(i.postedAt) : rel(i.fetchedAt)}${i.author ? ` · u/${esc(i.author)}` : ""}</span></div></div>
     ${st ? `<div class="ic-pills">${st}</div>` : ""}
     <div class="ic-text"><b>${esc(title)}</b>${rest ? `<div class="small mt-6 pre-wrap">${esc(rest.length > 400 ? rest.slice(0, 400) + "…" : rest)}</div>` : ""}</div>
+    ${stoppedNote(i)}
     ${url ? `<div class="small muted"><a href="${esc(url)}" target="_blank" rel="noopener noreferrer">Ouvrir le fil dans votre navigateur</a></div>` : ""}
     <div class="ic-actions">
       <button class="btn primary sm" data-act="reddit-draft" data-id="${esc(i.id)}" data-acc="${esc(i.account)}">${I.spark} Rédiger une réponse</button>
@@ -2080,7 +2192,7 @@ function readCampaign(box) {
 }
 
 Object.assign(actions, {
-  async "camp-run"(b) { await run(b, () => api(`/api/campaigns/${b.dataset.id}/run`, {}), r => `${r.searches} recherche(s), ${r.found} trouvé(s), ${r.qualified} réponse(s) à valider${r.error ? " ; " + r.error : ""}`, { wait: "Recherche…" }) },
+  async "camp-run"(b) { await run(b, () => api(`/api/campaigns/${b.dataset.id}/run`, {}), campMsg, { wait: "Recherche…" }) },
   async "camp-new"() { const box = $("#camp-new"); box.innerHTML = box.innerHTML ? "" : campaignForm(null); dirty = true },
   async "camp-save"(b) {
     const box = b.closest("[data-camp]"), c = readCampaign(box);

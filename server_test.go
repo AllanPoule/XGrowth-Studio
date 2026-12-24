@@ -206,6 +206,90 @@ func TestHostGuardAndCSRFHeader(t *testing.T) {
 	if r2.StatusCode != 403 {
 		t.Fatalf("POST sans en-tête X-XGrowth accepté : %d", r2.StatusCode)
 	}
+	r3, _ := http.Post(srv.URL+"/api/auth/logout", "application/json", strings.NewReader(`{}`))
+	if r3.StatusCode != 403 {
+		t.Fatalf("POST /api/auth/logout sans en-tête X-XGrowth accepté : %d", r3.StatusCode)
+	}
+}
+
+func TestLogoutCSRFAndCookieAttributes(t *testing.T) {
+	srv, store := testServer(t)
+	code, err := EnsureSetupCode(store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	jar := &cookieJar{}
+	c := &http.Client{Jar: jar}
+	if st, m := call(t, c, "POST", srv.URL+"/api/auth/setup", `{"code":"`+code+`","password":"motdepasse-solide"}`); st != 200 {
+		t.Fatalf("installation refusée : %d %v", st, m)
+	}
+
+	// Sans X-XGrowth : 403, aucun Set-Cookie, session préservée.
+	req, _ := http.NewRequest("POST", srv.URL+"/api/auth/logout", nil)
+	req.Header.Set("X-Forwarded-Proto", "https")
+	resp, err := c.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("POST /api/auth/logout sans X-XGrowth : statut %d, attendu 403", resp.StatusCode)
+	}
+	if len(resp.Cookies()) != 0 {
+		t.Fatalf("POST /api/auth/logout refusé ne doit pas émettre de Set-Cookie : %+v", resp.Cookies())
+	}
+	if st, _ := call(t, c, "GET", srv.URL+"/api/state", ""); st != http.StatusOK {
+		t.Fatalf("la session doit rester active après un logout refusé, statut %d", st)
+	}
+
+	// Avec X-XGrowth: 1, corps {} (comme le SPA) et HTTP vs HTTPS (X-Forwarded-Proto).
+	for _, tc := range []struct {
+		name   string
+		body   string
+		proto  string
+		secure bool
+	}{
+		{"http-json-body", `{}`, "", false},
+		{"https-empty-body", "", "https", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client := &http.Client{Jar: &cookieJar{}}
+			if st, _ := call(t, client, "POST", srv.URL+"/api/auth/login", `{"password":"motdepasse-solide"}`); st != http.StatusOK {
+				t.Fatalf("connexion refusée : %d", st)
+			}
+			r, _ := http.NewRequest("POST", srv.URL+"/api/auth/logout", strings.NewReader(tc.body))
+			r.Header.Set("X-XGrowth", "1")
+			if tc.proto != "" {
+				r.Header.Set("X-Forwarded-Proto", tc.proto)
+			}
+			res, err := client.Do(r)
+			if err != nil {
+				t.Fatal(err)
+			}
+			res.Body.Close()
+			if res.StatusCode != http.StatusOK {
+				t.Fatalf("logout : statut %d, attendu 200", res.StatusCode)
+			}
+			var cleared *http.Cookie
+			for _, ck := range res.Cookies() {
+				if ck.Name == sessionCookie {
+					cleared = ck
+				}
+			}
+			if cleared == nil {
+				t.Fatal("cookie xg_session absent de la réponse logout")
+			}
+			if cleared.Value != "" || cleared.Path != "/" || cleared.MaxAge >= 0 || !cleared.HttpOnly || cleared.SameSite != http.SameSiteStrictMode {
+				t.Errorf("attributs du cookie logout incorrects : %+v", cleared)
+			}
+			if cleared.Secure != tc.secure {
+				t.Errorf("Secure=%v, attendu %v", cleared.Secure, tc.secure)
+			}
+			if st, _ := call(t, client, "GET", srv.URL+"/api/state", ""); st != http.StatusUnauthorized {
+				t.Fatalf("la session doit être révoquée après logout, statut %d", st)
+			}
+		})
+	}
 }
 
 // cookieJar minimal (évite net/http/cookiejar et ses règles de domaine sur 127.0.0.1).
@@ -376,5 +460,101 @@ func TestAcceptsGzip(t *testing.T) {
 		if got := acceptsGzip(h); got != want {
 			t.Errorf("acceptsGzip(%q) = %v, attendu %v", h, got, want)
 		}
+	}
+}
+
+func TestAPIRejectsInvalidAIModelNames(t *testing.T) {
+	srv, store := testServer(t)
+	code, err := EnsureSetupCode(store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := &http.Client{Jar: &cookieJar{}}
+	if st, m := call(t, c, "POST", srv.URL+"/api/auth/setup", `{"code":"`+code+`","password":"motdepasse-solide"}`); st != 200 {
+		t.Fatalf("setup refusé : %d %v", st, m)
+	}
+
+	marker := filepath.Join(t.TempDir(), "gemini-invoked")
+	fakeCLI(t, "gemini", "printf '%s\n' \"$@\" >> "+marker+"\necho '{\"response\":\"{\\\"text\\\":\\\"ok\\\",\\\"rationale\\\":\\\"r\\\"}\"}'\n")
+	// Pré-chauffe DetectProviders (qui lance `gemini --version` une fois) puis efface le marqueur.
+	DetectProviders(true)
+	_ = os.Remove(marker)
+
+	invalidModels := []string{
+		"--version",
+		"--yolo",
+		"gpt 5",
+		"gemini\t--yolo",
+		strings.Repeat("a", 129),
+	}
+
+	for _, bad := range invalidModels {
+		badJSON, _ := json.Marshal(bad)
+
+		if st, m := call(t, c, "POST", srv.URL+"/api/ai/test", `{"provider":"gemini","model":`+string(badJSON)+`}`); st != 400 || m["ok"] != false {
+			t.Errorf("/api/ai/test(%q) : statut=%d body=%v, attendu 400 ok=false", bad, st, m)
+		}
+		if st, m := call(t, c, "POST", srv.URL+"/api/ai/select", `{"provider":"gemini","model":`+string(badJSON)+`}`); st != 400 || m["ok"] != false {
+			t.Errorf("/api/ai/select(%q) : statut=%d body=%v, attendu 400 ok=false", bad, st, m)
+		}
+		if st, m := call(t, c, "POST", srv.URL+"/api/settings", `{"model":`+string(badJSON)+`}`); st != 400 || m["ok"] != false {
+			t.Errorf("/api/settings(%q) : statut=%d body=%v, attendu 400 ok=false", bad, st, m)
+		}
+		if st, m := call(t, c, "POST", srv.URL+"/api/accounts", `{"name":"acc","backend":"dryrun","aiProvider":"gemini","aiModel":`+string(badJSON)+`}`); st != 400 || m["ok"] != false {
+			t.Errorf("/api/accounts(%q) : statut=%d body=%v, attendu 400 ok=false", bad, st, m)
+		}
+	}
+
+	if _, err := os.Stat(marker); err == nil {
+		t.Fatal("le binaire gemini ne doit jamais être appelé pour un modèle invalide")
+	}
+	if got := store.Snapshot().Settings.Model; got != "" {
+		t.Fatalf("un modèle invalide a été persisté dans les réglages : %q", got)
+	}
+	if store.Snapshot().Account("acc") != nil {
+		t.Fatal("un compte avec aiModel invalide ne doit pas être persisté")
+	}
+
+	// Modèle invalide déjà présent dans data.json : /api/ai/test sans provider doit aussi le rejeter sans lancer la CLI.
+	_ = store.Update(func(d *Data) error {
+		d.Settings.AIProvider = "gemini"
+		d.Settings.Model = "--version"
+		return nil
+	})
+	if st, m := call(t, c, "POST", srv.URL+"/api/ai/test", `{}`); st != 400 || m["ok"] != false {
+		t.Errorf("/api/ai/test avec modèle déjà stocké invalide : statut=%d body=%v", st, m)
+	}
+	if _, err := os.Stat(marker); err == nil {
+		t.Fatal("le binaire gemini ne doit pas être appelé pour un modèle stocké invalide")
+	}
+
+	// Modèles valides (y compris chaîne vide pour le défaut du fournisseur).
+	validModels := []string{
+		"",
+		"claude-sonnet-4-5",
+		"gpt-5",
+		"gemini-2.5-pro",
+		"models/gemini-2.5-pro",
+		"anthropic/claude-3.7-sonnet:thinking",
+	}
+	for _, good := range validModels {
+		goodJSON, _ := json.Marshal(good)
+		if st, m := call(t, c, "POST", srv.URL+"/api/ai/select", `{"provider":"gemini","model":`+string(goodJSON)+`}`); st != 200 || m["ok"] != true {
+			t.Errorf("/api/ai/select(%q) : statut=%d body=%v", good, st, m)
+		}
+		if st, m := call(t, c, "POST", srv.URL+"/api/settings", `{"model":`+string(goodJSON)+`}`); st != 200 || m["ok"] != true {
+			t.Errorf("/api/settings(%q) : statut=%d body=%v", good, st, m)
+		}
+		if st, m := call(t, c, "POST", srv.URL+"/api/accounts", `{"name":"acc","backend":"dryrun","aiProvider":"gemini","aiModel":`+string(goodJSON)+`}`); st != 200 || m["ok"] != true {
+			t.Errorf("/api/accounts(%q) : statut=%d body=%v", good, st, m)
+		}
+	}
+
+	if st, m := call(t, c, "POST", srv.URL+"/api/ai/test", `{"provider":"gemini","model":"models/gemini-2.5-pro"}`); st != 200 || m["ok"] != true {
+		t.Fatalf("/api/ai/test avec modèle valide refusé : statut=%d body=%v", st, m)
+	}
+	args, err := os.ReadFile(marker)
+	if err != nil || !strings.Contains(string(args), "models/gemini-2.5-pro") {
+		t.Fatalf("le binaire gemini aurait dû être appelé avec models/gemini-2.5-pro, reçu : %q err=%v", string(args), err)
 	}
 }

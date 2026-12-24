@@ -383,12 +383,12 @@ func TestPollWatchDeterministicOrderAndPartialFailures(t *testing.T) {
 				return []Tweet{tw("shared", "slow", "shared tweet"), tw("t0", "slow", "from slow")}, nil
 			case "fail1":
 				time.Sleep(10 * time.Millisecond)
-				return nil, errors.New("boom 1")
+				return nil, ownError{errors.New("boom 1")}
 			case "fast":
 				return []Tweet{tw("shared", "fast", "shared tweet dup"), tw("t2", "fast", "from fast")}, nil
 			case "fail2":
 				time.Sleep(5 * time.Millisecond)
-				return nil, errors.New("boom 2")
+				return nil, ownError{errors.New("boom 2")}
 			case "mid":
 				time.Sleep(20 * time.Millisecond)
 				return []Tweet{tw("t4", "mid", "from mid")}, nil
