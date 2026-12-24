@@ -20,6 +20,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -27,7 +28,7 @@ import (
 
 // SourceSettings : sources propres à un compte.
 type SourceSettings struct {
-	Changelog  string `json:"changelog,omitempty"`  // URL http(s) ou chemin absolu du changelog du produit
+	Changelog  string `json:"changelog,omitempty"`  // URL http(s) publique ou chemin absolu dans le dossier autorisé (changelog.go)
 	GitHubUser string `json:"githubUser,omitempty"` // dépôts étoilés de cet utilisateur GitHub
 	News       bool   `json:"news,omitempty"`       // rédiger les actualités des sources primaires
 	NewsPrompt string `json:"newsPrompt,omitempty"` // consigne des brouillons de news (vide = commune)
@@ -131,15 +132,16 @@ func keepLast(s []string, n int) []string {
 	return s
 }
 
-// normalizeSources vérifie les sources d'un compte.
-func normalizeSources(s *SourceSettings) error {
+// normalizeSources vérifie les sources d'un compte. savedChangelog est la valeur
+// déjà enregistrée : inchangée, elle n'est pas contrôlée ici, pour qu'une
+// ancienne source refusée n'empêche pas d'enregistrer les autres réglages. Le
+// relevé la contrôle toujours (fetchChangelog).
+func normalizeSources(s *SourceSettings, savedChangelog, changelogDir string) error {
 	s.Changelog, s.GitHubUser = strings.TrimSpace(s.Changelog), strings.TrimPrefix(strings.TrimSpace(s.GitHubUser), "@")
 	s.NewsPrompt, s.Method = strings.TrimSpace(s.NewsPrompt), strings.TrimSpace(s.Method)
-	if c := s.Changelog; c != "" {
-		u, err := url.Parse(c)
-		isURL := err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != ""
-		if !isURL && !filepath.IsAbs(c) {
-			return errors.New("changelog : une URL http(s) ou un chemin absolu sur le serveur")
+	if c := s.Changelog; c != "" && c != strings.TrimSpace(savedChangelog) {
+		if err := validateChangelog(c, changelogDir); err != nil {
+			return fmt.Errorf("changelog : %w", err)
 		}
 	}
 	if err := normalizeReddit(&s.Reddit); err != nil {
@@ -155,14 +157,14 @@ var githubUserRe = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$`)
 
 // SaveSources enregistre les sources d'un compte et ses sources primaires.
 func (s *Studio) SaveSources(account string, src SourceSettings, primary []string) (*Account, error) {
-	if err := normalizeSources(&src); err != nil {
-		return nil, err
-	}
 	var out Account
 	err := s.store.Update(func(d *Data) error {
 		a := d.Account(account)
 		if a == nil {
 			return fmt.Errorf("compte %q inconnu", account)
+		}
+		if err := normalizeSources(&src, a.Sources.Changelog, s.changelogDir); err != nil {
+			return err
 		}
 		if isLinkedIn(a) && len(src.Reddit.Subs) > 0 {
 			return errors.New("Reddit : pas de sub pour un compte LinkedIn")
@@ -191,33 +193,6 @@ var httpClient = &http.Client{Timeout: 20 * time.Second}
 // githubAPI est remplacé dans les tests.
 var githubAPI = "https://api.github.com"
 
-func fetchText(ctx context.Context, loc string) (string, error) {
-	if filepath.IsAbs(loc) {
-		f, err := os.Open(loc)
-		if err != nil {
-			return "", err
-		}
-		defer f.Close()
-		b, err := io.ReadAll(io.LimitReader(f, 2<<20))
-		return string(b), err
-	}
-	req, err := http.NewRequestWithContext(ctx, "GET", loc, nil)
-	if err != nil {
-		return "", err
-	}
-	req.Header.Set("User-Agent", "xgrowth-studio")
-	resp, err := httpClient.Do(req)
-	if err != nil {
-		return "", err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode >= 300 {
-		return "", fmt.Errorf("HTTP %d", resp.StatusCode)
-	}
-	b, err := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
-	return string(b), err
-}
-
 func lineHash(s string) string {
 	h := sha256.Sum256([]byte(strings.Join(strings.Fields(s), " ")))
 	return hex.EncodeToString(h[:8])
@@ -244,7 +219,7 @@ func fetchStars(ctx context.Context, user string) ([]githubRepo, error) {
 	req.Header.Set("User-Agent", "xgrowth-studio")
 	resp, err := httpClient.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, errors.New("GitHub : injoignable")
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 300 {
@@ -283,7 +258,7 @@ func (s *Studio) PollSources(ctx context.Context, account string, force bool) []
 		var items []*Item
 		var errs []string
 		if c := a.Sources.Changelog; c != "" && (force || now.Sub(st.ChangelogAt) >= every) {
-			text, err := fetchText(ctx, c)
+			text, err := fetchChangelog(ctx, c, s.changelogDir)
 			if err != nil {
 				errs = append(errs, "changelog : "+err.Error())
 			} else {
@@ -360,6 +335,7 @@ func (s *Studio) PollSources(ctx context.Context, account string, force bool) []
 		st.LastError = r.Error
 		redditItems, redditRan := redditPoll(ctx, a, &st, now, force)
 		_ = s.updateSources(a.Name, func(d *Data, x *SourceState) {
+			previousError := x.LastError
 			*x = st
 			d.Items = append(d.Items, items...)
 			// dédoublonnage par URL contre tous les contenus, y compris traités
@@ -382,7 +358,9 @@ func (s *Studio) PollSources(ctx context.Context, account string, force bool) []
 					d.AddLog("error", "Reddit de @%s : %s", a.Handle, st.RedditError)
 				}
 			}
-			if r.Error != "" {
+			// une source en panne est réessayée à chaque passage : une ligne
+			// de journal par changement, pas par essai
+			if r.Error != "" && r.Error != previousError {
 				d.AddLog("error", "sources de @%s : %s", a.Handle, r.Error)
 			}
 		})
@@ -411,6 +389,34 @@ func newsPrompt(a *Account, st Settings) string {
 	return DefaultNewsPrompt
 }
 
+// newsItems : les contenus d'un compte qui sont encore des actualités à
+// rédiger : actualités actives, source principale, en attente, pas déjà traités
+// et pas trop anciens. La règle de DraftNews et de la mention d'arrêt. Les
+// essais de l'IA sont jugés à part.
+func (d *Data) newsItems(a *Account, st SourceState, now time.Time) []*Item {
+	if isLinkedIn(a) || !a.Sources.News {
+		return nil
+	}
+	primary := map[string]bool{}
+	for _, w := range a.Watch {
+		if w.Primary && w.Kind == "user" {
+			primary["watch:user:"+w.Value] = true
+		}
+	}
+	done := map[string]bool{}
+	for _, id := range st.NewsDone {
+		done[id] = true
+	}
+	maxAge := time.Duration(orDefault(d.Settings.NewsMaxAgeHours, defaultNewsMaxAge)) * time.Hour
+	var out []*Item
+	for _, it := range d.Items {
+		if it.Account == a.Name && primary[it.Source] && it.Status == ItemPending && !done[it.ID] && now.Sub(it.FetchedAt) <= maxAge {
+			out = append(out, it)
+		}
+	}
+	return out
+}
+
 // DraftNews rédige un brouillon pour chaque fil d'une source primaire qui
 // s'est calmé (aucun nouveau post depuis N minutes), tant qu'il est récent et
 // dans la limite du jour. Le fil entier est donné à l'IA.
@@ -419,26 +425,13 @@ func (s *Studio) DraftNews(ctx context.Context) []NewsResult {
 	states := s.sourceStatesSnapshot()
 	now := s.now()
 	quiet := time.Duration(orDefault(d.Settings.NewsQuietMinutes, defaultNewsQuiet)) * time.Minute
-	maxAge := time.Duration(orDefault(d.Settings.NewsMaxAgeHours, defaultNewsMaxAge)) * time.Hour
 	perDay := orDefault(d.Settings.NewsMaxPerDay, defaultNewsPerDay)
 	out := []NewsResult{} // toujours une liste, même vide
 	for _, a := range d.Accounts {
-		if isLinkedIn(a) || !a.Sources.News {
-			continue
-		}
-		primary := map[string]bool{}
-		for _, w := range a.Watch {
-			if w.Primary && w.Kind == "user" {
-				primary["watch:user:"+w.Value] = true
-			}
-		}
-		if len(primary) == 0 {
-			continue
-		}
 		st := states.get(a.Name)
-		done := map[string]bool{}
-		for _, id := range st.NewsDone {
-			done[id] = true
+		items := d.newsItems(a, st, now)
+		if len(items) == 0 {
+			continue
 		}
 		day := now.In(location(a)).Format("2006-01-02")
 		count := st.NewsCount
@@ -447,8 +440,8 @@ func (s *Studio) DraftNews(ctx context.Context) []NewsResult {
 		}
 		// fils par source : les contenus en attente, du plus ancien au plus récent
 		threads := map[string][]*Item{}
-		for _, it := range d.Items {
-			if it.Account == a.Name && primary[it.Source] && it.Status == ItemPending && !done[it.ID] && now.Sub(it.FetchedAt) <= maxAge {
+		for _, it := range items {
+			if !d.aiExhausted(aiNews, it.ID) {
 				threads[it.Source] = append(threads[it.Source], it)
 			}
 		}
@@ -457,6 +450,16 @@ func (s *Studio) DraftNews(ctx context.Context) []NewsResult {
 			keys = append(keys, k)
 		}
 		sort.Strings(keys)
+		// les fils jamais essayés d'abord, puis le plus anciennement essayé
+		lastTry := func(k string) (at time.Time) {
+			for _, it := range threads[k] {
+				if t := d.AITries[aiKey(aiNews, it.ID)].At; t.After(at) {
+					at = t
+				}
+			}
+			return at
+		}
+		slices.SortStableFunc(keys, func(x, y string) int { return lastTry(x).Compare(lastTry(y)) })
 		r := NewsResult{Account: a.Name}
 		for _, k := range keys {
 			th := threads[k]
@@ -467,6 +470,9 @@ func (s *Studio) DraftNews(ctx context.Context) []NewsResult {
 			if count >= perDay {
 				break
 			}
+			if th = d.aiNewsChunk(th, s.now().UTC()); len(th) == 0 {
+				continue // tous les posts de la source attendent
+			}
 			var brief strings.Builder
 			brief.WriteString("Actualité d'une source primaire suivie. ")
 			brief.WriteString(newsPrompt(a, d.Settings))
@@ -476,13 +482,34 @@ func (s *Studio) DraftNews(ctx context.Context) []NewsResult {
 					brief.WriteString("\n- " + oneLine(it.Text))
 				}
 			}
-			ps, err := s.GenerateDrafts(ctx, a.Name, brief.String(), th[0].ID, 1, "")
 			ids := make([]string, len(th))
 			for i, it := range th {
 				ids[i] = it.ID
 			}
+			try, err := s.reserveAI(aiNews, a.Name, ids)
+			if errors.Is(err, errAINotDue) {
+				continue // ce fil, ou la file du compte, attend
+			}
+			if err != nil {
+				r.Error = "essai non enregistré : data.json ne s'écrit pas"
+				break
+			}
+			ps, err := s.GenerateDrafts(ctx, a.Name, brief.String(), th[0].ID, 1, "")
 			if err != nil {
 				r.Error = err.Error()
+				// des brouillons rendus avec une erreur : l'IA a répondu, c'est
+				// l'enregistrement qui a échoué
+				if len(ps) == 0 {
+					useless := errors.Is(err, errAIAnswered)
+					_ = s.store.Update(func(d *Data) error {
+						if useless {
+							d.aiUseless(aiNews, ids...)
+						}
+						d.AddLog("error", "actualité de %s pour @%s, essai %d : échec (%s)", strings.TrimPrefix(k, "watch:user:"), a.Handle, try, aiFailureKind(err))
+						d.aiLogStopped(aiNews, "actualités de "+strings.TrimPrefix(k, "watch:user:")+" pour @"+a.Handle, ids)
+						return nil
+					})
+				}
 				break
 			}
 			count++
@@ -493,6 +520,7 @@ func (s *Studio) DraftNews(ctx context.Context) []NewsResult {
 			_ = s.updateSources(a.Name, func(d *Data, x *SourceState) {
 				x.NewsDone = keepLast(append(x.NewsDone, ids...), 1000)
 				x.NewsDay, x.NewsCount = day, count
+				d.aiAnswered(aiNews, a.Name, ids...)
 				d.AddLog("info", "actualité de %s rédigée pour @%s", strings.TrimPrefix(k, "watch:user:"), a.Handle)
 			})
 		}

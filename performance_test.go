@@ -3046,7 +3046,7 @@ func TestPerfSynthesisLogsOnlyTheErrorCategory(t *testing.T) {
 		if strings.Contains(l.Message, "/home/user") || strings.Contains(l.Message, "req_SECRET") {
 			t.Fatalf("le journal garde le message brut du fournisseur : %q", l.Message)
 		}
-		if l.Message == "synthèse des retours : "+perfErrorKind(errors.New("x")) {
+		if l.Message == "synthèse des retours : sans réponse : "+perfErrorKind(errors.New("x")) {
 			found = true
 		}
 	}
