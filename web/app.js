@@ -172,6 +172,8 @@ async function api(path, body) {
 // Durée d'affichage (ms) des toasts de statut ; une pause au survol ou au focus suspend le minuteur.
 // Les toasts d'erreur restent affichés jusqu'à fermeture explicite (WCAG 2.2.1).
 const TOAST_MS = { ok: 6000 };
+// Trois erreurs affichées au plus : au-delà, la plus ancienne sans le focus laisse sa place.
+const TOAST_MAX_ERR = 3;
 let toastReturnFocus = null;
 function toast(msg, err) {
   const box = $("#toasts");
@@ -212,12 +214,23 @@ function toast(msg, err) {
     }
   };
   t._dismiss = dismiss;
+  t._key = (err ? "err:" : "ok:") + msg;
   t.addEventListener?.("focusin", e => {
     const prev = e.relatedTarget;
     if (prev && prev !== document.body && !box.contains?.(prev)) toastReturnFocus = prev;
   });
   t.querySelector?.(".toast-close")?.addEventListener("click", dismiss);
+  const same = $$("#toasts .toast").find(x => x._key === t._key);
   box.append(t);
+  if (same) {
+    // même message : le nouveau remplace l'ancien (il est annoncé de nouveau) et reprend son focus
+    if (same.contains(active)) t.querySelector(".toast-close").focus({ preventScroll: true });
+    same._dismiss();
+  }
+  if (err) {
+    const errs = $$("#toasts .toast.err");
+    if (errs.length > TOAST_MAX_ERR) errs.find(x => !x.contains(document.activeElement))._dismiss();
+  }
   if (!err) cancel = Toast.holdTimer(t, TOAST_MS.ok, dismiss);
 }
 
@@ -558,7 +571,7 @@ function tweetCard(p, mode) {
         ${p.mediaFile ? `<span class="pill">🖼 image jointe</span>` : p.mediaPath ? `<span class="pill">🖼 ${esc(p.mediaPath.split("/").pop())}</span>` : ""}
         ${p.validatedBy ? `<span class="pill">${icon("shield", "ico-12")} ${esc(p.validatedBy)}</span>` : ""}
         ${li && p.status === "published" ? `<span class="small muted">Statistiques indisponibles</span>` : ""}
-        ${p.metrics && !li ? `<span class="small muted">${metricGlyph("👁", "Vues")} ${nf(p.metrics.views)} · ${metricGlyph("♥", "J'aime")} ${nf(p.metrics.likes)} · ${metricGlyph("↻", "Reposts")} ${nf(p.metrics.retweets)} · ${p.metrics.engagementRatePct.toFixed(1)} %</span>` : ""}
+        ${p.metrics && !li ? `<span class="small muted">${metricGlyph("👁", "Vues")} ${hasViews(p.metrics) ? nf(p.metrics.views) : NA} · ${metricGlyph("♥", "J'aime")} ${nf(p.metrics.likes)} · ${metricGlyph("↻", "Reposts")} ${nf(p.metrics.retweets)} · ${pctOrNA(p.metrics.views > 0 ? p.metrics.engagementRatePct : null)}</span>` : ""}
         ${url ? `<a class="small" href="${esc(url)}" target="_blank" rel="noopener">${li ? "Voir sur LinkedIn" : "Voir sur X"} ${icon("ext", "ico-12-va1")}</a>` : ""}</div>
       ${p.rationale && editable ? `<div class="tw-why">${I.bulb}<span>${esc(p.rationale)}</span></div>` : ""}
       ${p.visualBrief && (editable || mode === "planned") ? `<div class="tw-why">${I.image}<span><b>Idée de visuel :</b> ${esc(p.visualBrief)}</span></div>` : ""}
@@ -745,14 +758,16 @@ function vHome(v) {
   bindDnD(v);
 }
 
+// viewsKnown absent et views à 0 : le nombre de vues est inconnu, ce n'est pas un zéro (voir Metrics, store.go)
+const hasViews = m => !!m && (!!m.viewsKnown || m.views > 0);
 function sparkline(posts) {
-  const pts = posts.filter(p => p.metrics).sort((a, b) => new Date(a.publishedAt) - new Date(b.publishedAt)).map(p => Number(p.metrics.views) || 0);
+  const pts = posts.filter(p => hasViews(p.metrics)).sort((a, b) => new Date(a.publishedAt) - new Date(b.publishedAt)).map(p => p.metrics.views);
   if (pts.length < 2) return "";
   const min = Math.min(...pts), max = Math.max(...pts), prev = pts[pts.length - 2], last = pts[pts.length - 1];
   const scaleMax = max || 1, w = 160, h = 40;
   const d = pts.map((y, i) => `${(i / (pts.length - 1)) * w},${h - (y / scaleMax) * (h - 4) - 2}`).join(" ");
   const trend = last > prev ? "en hausse" : last < prev ? "en baisse" : "stable";
-  const label = `Évolution des vues sur ${pts.length} posts : minimum ${nf(min)}, maximum ${nf(max)}, dernier ${nf(last)}, tendance ${trend}`;
+  const label = `Évolution des vues sur ${pts.length} posts : minimum ${nf(min)}, maximum ${nf(max)}, dernier ${nf(last)}, ${trend} par rapport au précédent`;
   return `<svg class="spark" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" role="img" aria-label="${esc(label)}"><defs><linearGradient id="sg" x1="0" x2="1"><stop offset="0" stop-color="var(--chart-start)"/><stop offset="1" stop-color="var(--chart-end)"/></linearGradient></defs><polyline points="${d}" fill="none" stroke="url(#sg)" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/></svg>`;
 }
 
@@ -822,7 +837,8 @@ async function moveInQueue(id, delta) {
   $(`.qrow[data-id="${id}"]`)?.focus();
 }
 document.addEventListener("keydown", e => {
-  if (e.key === "Escape" && !e.altKey && !e.ctrlKey && !e.metaKey && !e.defaultPrevented) {
+  // un appui ne ferme qu'une chose : le menu mobile d'abord (écouteur plus bas), le message à l'appui suivant
+  if (e.key === "Escape" && !mobileMenuOpen && !e.altKey && !e.ctrlKey && !e.metaKey && !e.defaultPrevented) {
     const toasts = $$("#toasts .toast");
     const last = toasts[toasts.length - 1];
     if (last && typeof last._dismiss === "function") { e.preventDefault(); last._dismiss(); return }
@@ -1864,11 +1880,14 @@ const RHYTHMS = [["Tranquille", ["12:30"], 1], ["Régulier", ["09:00", "12:30", 
 
 const wizard = {
   w: null,
+  pending: false, // une étape est en cours d'envoi
+  shown: null, // dernière étape affichée
   start(step = 0, addOnly = false) {
     const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || "Europe/Paris";
     this.w = { step, addOnly, provider: S.ai?.provider || (P || []).find(p => p.available)?.id || "anthropic", model: S.ai?.model || "", test: null,
       method: "agentx", profile: null, session: "", handle: "", voice: "", goals: "", topics: [], language: "français", tz, rhythm: 1, validator: who(),
       competitors: (S.settings.competitors || []).join(", "), watch: [], drafts: null, saved: null };
+    this.shown = null;
     this.render();
   },
   steps: ["Bienvenue", "IA", "Compte X", "Voix", "Rythme", "Veille", "Premier post"],
@@ -1876,12 +1895,15 @@ const wizard = {
     const snap = focusSnap() || fallbackSnap || null, w = this.w, st = this.steps;
     // repli sur le h1 de l'étape si le focus était perdu sur BODY dans l'assistant
     const lost = !snap && !!$("#root .ob") && (!document.activeElement || document.activeElement === document.body);
+    // changement d'étape : le focus va au titre, qui annonce la nouvelle étape
+    const moved = this.shown !== null && this.shown !== w.step;
+    this.shown = w.step;
     const first = w.addOnly ? 2 : 0;
     $("#root").innerHTML = `<div class="overlay"><div class="ob">
       <div class="ob-top"><span class="mark">${I.logo}</span><span class="brandword">XGrowth<span class="brand-sub">STUDIO</span></span><div class="steps">${st.slice(first).map((_, i) => `<i class="${i + first === w.step ? "on" : i + first < w.step ? "done" : ""}"></i>`).join("")}</div></div>
       <div id="obv"></div></div></div>`;
     this["s" + w.step]($("#obv"));
-    focusRestore(snap, lost);
+    focusRestore(snap, lost || moved);
   },
   nav(nextLabel = "Continuer", opts = {}) {
     const first = this.w.addOnly ? 2 : 0;
@@ -1977,7 +1999,13 @@ const wizard = {
     if (w.step === 3) { w.goals = val("og"); w.voice = val("ov"); w.topics = val("ot").split(",").map(x => x.trim()).filter(Boolean); w.language = val("ol") || "français" }
     if (w.step === 4) { w.tz = val("otz"); w.validator = val("owho"); w.competitors = val("ocomp") }
   },
+  // Une étape ne part qu'une fois : tout nouvel appel est refusé tant que le précédent n'est pas fini.
   async next(b) {
+    if (this.pending) return;
+    this.pending = true;
+    try { await this.advance(b) } finally { this.pending = false }
+  },
+  async advance(b) {
     const w = this.w;
     this.readStep();
     if (w.step === 1) await run(b, () => api("/api/ai/select", { provider: w.provider, model: w.model }), null, { noReload: true });
@@ -1996,8 +2024,12 @@ const wizard = {
       const name = w.handle.toLowerCase().replace(/[^a-z0-9_-]/g, "") || "principal";
       const acc = { name, handle: w.handle, displayName: w.profile?.name || "", backend: w.method, agentxAccount: w.method === "agentx" ? w.session : "", xapiTokenEnv: w.tokenEnv || "",
         language: w.language, timezone: w.tz, slots, dailyLimit: n + 1, voice: w.voice, goals: w.goals, topics: w.topics, instructions: "", triageRules: "", autoTriage: w.watch.length > 0, autoDraft: false, premium: false };
-      w.saved = await run(b, () => api("/api/accounts", acc), null, { noReload: true });
-      for (const t of w.watch) await api("/api/watch", { account: name, kind: t.kind, value: t.value, every: 60 }).catch(err => toast(err.message, true));
+      // le bouton reste en attente jusqu'à la dernière cible de veille
+      w.saved = await run(b, async () => {
+        const saved = await api("/api/accounts", acc);
+        for (const t of w.watch) await api("/api/watch", { account: name, kind: t.kind, value: t.value, every: 60 }).catch(err => toast(err.message, true));
+        return saved;
+      }, null, { noReload: true });
       store.set("acc", name);
       if (w.addOnly) { S = await api("/api/state"); location.hash = "#/settings"; render(); return toast(`@${w.handle} ajouté`) }
     }
@@ -2014,7 +2046,7 @@ const wizard = {
   actions: {
     "ob-next": b => wizard.next(b),
     "ob-skip": b => wizard.next(b),
-    "ob-back": () => { wizard.readStep(); wizard.w.step--; wizard.render() },
+    "ob-back": () => { if (wizard.pending) return; wizard.readStep(); wizard.w.step--; wizard.render() },
     "ob-cancel": () => { location.hash = "#/settings"; render() },
     "ob-pick": b => { wizard.readStep(); wizard.w.provider = b.dataset.p; wizard.w.model = ""; wizard.render() },
     "ob-redetect": async b => { P = await run(b, () => api("/api/providers?refresh=1"), null, { noReload: true }); wizard.render() },
@@ -2036,11 +2068,12 @@ const wizard = {
     "ob-voice": b => { const d = VOICES[+b.dataset.i][1]; wizard.readStep(); wizard.w.voice = d; wizard.render() },
     "ob-rhythm": b => { wizard.readStep(); wizard.w.rhythm = +b.dataset.i; wizard.render() },
     "ob-watch": () => {
+      if (wizard.pending) return;
       const kind = $("#owk .on").dataset.k, value = $("#owv").value.trim().replace(kind === "user" ? /^@/ : /^$/, "");
       if (!value) return;
       wizard.w.watch.push({ kind, value }); wizard.render();
     },
-    "ob-unwatch": (b, e) => { e.preventDefault(); wizard.w.watch.splice(+b.dataset.i, 1); wizard.render() },
+    "ob-unwatch": (b, e) => { e.preventDefault(); if (wizard.pending) return; wizard.w.watch.splice(+b.dataset.i, 1); wizard.render() },
     "ob-gen": async b => {
       const w = wizard.w;
       const ps = await run(b, () => api("/api/draft", { account: w.saved.name, topic: $("#obb").value, n: 3 }), null, { wait: "Écriture…", noReload: true });

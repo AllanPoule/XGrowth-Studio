@@ -9,7 +9,7 @@ build:
 test:
 	go vet ./...
 	go test ./...
-	@if command -v node >/dev/null 2>&1; then node web/tz.test.js && node web/labels.test.js; else echo "node absent : tests JS (fuseaux) ignorés"; fi
+	@if command -v node >/dev/null 2>&1; then node web/tz.test.js && node web/labels.test.js && node --test web/a11y.test.js web/focus.test.js; else echo "node absent : tests JS ignorés"; fi
 
 release:
 	mkdir -p dist

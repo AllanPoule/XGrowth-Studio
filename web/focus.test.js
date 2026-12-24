@@ -1,5 +1,5 @@
 "use strict";
-// node --test web/focus.test.js : préservation du focus et du nom accessible dans run(), et relocalisation sur pt-del / pain-del.
+// node --test web/focus.test.js : focus et nom accessible dans run(), suppression de ligne, messages, étapes de l'assistant.
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -272,4 +272,251 @@ test("app.css définit .btn[aria-disabled=\"true\"] avec opacity et cursor:not-a
   assert.match(m[1], /opacity:\s*\.55/);
   assert.match(m[1], /cursor:\s*not-allowed/);
   assert.doesNotMatch(m[1], /pointer-events:\s*none/);
+});
+
+// ------------------------------------------------------------------ messages, assistant et formulaires dans un petit DOM
+const { spawnSync } = require("node:child_process");
+const os = require("node:os");
+const { loadStudio } = require("../scripts/minidom.js");
+const tick = async (n = 5) => { for (let i = 0; i < n; i++) await new Promise(r => setImmediate(r)) };
+const STATE = () => ({ accounts: [{ name: "acc", handle: "alice" }], posts: [], items: [], learnings: [], rules: [], log: [], calendar: [], settings: { onboarded: true } });
+
+function toasts() {
+  const app = loadStudio({ names: ["toast", "setMobileMenu"] }), d = app.document;
+  d.querySelector("#root").innerHTML = '<button id="go">Agir</button><button id="mnav-more-btn">Plus</button><div id="mnav-menu" hidden></div><main id="view"></main>';
+  return { ...app, d, go: d.querySelector("#go"), menu: d.querySelector("#mnav-menu"), list: () => d.querySelectorAll("#toasts .toast-msg").map(e => e.textContent), close: i => d.querySelectorAll(".toast-close")[i] };
+}
+
+test("Échap : menu mobile ouvert et message affiché, un appui ne ferme qu'une chose, le menu d'abord", () => {
+  const { d, toast, setMobileMenu, menu, list } = toasts();
+  toast("Première", true); toast("Seconde", true);
+  setMobileMenu(true);
+  assert.equal(d.press("Escape").defaultPrevented, true);
+  assert.equal(menu.hidden, true);
+  assert.deepEqual(list(), ["Première", "Seconde"]);
+  assert.equal(d.activeElement.id, "mnav-more-btn");
+  d.press("Escape");
+  assert.deepEqual(list(), ["Première"]);
+  d.press("Escape");
+  assert.deepEqual(list(), []);
+  assert.equal(d.press("Escape").defaultPrevented, false);
+});
+
+test("messages : jamais deux identiques empilés, trois erreurs au plus", () => {
+  const { toast, list, d } = toasts();
+  for (let i = 0; i < 3; i++) toast("Serveur injoignable", true);
+  assert.deepEqual(list(), ["Serveur injoignable"]);
+  toast("Enregistré"); toast("Enregistré");
+  assert.deepEqual(list(), ["Serveur injoignable", "Enregistré"]);
+  toast("Erreur 2", true); toast("Erreur 3", true); toast("Erreur 4", true);
+  assert.deepEqual(list(), ["Enregistré", "Erreur 2", "Erreur 3", "Erreur 4"]);
+  assert.equal(d.querySelectorAll("#toasts .toast.err").length, 3);
+});
+
+test("messages : ni le remplacement ni le plafond ne font perdre le focus", () => {
+  const { d, go, toast, list, close } = toasts();
+  go.focus();
+  toast("A", true); toast("B", true); toast("C", true);
+  close(0).focus();
+  toast("A", true); // remplace le message qui a le focus
+  assert.deepEqual(list(), ["B", "C", "A"]);
+  assert.equal(d.activeElement, close(2));
+  close(0).focus();
+  toast("D", true); // B, la plus ancienne, a le focus : C part
+  assert.deepEqual(list(), ["B", "A", "D"]);
+  assert.equal(d.activeElement, close(0));
+  d.press("Escape"); d.press("Escape"); d.press("Escape");
+  assert.deepEqual(list(), []);
+  assert.equal(d.activeElement, go);
+});
+
+test("messages : le bouton Fermer ferme et rend le focus au message suivant, puis à l'élément de départ", () => {
+  const { d, go, toast, list, close } = toasts();
+  go.focus();
+  toast("A", true); toast("B", true);
+  close(0).focus();
+  d.pressEnter();
+  assert.deepEqual(list(), ["B"]);
+  assert.equal(d.activeElement, close(0));
+  d.pressEnter();
+  assert.deepEqual(list(), []);
+  assert.equal(d.activeElement, go);
+  toast("C", true); close(0).focus(); go.remove(); d.pressEnter();
+  assert.equal(d.activeElement.id, "view");
+});
+
+test("messages : une erreur est annoncée (role=alert) et ne part pas seule, un succès part après 6 s", () => {
+  const { d, toast, list, timers } = toasts();
+  toast("Erreur", true);
+  assert.equal(timers.length, 0);
+  assert.equal(d.querySelector(".toast.err").getAttribute("role"), "alert");
+  toast("Fait");
+  assert.deepEqual(timers.map(t => t.ms), [6000]);
+  assert.equal(d.querySelector(".toast:not(.err)").hasAttribute("role"), false);
+  timers[0].f();
+  assert.deepEqual(list(), ["Erreur"]);
+});
+
+// Assistant : chaque réponse du serveur attend release().
+function wizardApp({ step, addOnly = false, watch = 4, fail = () => false }) {
+  const waiting = [];
+  const app = loadStudio({
+    names: ["wizard"],
+    api: url => new Promise((ok, ko) => waiting.push(() => fail(url) ? ko(new Error("panne")) : ok(url === "/api/state" ? STATE() : url === "/api/accounts" ? { name: "alice", handle: "alice" } : {}))),
+  });
+  app.setState({ ...STATE(), settings: { onboarded: addOnly } }, [{ id: "codex", name: "Codex", available: true }]);
+  app.wizard.start(step, addOnly);
+  Object.assign(app.wizard.w, { method: "dryrun", handle: "alice", validator: "Alice", watch: Array.from({ length: watch }, (_, i) => ({ kind: "user", value: "cible" + i })) });
+  app.wizard.render();
+  const d = app.document;
+  return {
+    ...app, d,
+    next: () => d.querySelector('[data-act="ob-next"]'),
+    title: () => d.querySelector("#obv h1"),
+    release: async () => { await tick(); while (waiting.length) { waiting.shift()(); await tick() } },
+    one: async () => { await tick(); waiting.shift()?.(); await tick() },
+    count: url => app.calls.filter(c => c.url === url).length,
+  };
+}
+
+for (const [how, hit] of [["au clavier", a => { a.next().focus(); a.d.pressEnter() }], ["à la souris", a => { a.d.click(a.next()) }]]) {
+  test(`assistant, étape 5 ${how} : un compte et une série de cibles, une seule fois`, async () => {
+    const a = wizardApp({ step: 5 });
+    // un nouvel appui après chaque réponse, compte et cibles compris
+    for (let i = 0; i < 5; i++) {
+      hit(a); hit(a);
+      assert.equal(a.next().getAttribute("aria-disabled"), "true", "bouton en attente jusqu'à la dernière cible");
+      await a.one();
+    }
+    await a.release();
+    assert.equal(a.count("/api/accounts"), 1);
+    assert.deepEqual(a.calls.filter(c => c.url === "/api/watch").map(c => c.body.value), ["cible0", "cible1", "cible2", "cible3"]);
+    assert.equal(a.count("/api/onboarding/complete"), 0);
+    assert.equal(a.wizard.w.step, 6);
+    assert.equal(a.d.activeElement, a.title());
+  });
+}
+
+test("assistant : pendant l'envoi, « Passer », « Retour » et la liste des cibles sont sans effet, puis l'étape repart après un échec", async () => {
+  let down = true;
+  const a = wizardApp({ step: 5, watch: 0, fail: url => down && url === "/api/accounts" });
+  a.d.click(a.next());
+  a.d.click(a.d.querySelector('[data-act="ob-skip"]'));
+  a.d.click(a.d.querySelector('[data-act="ob-back"]'));
+  a.d.querySelector("#owv").value = "tard";
+  a.d.click(a.d.querySelector('[data-act="ob-watch"]'));
+  assert.equal(a.wizard.w.step, 5);
+  assert.equal(a.wizard.w.watch.length, 0);
+  await a.release();
+  assert.equal(a.count("/api/accounts"), 1);
+  assert.equal(a.wizard.w.step, 5);
+  down = false;
+  a.d.click(a.next());
+  await a.release();
+  assert.equal(a.count("/api/accounts"), 2);
+  assert.equal(a.wizard.w.step, 6);
+});
+
+test("assistant, étape 4 : deux appuis n'avancent que d'une étape", async () => {
+  const a = wizardApp({ step: 4 });
+  a.d.click(a.next()); a.d.click(a.next());
+  await a.release();
+  assert.equal(a.count("/api/settings"), 1);
+  assert.equal(a.wizard.w.step, 5);
+});
+
+test("assistant : le titre reçoit le focus à chaque changement d'étape, dans les deux sens", async () => {
+  const a = wizardApp({ step: 0 });
+  for (let step = 1; step <= 6; step++) {
+    a.next().focus(); a.d.pressEnter();
+    await a.release();
+    assert.equal(a.wizard.w.step, step);
+    assert.equal(a.d.activeElement, a.title(), `étape ${step}`);
+  }
+  for (let step = 5; step >= 0; step--) {
+    a.d.querySelector('[data-act="ob-back"]').focus(); a.d.pressEnter();
+    assert.equal(a.wizard.w.step, step);
+    assert.equal(a.d.activeElement, a.title(), `retour à l'étape ${step}`);
+  }
+});
+
+test("assistant : un choix dans la même étape garde le focus sur le choix", () => {
+  const a = wizardApp({ step: 4 });
+  a.d.querySelector('[data-act="ob-rhythm"][data-i="2"]').focus(); a.d.pressEnter();
+  assert.equal(a.d.activeElement, a.d.querySelector('[data-act="ob-rhythm"][data-i="2"]'));
+});
+
+for (const [name, fields] of [["renderSetup", { code: "1", pw: "secret", pw2: "secret" }], ["renderLogin", { pw: "secret" }]]) {
+  test(`${name} : un second envoi pendant l'attente n'a aucun effet`, async () => {
+    let done;
+    const app = loadStudio({ names: [name], api: url => url === "/api/auth/status" ? { authenticated: false } : new Promise(r => { done = r }) });
+    app[name]();
+    const f = app.document.querySelector("#f");
+    for (const [k, v] of Object.entries(fields)) f[k] = { value: v };
+    const send = () => f.onsubmit({ preventDefault() {}, target: f });
+    send(); await tick(); send(); await tick();
+    assert.equal(app.calls.length, 1, "ni second envoi, ni redémarrage avant la réponse");
+    done({}); await tick();
+    assert.deepEqual(app.calls.slice(1).map(c => c.url), ["/api/auth/status"]);
+  });
+}
+
+test("focusRestore() : un bouton rendu désactivé n'est pas visé, le focus va à la vue", () => {
+  const { document: d, focusSnap, focusRestore } = loadStudio({ names: ["focusSnap", "focusRestore"] });
+  const root = d.querySelector("#root");
+  root.innerHTML = '<main id="view"><button data-act="metrics">Relever</button></main>';
+  root.querySelector("button").focus();
+  const snap = focusSnap();
+  root.innerHTML = '<main id="view"><button data-act="metrics" disabled>Relever</button></main>';
+  focusRestore(snap, false);
+  assert.equal(d.activeElement.id, "view");
+});
+
+test("render() : l'empreinte reçue de run() replace le focus quand il était retombé sur la page", () => {
+  const app = loadStudio({ names: ["render"], hash: "#/settings" }), d = app.document;
+  app.setState(STATE());
+  app.render();
+  assert.equal(d.activeElement, d.body);
+  app.render({ sel: 'button[data-act="logout"]', idx: 0 });
+  assert.equal(d.activeElement.dataset.act, "logout");
+});
+
+for (const [act, row, html] of [
+  ["pt-del", ".ptype", r => `<div><div data-types>${r}</div><p class="ptypes-empty"></p><div><button data-act="pt-add">Ajouter</button></div></div>`],
+  ["pain-del", ".pain", r => `<div data-camp="c1"><div class="pains">${r}</div><button data-act="pain-add">Ajouter</button></div>`],
+]) {
+  test(`${act} : le focus va à la ligne suivante, à la précédente, puis au bouton d'ajout`, async () => {
+    const app = loadStudio({ names: ["typeRow", "painRow"] }), d = app.document, mk = act === "pt-del" ? app.typeRow : app.painRow;
+    d.querySelector("#root").innerHTML = html([1, 2, 3].map(() => mk({})).join(""));
+    const dels = d.querySelectorAll(`[data-act="${act}"]`);
+    dels[0].focus(); await d.pressEnter().done;
+    assert.equal(d.activeElement, dels[1]);
+    dels[2].focus(); await d.pressEnter().done;
+    assert.equal(d.activeElement, dels[1]);
+    await d.pressEnter().done;
+    assert.equal(d.querySelectorAll(row).length, 0);
+    assert.equal(d.activeElement.dataset.act, act.replace("del", "add"));
+  });
+}
+
+test("scripts/contrast.js : passe sur les couleurs du dépôt, échoue si l'anneau en attente ou la zone de dépôt faiblit", t => {
+  const root = path.join(__dirname, ".."), dir = fs.mkdtempSync(path.join(os.tmpdir(), "xg-contrast-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const check = (file, from, to) => {
+    for (const f of ["scripts/contrast.js", "web/app.js", "web/app.css", "web/brand.css"]) {
+      let s = fs.readFileSync(path.join(root, f), "utf8");
+      if (f === file) { assert.ok(s.includes(from), from); s = s.replace(from, to) }
+      fs.mkdirSync(path.join(dir, path.dirname(f)), { recursive: true });
+      fs.writeFileSync(path.join(dir, f), s);
+    }
+    const r = spawnSync(process.execPath, [path.join(dir, "scripts/contrast.js")], { encoding: "utf8" });
+    return { status: r.status, bad: r.stdout.split("\n").filter(l => l.includes("ÉCHEC")).join("\n") };
+  };
+  assert.deepEqual(check(), { status: 0, bad: "" });
+  const ring = check("web/app.css", ':focus-visible{opacity:.8}', ':focus-visible{opacity:.55}');
+  assert.equal(ring.status, 1);
+  assert.match(ring.bad, /^(clair .*focus en attente.*\n?)+$/);
+  const drop = check("web/brand.css", "--control-border:#6b7f8c", "--control-border:#637784");
+  assert.equal(drop.status, 1);
+  assert.match(drop.bad, /^sombre .*dépôt d'image.*$/);
 });
