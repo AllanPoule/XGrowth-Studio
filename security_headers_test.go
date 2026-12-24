@@ -78,4 +78,105 @@ func TestMediaCSPUnchanged(t *testing.T) {
 	if got := w.Header().Get("Content-Security-Policy"); got != "default-src 'none'; sandbox" {
 		t.Errorf("CSP média = %q", got)
 	}
+	if got := w.Header().Get("X-Content-Type-Options"); got != "nosniff" {
+		t.Errorf("X-Content-Type-Options média = %q", got)
+	}
+	if got := w.Header().Get("Permissions-Policy"); got != "camera=(), microphone=(), geolocation=()" {
+		t.Errorf("Permissions-Policy média = %q", got)
+	}
+	if got := w.Header().Get("Referrer-Policy"); got != "same-origin" {
+		t.Errorf("Referrer-Policy média = %q", got)
+	}
+}
+
+func TestMiddlewareSecurityHeadersAcrossRoutes(t *testing.T) {
+	e := newEnv(t)
+	h := buildHandler(e.st, ServeOptions{})
+
+	cases := []struct {
+		name           string
+		path           string
+		host           string
+		wantCode       int
+		wantReferrer   string
+		wantBodySubstr string
+	}{
+		{
+			name:           "linkedin callback",
+			path:           "/auth/linkedin/callback?code=test&state=test",
+			host:           "localhost",
+			wantCode:       http.StatusOK,
+			wantReferrer:   "no-referrer",
+			wantBodySubstr: `http-equiv="refresh"`,
+		},
+		{
+			name:         "api auth status",
+			path:         "/api/auth/status",
+			host:         "localhost",
+			wantCode:     http.StatusOK,
+			wantReferrer: "same-origin",
+		},
+		{
+			name:         "unauthorized api",
+			path:         "/api/state",
+			host:         "localhost",
+			wantCode:     http.StatusUnauthorized,
+			wantReferrer: "same-origin",
+		},
+		{
+			name:         "hostGuard forbidden",
+			path:         "/api/auth/status",
+			host:         "evil.example",
+			wantCode:     http.StatusForbidden,
+			wantReferrer: "same-origin",
+		},
+	}
+
+	for _, tc := range cases {
+		for _, https := range []bool{false, true} {
+			proto := "http"
+			if https {
+				proto = "https"
+			}
+			t.Run(tc.name+"/"+proto, func(t *testing.T) {
+				r := httptest.NewRequest("GET", tc.path, nil)
+				r.RemoteAddr = "127.0.0.1:12345"
+				r.Host = tc.host
+				if https {
+					r.Header.Set("X-Forwarded-Proto", "https")
+				}
+				w := httptest.NewRecorder()
+				h.ServeHTTP(w, r)
+
+				if w.Code != tc.wantCode {
+					t.Fatalf("status = %d, attendu %d", w.Code, tc.wantCode)
+				}
+				if tc.wantBodySubstr != "" && !strings.Contains(w.Body.String(), tc.wantBodySubstr) {
+					t.Errorf("corps sans %q : %q", tc.wantBodySubstr, w.Body.String())
+				}
+
+				hd := w.Header()
+				csp := hd.Get("Content-Security-Policy")
+				if !strings.Contains(csp, "frame-ancestors 'none'") {
+					t.Errorf("CSP sans frame-ancestors 'none' : %q", csp)
+				}
+				if got := hd.Get("X-Content-Type-Options"); got != "nosniff" {
+					t.Errorf("X-Content-Type-Options = %q", got)
+				}
+				if got := hd.Get("Permissions-Policy"); got != "camera=(), microphone=(), geolocation=()" {
+					t.Errorf("Permissions-Policy = %q", got)
+				}
+				if got := hd.Get("Referrer-Policy"); got != tc.wantReferrer {
+					t.Errorf("Referrer-Policy = %q, attendu %q", got, tc.wantReferrer)
+				}
+				wantHSTS := ""
+				if https {
+					wantHSTS = "max-age=31536000"
+				}
+				if got := hd.Get("Strict-Transport-Security"); got != wantHSTS {
+					t.Errorf("Strict-Transport-Security = %q, attendu %q", got, wantHSTS)
+				}
+			})
+		}
+	}
 }
