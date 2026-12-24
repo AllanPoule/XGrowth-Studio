@@ -258,7 +258,11 @@ func TestIdleTickSharesSnapshotAndSkipsNoopUpdates(t *testing.T) {
 	ctx := context.Background()
 
 	// Configure un changelog déjà relevé, des campagnes actives récentes et une boîte non expirée.
-	changelog := filepath.Join(t.TempDir(), "CHANGELOG.md")
+	changelogDir := t.TempDir()
+	if err := e.st.SetChangelogDir(changelogDir); err != nil {
+		t.Fatal(err)
+	}
+	changelog := filepath.Join(changelogDir, "CHANGELOG.md")
 	if err := os.WriteFile(changelog, []byte("v1.0\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}

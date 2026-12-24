@@ -28,7 +28,7 @@ import (
 
 // SourceSettings : sources propres à un compte.
 type SourceSettings struct {
-	Changelog  string `json:"changelog,omitempty"`  // URL http(s) ou chemin absolu du changelog du produit
+	Changelog  string `json:"changelog,omitempty"`  // URL http(s) publique ou chemin absolu dans le dossier autorisé (changelog.go)
 	GitHubUser string `json:"githubUser,omitempty"` // dépôts étoilés de cet utilisateur GitHub
 	News       bool   `json:"news,omitempty"`       // rédiger les actualités des sources primaires
 	NewsPrompt string `json:"newsPrompt,omitempty"` // consigne des brouillons de news (vide = commune)
@@ -132,15 +132,16 @@ func keepLast(s []string, n int) []string {
 	return s
 }
 
-// normalizeSources vérifie les sources d'un compte.
-func normalizeSources(s *SourceSettings) error {
+// normalizeSources vérifie les sources d'un compte. savedChangelog est la valeur
+// déjà enregistrée : inchangée, elle n'est pas contrôlée ici, pour qu'une
+// ancienne source refusée n'empêche pas d'enregistrer les autres réglages. Le
+// relevé la contrôle toujours (fetchChangelog).
+func normalizeSources(s *SourceSettings, savedChangelog, changelogDir string) error {
 	s.Changelog, s.GitHubUser = strings.TrimSpace(s.Changelog), strings.TrimPrefix(strings.TrimSpace(s.GitHubUser), "@")
 	s.NewsPrompt, s.Method = strings.TrimSpace(s.NewsPrompt), strings.TrimSpace(s.Method)
-	if c := s.Changelog; c != "" {
-		u, err := url.Parse(c)
-		isURL := err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != ""
-		if !isURL && !filepath.IsAbs(c) {
-			return errors.New("changelog : une URL http(s) ou un chemin absolu sur le serveur")
+	if c := s.Changelog; c != "" && c != strings.TrimSpace(savedChangelog) {
+		if err := validateChangelog(c, changelogDir); err != nil {
+			return fmt.Errorf("changelog : %w", err)
 		}
 	}
 	if err := normalizeReddit(&s.Reddit); err != nil {
@@ -156,14 +157,14 @@ var githubUserRe = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$`)
 
 // SaveSources enregistre les sources d'un compte et ses sources primaires.
 func (s *Studio) SaveSources(account string, src SourceSettings, primary []string) (*Account, error) {
-	if err := normalizeSources(&src); err != nil {
-		return nil, err
-	}
 	var out Account
 	err := s.store.Update(func(d *Data) error {
 		a := d.Account(account)
 		if a == nil {
 			return fmt.Errorf("compte %q inconnu", account)
+		}
+		if err := normalizeSources(&src, a.Sources.Changelog, s.changelogDir); err != nil {
+			return err
 		}
 		if isLinkedIn(a) && len(src.Reddit.Subs) > 0 {
 			return errors.New("Reddit : pas de sub pour un compte LinkedIn")
@@ -191,33 +192,6 @@ var httpClient = &http.Client{Timeout: 20 * time.Second}
 
 // githubAPI est remplacé dans les tests.
 var githubAPI = "https://api.github.com"
-
-func fetchText(ctx context.Context, loc string) (string, error) {
-	if filepath.IsAbs(loc) {
-		f, err := os.Open(loc)
-		if err != nil {
-			return "", err
-		}
-		defer f.Close()
-		b, err := io.ReadAll(io.LimitReader(f, 2<<20))
-		return string(b), err
-	}
-	req, err := http.NewRequestWithContext(ctx, "GET", loc, nil)
-	if err != nil {
-		return "", err
-	}
-	req.Header.Set("User-Agent", "xgrowth-studio")
-	resp, err := httpClient.Do(req)
-	if err != nil {
-		return "", err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode >= 300 {
-		return "", fmt.Errorf("HTTP %d", resp.StatusCode)
-	}
-	b, err := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
-	return string(b), err
-}
 
 func lineHash(s string) string {
 	h := sha256.Sum256([]byte(strings.Join(strings.Fields(s), " ")))
@@ -294,7 +268,7 @@ func (s *Studio) pollSources(ctx context.Context, d *Data, account string, force
 		changelogDue := a.Sources.Changelog != "" && (force || now.Sub(st.ChangelogAt) >= every)
 		if changelogDue {
 			c := a.Sources.Changelog
-			text, err := fetchText(ctx, c)
+			text, err := fetchChangelog(ctx, c, s.changelogDir)
 			if err != nil {
 				errs = append(errs, "changelog : "+err.Error())
 			} else {
@@ -380,6 +354,7 @@ func (s *Studio) pollSources(ctx context.Context, d *Data, account string, force
 			}
 			mutated = true
 			_ = s.updateSources(a.Name, func(d *Data, x *SourceState) {
+				previousError := x.LastError
 				*x = st
 				d.Items = append(d.Items, items...)
 				// dédoublonnage par URL contre tous les contenus, y compris traités
@@ -402,7 +377,9 @@ func (s *Studio) pollSources(ctx context.Context, d *Data, account string, force
 						d.AddLog("error", "Reddit de @%s : %s", a.Handle, st.RedditError)
 					}
 				}
-				if r.Error != "" {
+				// une source en panne est réessayée à chaque passage : une ligne
+				// de journal par changement, pas par essai
+				if r.Error != "" && r.Error != previousError {
 					d.AddLog("error", "sources de @%s : %s", a.Handle, r.Error)
 				}
 			})

@@ -122,8 +122,10 @@ func (d *Data) aiBatchLen(kind string, ids []string, full, floor int) int {
 	return n
 }
 
-// aiLearningBatch applique aiOldestFirst puis aiBatchLen à des retours, en
-// gardant les plus récents à égalité. Le lot reste dans l'ordre chronologique.
+// aiLearningBatch choisit le lot avec aiOldestFirst puis aiBatchLen, en gardant
+// les plus récents à égalité. Le lot est rendu dans l'ordre inverse de ce choix :
+// les derniers essayés d'abord, les jamais essayés à la fin. L'ordre n'est
+// chronologique qu'entre des retours essayés à la même date.
 func (d *Data) aiLearningBatch(batch []Learning, full, floor int) []Learning {
 	slices.Reverse(batch)
 	slices.SortStableFunc(batch, func(a, b Learning) int { return d.aiOldestFirst(aiSynthesis, a.ID, b.ID) })
