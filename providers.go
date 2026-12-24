@@ -155,6 +155,7 @@ func runCLI(ctx context.Context, bin string, args []string, stdin string, env []
 		return nil, nil, err
 	}
 	defer os.RemoveAll(dir)
+	caller := ctx
 	ctx, cancel := context.WithTimeout(ctx, cliTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, path, args...)
@@ -165,7 +166,14 @@ func runCLI(ctx context.Context, bin string, args []string, stdin string, env []
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	err = cmd.Run()
 	if ctx.Err() == context.DeadlineExceeded {
-		return nil, nil, fmt.Errorf("%s n'a pas répondu en %s", bin, cliTimeout)
+		msg := fmt.Sprintf("%s n'a pas répondu en %s", bin, cliTimeout)
+		if caller.Err() != nil { // délai de l'appelant, plus court que le nôtre
+			msg = bin + " n'a pas répondu à temps"
+		}
+		return nil, nil, ownError{reworded{msg, context.DeadlineExceeded}}
+	}
+	if err != nil && ctx.Err() == context.Canceled {
+		return nil, nil, ownError{reworded{"la demande à " + bin + " a été interrompue", context.Canceled}}
 	}
 	return stdout.Bytes(), stderr.Bytes(), err
 }
@@ -210,11 +218,16 @@ func (c *claudeCodeAI) JSON(ctx context.Context, system, user string, schema map
 	}
 	stdout, stderr, err := runCLI(ctx, "claude", claudeArgs(system, c.model, schema), user,
 		buildCLIEnv(os.Environ(), "claude-code", nil))
+	var own ownError
+	if errors.As(err, &own) {
+		return own
+	}
 	var res struct {
 		IsError          bool            `json:"is_error"`
 		Subtype          string          `json:"subtype"`
 		Result           string          `json:"result"`
 		StructuredOutput json.RawMessage `json:"structured_output"`
+		APIErrorStatus   json.RawMessage `json:"api_error_status"` // facultatif
 	}
 	if jerr := json.Unmarshal(bytes.TrimSpace(stdout), &res); jerr != nil {
 		if err != nil {
@@ -222,12 +235,14 @@ func (c *claudeCodeAI) JSON(ctx context.Context, system, user string, schema map
 		}
 		return fmt.Errorf("Claude Code : sortie inattendue %s", lastLines(stdout, 2))
 	}
+	var status int
+	_ = json.Unmarshal(res.APIErrorStatus, &status) // absent ou illisible : 0
 	if res.IsError {
-		return fmt.Errorf("Claude Code : %s", firstNonEmpty(res.Result, res.Subtype, lastLines(stderr, 3)))
+		return aiFailure{fmt.Errorf("Claude Code : %s", firstNonEmpty(res.Result, res.Subtype, lastLines(stderr, 3))), aiAdvice(status, "", "")}
 	}
 	// CLI en échec sans is_error : on ne sait pas si l'IA a répondu.
 	if err != nil {
-		return fmt.Errorf("Claude Code : %v %s", err, lastLines(stderr, 3))
+		return aiFailure{fmt.Errorf("Claude Code : %v %s", err, lastLines(stderr, 3)), aiAdvice(status, "", "")}
 	}
 	if len(res.StructuredOutput) > 0 && string(res.StructuredOutput) != "null" {
 		return decodeInto(res.StructuredOutput, out, "Claude Code")
@@ -275,6 +290,10 @@ func (c *codexAI) JSON(ctx context.Context, system, user string, schema map[stri
 	_, stderr, runErr := runCLI(ctx, "codex", args, prompt, buildCLIEnv(os.Environ(), "codex", map[string]string{"CODEX_HOME": home, "HOME": tmp}))
 	raw, rerr := os.ReadFile(lastFile)
 	if rerr != nil || len(bytes.TrimSpace(raw)) == 0 {
+		var own ownError
+		if errors.As(runErr, &own) {
+			return own
+		}
 		if runErr != nil {
 			return fmt.Errorf("Codex : %s", codexError(stderr, runErr))
 		}
@@ -338,6 +357,10 @@ func (g *geminiAI) JSON(ctx context.Context, system, user string, schema map[str
 	}
 	env := buildCLIEnv(os.Environ(), "gemini", map[string]string{"GEMINI_CLI_HOME": tmp, "HOME": tmp})
 	stdout, stderr, err := runCLI(ctx, "gemini", geminiArgs(g.model, policy), prompt, env)
+	var own ownError
+	if errors.As(err, &own) {
+		return own
+	}
 	var res struct {
 		Response string `json:"response"`
 		Error    *struct {
@@ -386,6 +409,9 @@ func TestAI(ctx context.Context, s Settings) AITestResult {
 	r := AITestResult{Provider: s.AIProvider, Millis: time.Since(start).Milliseconds()}
 	if err != nil {
 		r.Error = safeAIError(err).Error()
+		if r.Error == aiUnknown { // pas de renvoi vers ce bouton depuis lui-même
+			r.Error = aiUnknownTest
+		}
 	} else {
 		r.OK, r.Sample = true, out.Text
 	}

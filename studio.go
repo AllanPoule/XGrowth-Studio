@@ -464,7 +464,7 @@ func (s *Studio) DraftReply(ctx context.Context, account, ref string, quote bool
 	}
 	t, err := be.Tweet(ctx, id)
 	if err != nil {
-		return nil, err
+		return nil, ownError{reworded{xReadError(err), err}}
 	}
 	if t.Text == "" {
 		return nil, fmt.Errorf("impossible de lire le post %s", id)

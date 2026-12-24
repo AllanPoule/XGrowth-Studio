@@ -921,7 +921,7 @@ const isXPost = i => /^\d{1,25}$/.test(String(i.tweetId || "")) && /(^|\/\/)(x|t
 // par le serveur) : la mention dit comment le reprendre à la main.
 function stoppedNote(i) {
   const has = k => (S.aiStopped?.[k] || []).includes(i.id), ways = [];
-  if (has("triage")) ways.push(`Pour le trier, cliquez « Trier avec l'IA »${isRedditItem(i) ? " dans la Veille" : ""}.`);
+  if (has("triage")) ways.push(`Pour le trier, cliquez « Trier avec l'IA »${isRedditItem(i) ? " dans la Veille" : ""}. Si le tri échoue encore, cliquez « Ignorer ».`);
   if (has("news")) ways.push("Pour rédiger l'actualité, cliquez « En faire un post ».");
   return ways.length ? stoppedBox(ways.join(" ")) : "";
 }
@@ -1159,6 +1159,9 @@ function rulesBlock() {
 // les affiche en erreur et le message dit aussi ce qui a réussi. Texte brut :
 // toast l'échappe. Les erreurs viennent du serveur, sans texte de fournisseur.
 const bilan = (msg, failed) => failed ? { err: true, msg } : msg;
+
+// POST /api/rules/synthesize : proposed vaut null sans nouvelle règle
+const synthMsg = r => r.proposed?.length ? `${r.proposed.length} règle(s) tirée(s) de ${r.examined} retours` : `${r.examined} retours relus, aucune règle nouvelle`;
 
 // POST /api/rules/analyze : nombre de règles proposées, suivi de chaque compte
 // en échec avec sa catégorie ; sans proposition, l'issue de chaque compte
@@ -1570,7 +1573,7 @@ const actions = {
     box.innerHTML = (S.defaults?.postTypes || []).map(typeRow).join(""); syncTypesEmpty(box);
   },
   async "pt-del"(b) { dirty = true; const box = b.closest("[data-types]"); b.closest(".ptype").remove(); syncTypesEmpty(box) },
-  async synthesize(b) { await run(b, () => api("/api/rules/synthesize", {}), r => r.proposed.length ? `${r.proposed.length} règle(s) tirée(s) de ${r.examined} retours` : `${r.examined} retours relus, aucune règle nouvelle`, { wait: "Synthèse…" }) },
+  async synthesize(b) { await run(b, () => api("/api/rules/synthesize", {}), synthMsg, { wait: "Synthèse…" }) },
   async "perf-analyze"(b) { await run(b, () => api("/api/rules/analyze", {}), perfMsg, { wait: "Analyse…" }) },
   async "rule-accept"(b) { await run(b, () => api(`/api/rules/${b.dataset.id}/accept`, { text: $(`[data-rule="${b.dataset.id}"]`)?.value || "" }), "Règle en place") },
   async "rule-refuse"(b) { await run(b, () => api(`/api/rules/${b.dataset.id}/refuse`, {}), "Règle refusée") },

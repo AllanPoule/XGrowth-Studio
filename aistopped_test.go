@@ -121,7 +121,10 @@ func TestStoppedMentionDisappearsOnceHandled(t *testing.T) {
 	if err := e.st.store.Update(func(d *Data) error {
 		d.AITries = map[string]AITry{aiKey(aiTriage, "a"): {Count: aiMaxTries}, aiKey(aiNews, "b"): {Lost: aiMaxLost},
 			aiKey(aiSynthesis, "l"): {Count: aiMaxTries}, aiKey(aiSynthesis, "ignore"): {Count: aiMaxTries}}
-		d.Items = []*Item{{ID: "a", Account: "main", Status: ItemPending}, {ID: "b", Account: "main", Status: ItemPending, TriagedAt: &now}}
+		// b est une actualité que DraftNews prendrait encore
+		a := d.Account("main")
+		a.Sources.News, a.Watch = true, []WatchTarget{{Kind: "user", Value: "src", Primary: true}}
+		d.Items = []*Item{{ID: "a", Account: "main", Status: ItemPending}, {ID: "b", Account: "main", Source: "watch:user:src", Status: ItemPending, TriagedAt: &now, FetchedAt: now}}
 		d.Learnings = []Learning{{ID: "l"}, {ID: "ignore", Ignored: true}}
 		return nil
 	}); err != nil {

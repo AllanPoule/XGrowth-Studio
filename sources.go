@@ -389,6 +389,34 @@ func newsPrompt(a *Account, st Settings) string {
 	return DefaultNewsPrompt
 }
 
+// newsItems : les contenus d'un compte qui sont encore des actualités à
+// rédiger : actualités actives, source principale, en attente, pas déjà traités
+// et pas trop anciens. La règle de DraftNews et de la mention d'arrêt. Les
+// essais de l'IA sont jugés à part.
+func (d *Data) newsItems(a *Account, st SourceState, now time.Time) []*Item {
+	if isLinkedIn(a) || !a.Sources.News {
+		return nil
+	}
+	primary := map[string]bool{}
+	for _, w := range a.Watch {
+		if w.Primary && w.Kind == "user" {
+			primary["watch:user:"+w.Value] = true
+		}
+	}
+	done := map[string]bool{}
+	for _, id := range st.NewsDone {
+		done[id] = true
+	}
+	maxAge := time.Duration(orDefault(d.Settings.NewsMaxAgeHours, defaultNewsMaxAge)) * time.Hour
+	var out []*Item
+	for _, it := range d.Items {
+		if it.Account == a.Name && primary[it.Source] && it.Status == ItemPending && !done[it.ID] && now.Sub(it.FetchedAt) <= maxAge {
+			out = append(out, it)
+		}
+	}
+	return out
+}
+
 // DraftNews rédige un brouillon pour chaque fil d'une source primaire qui
 // s'est calmé (aucun nouveau post depuis N minutes), tant qu'il est récent et
 // dans la limite du jour. Le fil entier est donné à l'IA.
@@ -397,26 +425,13 @@ func (s *Studio) DraftNews(ctx context.Context) []NewsResult {
 	states := s.sourceStatesSnapshot()
 	now := s.now()
 	quiet := time.Duration(orDefault(d.Settings.NewsQuietMinutes, defaultNewsQuiet)) * time.Minute
-	maxAge := time.Duration(orDefault(d.Settings.NewsMaxAgeHours, defaultNewsMaxAge)) * time.Hour
 	perDay := orDefault(d.Settings.NewsMaxPerDay, defaultNewsPerDay)
 	out := []NewsResult{} // toujours une liste, même vide
 	for _, a := range d.Accounts {
-		if isLinkedIn(a) || !a.Sources.News {
-			continue
-		}
-		primary := map[string]bool{}
-		for _, w := range a.Watch {
-			if w.Primary && w.Kind == "user" {
-				primary["watch:user:"+w.Value] = true
-			}
-		}
-		if len(primary) == 0 {
-			continue
-		}
 		st := states.get(a.Name)
-		done := map[string]bool{}
-		for _, id := range st.NewsDone {
-			done[id] = true
+		items := d.newsItems(a, st, now)
+		if len(items) == 0 {
+			continue
 		}
 		day := now.In(location(a)).Format("2006-01-02")
 		count := st.NewsCount
@@ -425,9 +440,8 @@ func (s *Studio) DraftNews(ctx context.Context) []NewsResult {
 		}
 		// fils par source : les contenus en attente, du plus ancien au plus récent
 		threads := map[string][]*Item{}
-		for _, it := range d.Items {
-			if it.Account == a.Name && primary[it.Source] && it.Status == ItemPending && !done[it.ID] && now.Sub(it.FetchedAt) <= maxAge &&
-				!d.aiExhausted(aiNews, it.ID) {
+		for _, it := range items {
+			if !d.aiExhausted(aiNews, it.ID) {
 				threads[it.Source] = append(threads[it.Source], it)
 			}
 		}

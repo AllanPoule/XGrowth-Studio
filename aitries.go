@@ -89,8 +89,8 @@ func (d *Data) aiExhausted(kind, id string) bool {
 
 // aiStopped : contenus que l'automatisme n'essaie plus, par traitement. Déduit
 // des compteurs, rien n'est enregistré. Un contenu traité ou écarté depuis n'y
-// est plus.
-func (d *Data) aiStopped() map[string][]string {
+// est plus, ni une actualité que DraftNews ne prendrait plus (newsItems).
+func (d *Data) aiStopped(states sourceStates, now time.Time) map[string][]string {
 	out := map[string][]string{aiTriage: {}, aiNews: {}, aiSynthesis: {}}
 	add := func(kind, id string) {
 		if d.aiExhausted(kind, id) {
@@ -104,7 +104,11 @@ func (d *Data) aiStopped() map[string][]string {
 		if it.TriagedAt == nil {
 			add(aiTriage, it.ID)
 		}
-		add(aiNews, it.ID)
+	}
+	for _, a := range d.Accounts {
+		for _, it := range d.newsItems(a, states.get(a.Name), now) {
+			add(aiNews, it.ID)
+		}
 	}
 	for _, l := range d.Learnings {
 		if l.SynthesizedAt == nil && !l.Ignored {
@@ -163,11 +167,19 @@ func (d *Data) aiBatchLen(kind string, ids []string, full, floor int) int {
 	return n
 }
 
+// aiNewsWholeUnusable et aiNewsWholeLost : essais d'un fil entier avant de le
+// diviser. Six essais sans réponse couvrent environ une demi-heure de panne.
+const (
+	aiNewsWholeUnusable = 2
+	aiNewsWholeLost     = 6
+)
+
 // aiNewsChunk : les posts d'un fil à rédiger maintenant, en un seul appel. Le
-// fil entier est essayé deux fois (une panne brève ne le découpe pas), puis il
-// est divisé comme un lot (aiBatchLen) : un post qui fait échouer chaque appel
-// ne prive pas les autres. Les moins essayés passent d'abord ; le morceau est
-// rendu dans l'ordre chronologique.
+// fil entier est essayé tant qu'il n'a eu ni aiNewsWholeUnusable réponses
+// inutilisables ni aiNewsWholeLost essais sans réponse (une panne brève ne le
+// découpe pas), puis il est divisé par deux à chaque nouvel échec : un post qui
+// fait échouer chaque appel ne prive pas les autres. Les moins essayés passent
+// d'abord ; le morceau est rendu dans l'ordre chronologique.
 func (d *Data) aiNewsChunk(thread []*Item, now time.Time) []*Item {
 	var due []*Item
 	for _, it := range thread {
@@ -182,10 +194,11 @@ func (d *Data) aiNewsChunk(thread []*Item, now time.Time) []*Item {
 		}
 		return d.aiOldestFirst(aiNews, a.ID, b.ID)
 	})
-	n, worst := 0, 0
+	n, halvings := 0, 0
 	for _, it := range due {
-		worst = max(worst, total(it))
-		if n > 0 && n >= max(1, len(due)>>min(max(worst-1, 0), 30)) {
+		t := d.AITries[aiKey(aiNews, it.ID)]
+		halvings = max(halvings, t.Count-aiNewsWholeUnusable+1, t.Lost-aiNewsWholeLost+1)
+		if n > 0 && n >= max(1, len(due)>>min(halvings, 30)) {
 			break
 		}
 		n++
