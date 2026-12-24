@@ -72,8 +72,11 @@ func writeEnvelope(e envelope) {
 var boolFlags = map[string]bool{
 	"pretty": true, "now": true, "quote": true, "draft": true, "premium": true, "auto-triage": true,
 	"auto-draft": true, "no-scheduler": true, "help": true, "no-auth": true,
-	"rules-auto-accept": true, "auto-synthesis": true, "auto-perf-analysis": true, "automated": true, "ideas-enabled": true,
+	"auto-synthesis": true, "auto-perf-analysis": true, "automated": true, "ideas-enabled": true,
 	"ideas-auto-draft": true, "ignore": true, "comment": true,
+	// Option retirée, sans effet : elle reste connue comme option sans valeur,
+	// pour qu'un ancien script ne lui fasse pas avaler l'option suivante.
+	"rules-auto-accept": true,
 }
 
 type args struct {
@@ -1172,9 +1175,6 @@ func cmdSettings(store *Store, a args) {
 		if a.has("comments-prompt") {
 			s.CommentsPrompt = strings.TrimSpace(a.str("comments-prompt"))
 		}
-		if a.has("rules-auto-accept") {
-			s.RulesAutoAccept = a.boolean("rules-auto-accept")
-		}
 		if a.has("auto-synthesis") {
 			s.AutoSynthesis = a.boolean("auto-synthesis")
 		}
@@ -1219,7 +1219,7 @@ COMPTES
            [--competitors a,b] [--banned x,y] [--min-gap 60] [--triage-min 6] [--max-items 40]
            [--rules "une règle par ligne" | --rules-file regles.txt] [--post-types JSON|@types.json|defaut]
            [--ideas-prompt …] [--item-prompt …] [--reply-prompt …] [--quote-prompt …] [--rewrite-prompt …]
-           [--visual-guide …] [--rules-auto-accept[=false]] [--auto-synthesis[=false]] [--comments-prompt "..."]
+           [--visual-guide …] [--auto-synthesis[=false]] [--comments-prompt "..."]
            [--auto-perf-analysis[=false]]   analyse hebdomadaire des performances (désactivée par défaut)
   providers                              IA détectées sur cette machine (Claude Code, Codex, Gemini, API)
   ai-test [--provider p] [--model m]     vérifie qu'une IA répond (sans --provider : celle des réglages)

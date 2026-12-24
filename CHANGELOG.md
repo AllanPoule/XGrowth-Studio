@@ -6,6 +6,12 @@ dernière version.
 
 ## Non publié
 
+### Règles apprises
+- **Plus d'acceptation d'office** : l'interrupteur « Appliquer d'office les règles proposées » et l'option
+  `settings --rules-auto-accept` sont retirés. Toute règle proposée par l'IA attend que vous l'acceptiez. Un réglage
+  déjà activé est ignoré, et les règles déjà en place ne changent pas. L'ancienne option en ligne de commande est
+  acceptée sans erreur et n'a plus d'effet.
+
 ### Accessibilité
 - **Messages** : chaque message a un bouton Fermer, et Échap ferme le dernier (le menu mobile d'abord, s'il est ouvert).
   Les erreurs restent affichées jusqu'à leur fermeture, trois au plus, et un message identique n'est plus empilé.

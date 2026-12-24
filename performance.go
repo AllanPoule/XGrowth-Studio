@@ -431,8 +431,7 @@ func perfRequest(d *Data, a *Account, dg PerfDigest) string {
 // tous) et demande à l'IA des règles d'écriture appuyées sur ses signaux.
 // Sans données suffisantes, ou au plafond de règles, aucun appel IA. Les
 // propositions sont validées par le code ; les règles retenues restent
-// toujours « proposées », même avec RulesAutoAccept (décision 2 d'Allan) :
-// seul DecideRule les accepte.
+// toujours « proposées » (décision 2 d'Allan) : seul DecideRule les accepte.
 //
 // Une erreur de l'IA pour un compte n'arrête pas l'analyse des autres : le
 // compte en échec la porte dans son résultat (Error) et les propositions déjà
