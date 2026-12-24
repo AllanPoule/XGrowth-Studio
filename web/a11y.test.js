@@ -6,6 +6,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
+const { loadStudio, matches } = require("../scripts/minidom.js");
 
 function loadApp(apiResponder) {
   const src = fs.readFileSync(path.join(__dirname, "app.js"), "utf8");
@@ -131,19 +132,19 @@ test("sparkline() rend role=\"img\" et un aria-label dynamique en français", ()
     { publishedAt: "2026-01-01T10:00:00Z", metrics: { views: 100 } },
     { publishedAt: "2026-01-03T10:00:00Z", metrics: { views: 450 } },
   ]);
-  assert.match(up, /<svg class="spark"[^>]*role="img"[^>]*aria-label="[^"]*3 posts[^"]*minimum 100[^"]*maximum 450[^"]*dernier 450[^"]*tendance en hausse"/);
+  assert.match(up, /<svg class="spark"[^>]*role="img"[^>]*aria-label="[^"]*3 posts[^"]*minimum 100[^"]*maximum 450[^"]*dernier 450[^"]*en hausse par rapport au précédent"/);
 
   const down = app.sparkline([
     { publishedAt: "2026-01-01T10:00:00Z", metrics: { views: 500 } },
     { publishedAt: "2026-01-02T10:00:00Z", metrics: { views: 200 } },
   ]);
-  assert.match(down, /aria-label="[^"]*2 posts[^"]*minimum 200[^"]*maximum 500[^"]*dernier 200[^"]*tendance en baisse"/);
+  assert.match(down, /aria-label="[^"]*2 posts[^"]*minimum 200[^"]*maximum 500[^"]*dernier 200[^"]*en baisse par rapport au précédent"/);
 
   const flat = app.sparkline([
-    { publishedAt: "2026-01-01T10:00:00Z", metrics: { views: 0 } },
-    { publishedAt: "2026-01-02T10:00:00Z", metrics: { views: 0 } },
+    { publishedAt: "2026-01-01T10:00:00Z", metrics: { views: 0, viewsKnown: true } },
+    { publishedAt: "2026-01-02T10:00:00Z", metrics: { views: 0, viewsKnown: true } },
   ]);
-  assert.match(flat, /aria-label="[^"]*2 posts[^"]*minimum 0[^"]*maximum 0[^"]*dernier 0[^"]*tendance stable"/);
+  assert.match(flat, /aria-label="[^"]*2 posts[^"]*minimum 0[^"]*maximum 0[^"]*dernier 0[^"]*stable par rapport au précédent"/);
 });
 
 test("metricGlyph() masque le symbole et ajoute un libellé .sr-only échappé", () => {
@@ -233,4 +234,92 @@ test("vPublished rend un graphique barres accessible avec liste .sr-only échapp
   assert.doesNotMatch(body, /<script>/);
   assert.match(body, /<th scope="col">Date<\/th><th scope="col">Post<\/th><th scope="col" class="num">Vues<\/th><th scope="col" class="num"><span aria-hidden="true">♥<\/span><span class="sr-only">J&#39;aime<\/span><\/th><th scope="col" class="num"><span aria-hidden="true">↻<\/span><span class="sr-only">Reposts<\/span><\/th>/);
   assert.match(body, /<th scope="col">Type de post<\/th>/);
+});
+
+test("sparkline() : une mesure absente n'entre pas dans la courbe, un vrai zéro y entre", () => {
+  const app = loadApp();
+  const p = (d, metrics) => ({ publishedAt: `2026-01-0${d}T10:00:00Z`, metrics });
+  const html = app.sparkline([p(1, { views: 500 }), p(2, { views: 800 }), p(3, { views: 1200 }), p(4, { views: 0 }), p(5, undefined)]);
+  assert.match(html, /sur 3 posts : minimum 500, maximum 1[\s\u00a0\u202f]200, dernier 1[\s\u00a0\u202f]200, en hausse/);
+  assert.equal(html.match(/points="([^"]*)"/)[1].split(" ").length, 3);
+  // le contrôle « moins de 2 points » porte sur les seules mesures connues
+  assert.equal(app.sparkline([p(1, { views: 500 }), p(2, { views: 0 })]), "");
+  assert.match(app.sparkline([p(1, { views: 500 }), p(2, { views: 0, viewsKnown: true })]), /sur 2 posts : minimum 0, .*dernier 0, en baisse/);
+});
+
+test("sparkline() : le sens annoncé est celui du dernier post face au précédent, pas une tendance", () => {
+  const app = loadApp();
+  const html = app.sparkline([1000, 900, 100, 120].map((views, i) => ({ publishedAt: `2026-01-0${i + 1}T10:00:00Z`, metrics: { views } })));
+  const label = html.match(/aria-label="([^"]*)"/)[1];
+  assert.match(label, /dernier 120, en hausse par rapport au précédent$/);
+  assert.doesNotMatch(label, /tendance/);
+});
+
+test("tweetCard() : vues inconnues = indisponible, vrai zéro = 0", () => {
+  const app = loadApp();
+  app.setState({ accounts: [{ name: "acc", handle: "alice" }], posts: [], items: [], settings: {} });
+  const line = metrics => app.tweetCard({ id: "p1", account: "acc", status: "published", text: "Bonjour", publishedAt: "2026-01-01T10:00:00Z", metrics }, "view")
+    .match(/<span class="sr-only">Vues<\/span>.*/)[0].replace(/<[^>]*>/g, "");
+  assert.match(line({ views: 0, likes: 3, retweets: 1, engagementRatePct: 0 }), /^Vues indisponible · ♥J&#39;aime 3 · ↻Reposts 1 · indisponible/);
+  assert.match(line({ views: 0, viewsKnown: true, likes: 0, retweets: 0, engagementRatePct: 0 }), /^Vues 0 · /);
+  assert.match(line({ views: 40, likes: 2, retweets: 0, engagementRatePct: 5 }), /^Vues 40 · .* · 5\.0 %/);
+});
+
+// Rend la page Performances dans le petit DOM, avec un post mesuré sans vues.
+async function renderStats() {
+  const posts = [
+    { id: "p3", text: "Sans mesure", publishedAt: "2026-01-05T10:00:00Z", measured: true, views: null, likes: 1, retweets: 0, engagementPct: null },
+    { id: "p2", text: "Deuxième", publishedAt: "2026-01-04T10:00:00Z", measured: true, views: 1200, likes: 50, retweets: 12, engagementPct: 5.2 },
+    { id: "p1", text: "Premier", publishedAt: "2026-01-02T10:00:00Z", measured: true, views: 500, likes: 10, retweets: 3, engagementPct: 4.3 },
+  ];
+  const stats = { totals: { posts: 3, measured: 3, views: 1700, viewsPosts: 2, likes: 61, retweets: 15, replies: 5 }, lastMeasure: "2026-01-05T12:00:00Z", note: "",
+    compare: { kind: [{ label: "Post", posts: 3, medianEngagement: 4.5, views: 1700, viewsPosts: 2 }], length: [], media: [], origin: [] }, followers: [], posts };
+  const app = loadStudio({ api: () => stats, names: ["vPublished"] });
+  app.setState({ accounts: [{ name: "acc", handle: "alice" }], posts: [], settings: {} });
+  const root = app.document.querySelector("#root");
+  root.innerHTML = '<div id="view"></div>';
+  app.vPublished(root.querySelector("#view"));
+  await new Promise(r => setImmediate(r));
+  return root;
+}
+
+test("graphique en barres : un post sans mesure de vues n'a ni barre ni ligne", async () => {
+  const root = await renderStats();
+  assert.equal(root.querySelectorAll(".chart-bars rect").length, 2);
+  assert.deepEqual(root.querySelectorAll("#pub-views-chart-desc li").map(li => li.textContent.replace(/\s/g, " ")), ["Premier — 500 vues", "Deuxième — 1 200 vues"]);
+  assert.match(root.querySelector(".chart-bars").getAttribute("aria-label"), /^Vues des 2 derniers posts : de 500 à/);
+});
+
+// Valeur calculée d'une propriété CSS (feuilles chargées dans l'ordre de index.html, hors @media) : spécificité, puis ordre.
+function computed(el, prop) {
+  let best = null, order = 0;
+  for (const f of ["app.css", "brand.css"]) {
+    const css = fs.readFileSync(path.join(__dirname, f), "utf8").replace(/\/\*[\s\S]*?\*\//g, "").replace(/@[^{};]*\{(?:[^{}]*\{[^{}]*\})*[^{}]*\}/g, "");
+    for (const [, sels, body] of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+      const decl = [...body.matchAll(/(?:^|;)\s*([\w-]+)\s*:\s*([^;]+)/g)].filter(d => d[1] === prop).pop();
+      order++;
+      if (!decl) continue;
+      for (const sel of sels.split(",").map(s => s.trim())) {
+        if (/::|:(?!not|last-child)/.test(sel) || !/^[\w\s.#>*[\]="'-]+$/.test(sel) || !matches(el, sel)) continue;
+        const spec = (sel.match(/#/g) || []).length * 1e4 + (sel.match(/[.[]/g) || []).length * 100 + (sel.match(/(?:^|[\s>])[a-z]/g) || []).length;
+        if (!best || spec > best.spec || (spec === best.spec && order >= best.order)) best = { spec, order, v: decl[2].trim() };
+      }
+    }
+  }
+  return best?.v ?? "";
+}
+
+test("Performances à 375 px : aucun texte .sr-only ne sort du bloc défilant de son tableau", async () => {
+  const hidden = (await renderStats()).querySelectorAll(".tbl-wrap .sr-only");
+  assert.ok(hidden.length >= 2, "les en-têtes ♥ et ↻ portent un texte masqué");
+  for (const el of hidden) {
+    assert.equal(computed(el, "position"), "absolute");
+    // on remonte jusqu'au bloc conteneur ; franchir un bloc défilant avant de l'atteindre, c'est lui échapper
+    let box = el.parentElement;
+    while (box && !/^(relative|absolute|fixed|sticky)$/.test(computed(box, "position"))) {
+      assert.notEqual(computed(box, "overflow-x"), "auto", `« ${el.textContent} » échappe au défilement de .${box.className}`);
+      box = box.parentElement;
+    }
+    assert.ok(box, "bloc conteneur attendu dans la page");
+  }
 });
