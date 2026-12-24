@@ -1582,7 +1582,7 @@ let SRC = null; // état des sources (GET /api/sources), chargé avec les régla
 function sourcesBox(a) {
   const src = a.sources || {}, rd = src.reddit || {}, users = (a.watch || []).filter(w => w.kind === "user");
   return `<details class="tune mt-18" data-sources="${esc(a.name)}"><summary>${I.radar} Sources de ce compte</summary>
-    <label class="l">Changelog du produit (build in public)</label><input aria-label="Changelog du produit" data-src="changelog" value="${esc(src.changelog || "")}" placeholder="https://exemple.fr/CHANGELOG.md ou /chemin/absolu/CHANGELOG.md">
+    <label class="l">Changelog du produit (build in public)</label><input aria-label="Changelog du produit" data-src="changelog" value="${esc(src.changelog || "")}" placeholder="https://exemple.fr/CHANGELOG.md">
     <div class="hint">Les nouvelles lignes arrivent dans la veille ; le premier relevé sert de référence.</div>
     <label class="l">Dépôts GitHub étoilés</label><input aria-label="Dépôts GitHub étoilés" data-src="githubUser" value="${esc(src.githubUser || "")}" placeholder="Votre identifiant GitHub">
     <div class="hint">Chaque nouveau dépôt étoilé devient un contenu de veille.</div>
