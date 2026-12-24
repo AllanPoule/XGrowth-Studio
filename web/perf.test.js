@@ -50,6 +50,7 @@ function loadApp({ fetchHandler, initialStorage = {}, tzOverride, intlOverride }
     _attrs: new Map(),
     getAttribute(k) { return this._attrs.has(k) ? this._attrs.get(k) : null },
     setAttribute(k, v) { this._attrs.set(k, String(v)) },
+    removeAttribute(k) { this._attrs.delete(k) },
     hasAttribute(k) { return this._attrs.has(k) },
     addEventListener: noop,
     removeEventListener: noop,
@@ -404,7 +405,7 @@ test("loadSources met en cache GET /api/sources et invalide sur src-save, src-po
   assert.match(statusEl.innerHTML, /1 actualité/);
 
   // Invalidation via src-poll
-  await app.actions["src-poll"]({ dataset: { name: "main" } });
+  await app.actions["src-poll"](app.makeEl({ dataset: { name: "main" } }));
   await app.loadSources();
   assert.equal(srcFetches, 2);
   assert.match(statusEl.innerHTML, /2 actualité/);
@@ -428,7 +429,7 @@ test("loadSources met en cache GET /api/sources et invalide sur src-save, src-po
     },
     querySelectorAll: () => [],
   };
-  await app.actions["src-save"]({ dataset: { name: "main" }, closest: () => srcBox });
+  await app.actions["src-save"](app.makeEl({ dataset: { name: "main" }, closest: () => srcBox }));
   await app.loadSources();
   assert.equal(srcFetches, 5);
 });
@@ -447,7 +448,7 @@ test("actions Reddit (reddit-draft, reddit-add-url, reddit-published) ne déclen
   app.setRender(() => { renders++ });
   app.setState(baseState({ posts: [{ id: "d1", account: "main", kind: "reddit_reply", status: "draft", text: "ok" }] }));
 
-  await app.actions["reddit-draft"]({ dataset: { acc: "main", id: "i1" } });
+  await app.actions["reddit-draft"](app.makeEl({ dataset: { acc: "main", id: "i1" } }));
   assert.equal(renders, 1);
   assert.equal(app.store.get("rdf"), "drafts");
 
@@ -458,7 +459,7 @@ test("actions Reddit (reddit-draft, reddit-add-url, reddit-published) ne déclen
 
   renders = 0;
   app.setRDT({ accounts: [] });
-  await app.actions["reddit-published"]({ dataset: { id: "d1" } });
+  await app.actions["reddit-published"](app.makeEl({ dataset: { id: "d1" } }));
   assert.equal(renders, 1);
   assert.equal(app.getRDT(), null);
 });
