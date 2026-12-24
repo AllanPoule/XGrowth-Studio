@@ -96,8 +96,12 @@ func TestIdleTickAndNoopSyncPollSkipDiskWrites(t *testing.T) {
 	e, _ := newRedditEnv(t, "golang")
 
 	// Changelog local + serveur GitHub fictif.
-	changelogPath := filepath.Join(t.TempDir(), "CHANGELOG.md")
+	changelogDir := t.TempDir()
+	changelogPath := filepath.Join(changelogDir, "CHANGELOG.md")
 	if err := os.WriteFile(changelogPath, []byte("# Changelog\n- 1.0 : initial\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.st.SetChangelogDir(changelogDir); err != nil {
 		t.Fatal(err)
 	}
 	ghSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -291,8 +295,12 @@ func TestIdleTickAndNoopSyncPollSkipDiskWrites(t *testing.T) {
 func TestPollSourcesClearsRedditStateWhenSubsRemoved(t *testing.T) {
 	ctx := context.Background()
 	e, _ := newRedditEnv(t, "golang")
-	changelogPath := filepath.Join(t.TempDir(), "CHANGELOG.md")
+	changelogDir := t.TempDir()
+	changelogPath := filepath.Join(changelogDir, "CHANGELOG.md")
 	if err := os.WriteFile(changelogPath, []byte("# Changelog\n- 1.0\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.st.SetChangelogDir(changelogDir); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := e.st.SaveSources("main", SourceSettings{
