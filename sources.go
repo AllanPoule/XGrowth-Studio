@@ -20,6 +20,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -27,7 +28,7 @@ import (
 
 // SourceSettings : sources propres à un compte.
 type SourceSettings struct {
-	Changelog  string `json:"changelog,omitempty"`  // URL http(s) ou chemin absolu dans --changelog-dir
+	Changelog  string `json:"changelog,omitempty"`  // URL http(s) publique ou chemin absolu dans le dossier autorisé (changelog.go)
 	GitHubUser string `json:"githubUser,omitempty"` // dépôts étoilés de cet utilisateur GitHub
 	News       bool   `json:"news,omitempty"`       // rédiger les actualités des sources primaires
 	NewsPrompt string `json:"newsPrompt,omitempty"` // consigne des brouillons de news (vide = commune)
@@ -131,83 +132,17 @@ func keepLast(s []string, n int) []string {
 	return s
 }
 
-func isHTTPURL(loc string) bool {
-	u, err := url.Parse(loc)
-	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != ""
-}
-
-func hasDotDot(p string) bool {
-	for _, part := range strings.Split(filepath.ToSlash(p), "/") {
-		if part == ".." {
-			return true
-		}
-	}
-	return false
-}
-
-func localChangelogRel(loc, root string) (string, error) {
-	if root == "" {
-		if filepath.IsAbs(loc) {
-			return "", errors.New("changelog : les fichiers locaux sont désactivés ; utilisez une URL http(s) ou configurez --changelog-dir / XGROWTH_CHANGELOG_DIR")
-		}
-		return "", errors.New("changelog : une URL http(s) est attendue (pour un fichier local, configurez --changelog-dir / XGROWTH_CHANGELOG_DIR)")
-	}
-	if !filepath.IsAbs(loc) {
-		return "", errors.New("changelog : une URL http(s) ou un chemin absolu dans --changelog-dir")
-	}
-	if hasDotDot(loc) {
-		return "", errors.New("changelog : le chemin ne doit pas contenir « .. »")
-	}
-	cleanRoot := filepath.Clean(root)
-	cleanLoc := filepath.Clean(loc)
-	rel, err := filepath.Rel(cleanRoot, cleanLoc)
-	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
-		// Cas où un répertoire parent système est un lien symbolique (ex. /var -> /private/var sur macOS)
-		if parent, perr := filepath.EvalSymlinks(filepath.Dir(cleanLoc)); perr == nil {
-			cand := filepath.Join(parent, filepath.Base(cleanLoc))
-			if r2, rerr := filepath.Rel(cleanRoot, cand); rerr == nil && r2 != "." && r2 != ".." && !strings.HasPrefix(r2, ".."+string(filepath.Separator)) && !filepath.IsAbs(r2) {
-				rel = r2
-				err = nil
-			}
-		}
-	}
-	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
-		return "", errors.New("changelog : le chemin doit se trouver dans le dossier autorisé (--changelog-dir)")
-	}
-	return rel, nil
-}
-
-func openLocalChangelog(loc, root string) (*os.File, error) {
-	rel, err := localChangelogRel(loc, root)
-	if err != nil {
-		return nil, err
-	}
-	f, err := os.OpenInRoot(root, rel)
-	if err != nil {
-		return nil, fmt.Errorf("changelog : fichier inaccessible dans --changelog-dir : %w", err)
-	}
-	fi, err := f.Stat()
-	if err != nil {
-		f.Close()
-		return nil, err
-	}
-	if !fi.Mode().IsRegular() {
-		f.Close()
-		return nil, errors.New("changelog : le chemin doit désigner un fichier régulier")
-	}
-	return f, nil
-}
-
-// normalizeSources vérifie les sources d'un compte.
-func normalizeSources(s *SourceSettings, changelogDir string) error {
+// normalizeSources vérifie les sources d'un compte. savedChangelog est la valeur
+// déjà enregistrée : inchangée, elle n'est pas contrôlée ici, pour qu'une
+// ancienne source refusée n'empêche pas d'enregistrer les autres réglages. Le
+// relevé la contrôle toujours (fetchChangelog).
+func normalizeSources(s *SourceSettings, savedChangelog, changelogDir string) error {
 	s.Changelog, s.GitHubUser = strings.TrimSpace(s.Changelog), strings.TrimPrefix(strings.TrimSpace(s.GitHubUser), "@")
 	s.NewsPrompt, s.Method = strings.TrimSpace(s.NewsPrompt), strings.TrimSpace(s.Method)
-	if c := s.Changelog; c != "" && !isHTTPURL(c) {
-		f, err := openLocalChangelog(c, changelogDir)
-		if err != nil {
-			return err
+	if c := s.Changelog; c != "" && c != strings.TrimSpace(savedChangelog) {
+		if err := validateChangelog(c, changelogDir); err != nil {
+			return fmt.Errorf("changelog : %w", err)
 		}
-		_ = f.Close()
 	}
 	if err := normalizeReddit(&s.Reddit); err != nil {
 		return err
@@ -222,14 +157,14 @@ var githubUserRe = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$`)
 
 // SaveSources enregistre les sources d'un compte et ses sources primaires.
 func (s *Studio) SaveSources(account string, src SourceSettings, primary []string) (*Account, error) {
-	if err := normalizeSources(&src, s.changelogDir); err != nil {
-		return nil, err
-	}
 	var out Account
 	err := s.store.Update(func(d *Data) error {
 		a := d.Account(account)
 		if a == nil {
 			return fmt.Errorf("compte %q inconnu", account)
+		}
+		if err := normalizeSources(&src, a.Sources.Changelog, s.changelogDir); err != nil {
+			return err
 		}
 		if isLinkedIn(a) && len(src.Reddit.Subs) > 0 {
 			return errors.New("Reddit : pas de sub pour un compte LinkedIn")
@@ -257,34 +192,6 @@ var httpClient = &http.Client{Timeout: 20 * time.Second}
 
 // githubAPI est remplacé dans les tests.
 var githubAPI = "https://api.github.com"
-
-func fetchText(ctx context.Context, loc, changelogDir string) (string, error) {
-	loc = strings.TrimSpace(loc)
-	if !isHTTPURL(loc) {
-		f, err := openLocalChangelog(loc, changelogDir)
-		if err != nil {
-			return "", err
-		}
-		defer f.Close()
-		b, err := io.ReadAll(io.LimitReader(f, 2<<20))
-		return string(b), err
-	}
-	req, err := http.NewRequestWithContext(ctx, "GET", loc, nil)
-	if err != nil {
-		return "", err
-	}
-	req.Header.Set("User-Agent", "xgrowth-studio")
-	resp, err := httpClient.Do(req)
-	if err != nil {
-		return "", err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode >= 300 {
-		return "", fmt.Errorf("HTTP %d", resp.StatusCode)
-	}
-	b, err := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
-	return string(b), err
-}
 
 func lineHash(s string) string {
 	h := sha256.Sum256([]byte(strings.Join(strings.Fields(s), " ")))
@@ -351,9 +258,9 @@ func (s *Studio) PollSources(ctx context.Context, account string, force bool) []
 		var items []*Item
 		var errs []string
 		if c := a.Sources.Changelog; c != "" && (force || now.Sub(st.ChangelogAt) >= every) {
-			text, err := fetchText(ctx, c, s.changelogDir)
+			text, err := fetchChangelog(ctx, c, s.changelogDir)
 			if err != nil {
-				errs = append(errs, "changelog : "+strings.TrimPrefix(err.Error(), "changelog : "))
+				errs = append(errs, "changelog : "+err.Error())
 			} else {
 				seen := map[string]bool{}
 				for _, h := range st.ChangelogSeen {
@@ -380,7 +287,7 @@ func (s *Studio) PollSources(ctx context.Context, account string, force bool) []
 						body = string([]rune(body)[:3000]) + "…"
 					}
 					link := ""
-					if isHTTPURL(c) {
+					if !filepath.IsAbs(c) {
 						link = c
 					}
 					items = append(items, &Item{ID: newID("i"), Account: a.Name, Source: "changelog", URL: link, Author: "changelog",
@@ -428,6 +335,7 @@ func (s *Studio) PollSources(ctx context.Context, account string, force bool) []
 		st.LastError = r.Error
 		redditItems, redditRan := redditPoll(ctx, a, &st, now, force)
 		_ = s.updateSources(a.Name, func(d *Data, x *SourceState) {
+			previousError := x.LastError
 			*x = st
 			d.Items = append(d.Items, items...)
 			// dédoublonnage par URL contre tous les contenus, y compris traités
@@ -450,7 +358,9 @@ func (s *Studio) PollSources(ctx context.Context, account string, force bool) []
 					d.AddLog("error", "Reddit de @%s : %s", a.Handle, st.RedditError)
 				}
 			}
-			if r.Error != "" {
+			// une source en panne est réessayée à chaque passage : une ligne
+			// de journal par changement, pas par essai
+			if r.Error != "" && r.Error != previousError {
 				d.AddLog("error", "sources de @%s : %s", a.Handle, r.Error)
 			}
 		})
@@ -516,7 +426,8 @@ func (s *Studio) DraftNews(ctx context.Context) []NewsResult {
 		// fils par source : les contenus en attente, du plus ancien au plus récent
 		threads := map[string][]*Item{}
 		for _, it := range d.Items {
-			if it.Account == a.Name && primary[it.Source] && it.Status == ItemPending && !done[it.ID] && now.Sub(it.FetchedAt) <= maxAge {
+			if it.Account == a.Name && primary[it.Source] && it.Status == ItemPending && !done[it.ID] && now.Sub(it.FetchedAt) <= maxAge &&
+				!d.aiExhausted(aiNews, it.ID) {
 				threads[it.Source] = append(threads[it.Source], it)
 			}
 		}
@@ -525,6 +436,16 @@ func (s *Studio) DraftNews(ctx context.Context) []NewsResult {
 			keys = append(keys, k)
 		}
 		sort.Strings(keys)
+		// les fils jamais essayés d'abord, puis le plus anciennement essayé
+		lastTry := func(k string) (at time.Time) {
+			for _, it := range threads[k] {
+				if t := d.AITries[aiKey(aiNews, it.ID)].At; t.After(at) {
+					at = t
+				}
+			}
+			return at
+		}
+		slices.SortStableFunc(keys, func(x, y string) int { return lastTry(x).Compare(lastTry(y)) })
 		r := NewsResult{Account: a.Name}
 		for _, k := range keys {
 			th := threads[k]
@@ -544,13 +465,33 @@ func (s *Studio) DraftNews(ctx context.Context) []NewsResult {
 					brief.WriteString("\n- " + oneLine(it.Text))
 				}
 			}
-			ps, err := s.GenerateDrafts(ctx, a.Name, brief.String(), th[0].ID, 1, "")
 			ids := make([]string, len(th))
 			for i, it := range th {
 				ids[i] = it.ID
 			}
+			try, err := s.reserveAI(aiNews, a.Name, ids)
+			if errors.Is(err, errAINotDue) {
+				continue // ce fil, ou la file du compte, attend
+			}
+			if err != nil {
+				r.Error = "essai non enregistré : data.json ne s'écrit pas"
+				break
+			}
+			ps, err := s.GenerateDrafts(ctx, a.Name, brief.String(), th[0].ID, 1, "")
 			if err != nil {
 				r.Error = err.Error()
+				// des brouillons rendus avec une erreur : l'IA a répondu, c'est
+				// l'enregistrement qui a échoué
+				if len(ps) == 0 {
+					useless := errors.Is(err, errAIAnswered)
+					_ = s.store.Update(func(d *Data) error {
+						if useless {
+							d.aiUseless(aiNews, ids...)
+						}
+						d.AddLog("error", "actualité de %s pour @%s, essai %d : échec (%s)", strings.TrimPrefix(k, "watch:user:"), a.Handle, try, aiFailureKind(err))
+						return nil
+					})
+				}
 				break
 			}
 			count++
@@ -561,6 +502,7 @@ func (s *Studio) DraftNews(ctx context.Context) []NewsResult {
 			_ = s.updateSources(a.Name, func(d *Data, x *SourceState) {
 				x.NewsDone = keepLast(append(x.NewsDone, ids...), 1000)
 				x.NewsDay, x.NewsCount = day, count
+				d.aiAnswered(aiNews, a.Name, ids...)
 				d.AddLog("info", "actualité de %s rédigée pour @%s", strings.TrimPrefix(k, "watch:user:"), a.Handle)
 			})
 		}

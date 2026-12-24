@@ -7,10 +7,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	neturl "net/url"
 	"os"
-	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync/atomic"
@@ -35,40 +36,13 @@ type Studio struct {
 	loopSt loopState
 	// aiCallTimeout : délai d'un appel IA du planificateur (0 = défaut)
 	aiCallTimeout time.Duration
-	// changelogDir : dossier racine autorisé pour les changelogs locaux (vide = fichiers locaux désactivés)
+	// changelogDir : dossier autorisé pour les changelogs locaux, posé par
+	// SetChangelogDir au démarrage (vide = fichiers locaux désactivés)
 	changelogDir string
 	// saveDown : data.json refuse l'écriture (voir diskReady)
 	saveDown atomic.Bool
 	// loopSaveDown : scheduler.json refuse l'écriture (protégé par loopSt.mu)
 	loopSaveDown bool
-}
-
-// SetChangelogDir configure le dossier racine autorisé pour les fichiers de
-// changelog locaux. Une chaîne vide désactive les fichiers locaux (seules les
-// URL http(s) restent permises).
-func (s *Studio) SetChangelogDir(dir string) error {
-	dir = strings.TrimSpace(dir)
-	if dir == "" {
-		s.changelogDir = ""
-		return nil
-	}
-	abs, err := filepath.Abs(dir)
-	if err != nil {
-		return fmt.Errorf("dossier des changelogs invalide : %w", err)
-	}
-	resolved, err := filepath.EvalSymlinks(abs)
-	if err != nil {
-		return fmt.Errorf("dossier des changelogs inaccessible : %w", err)
-	}
-	fi, err := os.Stat(resolved)
-	if err != nil {
-		return fmt.Errorf("dossier des changelogs inaccessible : %w", err)
-	}
-	if !fi.IsDir() {
-		return fmt.Errorf("dossier des changelogs %q : pas un répertoire", dir)
-	}
-	s.changelogDir = filepath.Clean(resolved)
-	return nil
 }
 
 func NewStudio(store *Store) *Studio {
@@ -120,6 +94,10 @@ func (s *Studio) SaveAccount(a *Account) error {
 		return errors.New("le compte doit avoir un nom (--name)")
 	}
 	a.Handle = strings.TrimPrefix(strings.TrimSpace(a.Handle), "@")
+	a.AgentxAccount = strings.TrimSpace(a.AgentxAccount)
+	if a.AgentxAccount != "" && !agentxNameRe.MatchString(a.AgentxAccount) {
+		return fmt.Errorf("nom de session agentx %q invalide (--agentx-account : lettres, chiffres, - et _, commence par une lettre ou un chiffre)", a.AgentxAccount)
+	}
 	switch a.Platform {
 	case "", PlatformX:
 		a.Platform = ""
@@ -161,6 +139,10 @@ func (s *Studio) SaveAccount(a *Account) error {
 		}
 		a.WeeklyCap, a.AuthorURN = 0, ""
 	}
+	a.XAPITokenEnv = strings.TrimSpace(a.XAPITokenEnv)
+	if err := validateXAPITokenEnv(a.XAPITokenEnv); err != nil {
+		return err
+	}
 	if a.Timezone != "" {
 		if _, err := time.LoadLocation(a.Timezone); err != nil {
 			return fmt.Errorf("fuseau horaire %q inconnu", a.Timezone)
@@ -178,11 +160,16 @@ func (s *Studio) SaveAccount(a *Account) error {
 	if err := normalizeTuning(a); err != nil {
 		return err
 	}
-	if err := normalizeSources(&a.Sources, s.changelogDir); err != nil {
-		return err
-	}
 	return s.store.Update(func(d *Data) error {
-		if old := d.Account(a.Name); old != nil {
+		old := d.Account(a.Name)
+		var saved string
+		if old != nil {
+			saved = old.Sources.Changelog
+		}
+		if err := normalizeSources(&a.Sources, saved, s.changelogDir); err != nil {
+			return err
+		}
+		if old != nil {
 			if a.Watch == nil {
 				a.Watch = old.Watch
 			}
@@ -215,6 +202,12 @@ func (s *Studio) AddWatch(account, kind, value string, every int) (*WatchTarget,
 	}
 	if value == "" {
 		return nil, errors.New("valeur de veille vide")
+	}
+	if strings.ContainsRune(value, '\x00') {
+		return nil, errors.New("valeur de veille invalide")
+	}
+	if kind == "user" && !xHandleRe.MatchString(value) {
+		return nil, fmt.Errorf("nom d'utilisateur X %q invalide (1 à 15 lettres, chiffres ou _)", value)
 	}
 	if every <= 0 {
 		every = 60
@@ -364,6 +357,7 @@ var errLinkedInReply = errors.New("LinkedIn : pas de réponse ni de citation par
 
 // AddDraft enregistre un brouillon écrit à la main (ou par un agent externe).
 func (s *Studio) AddDraft(account, text, replyTo, quoteOf, media string) (*Post, error) {
+	replyTo, quoteOf = strings.TrimSpace(replyTo), strings.TrimSpace(quoteOf)
 	kind := "post"
 	if replyTo != "" {
 		kind = "reply"
@@ -377,8 +371,16 @@ func (s *Studio) AddDraft(account, text, replyTo, quoteOf, media string) (*Post,
 	if isLinkedIn(a) && kind != "post" {
 		return nil, errLinkedInReply
 	}
+	targetID, quotedID := parseTweetID(replyTo), parseTweetID(quoteOf)
+	// une cible illisible ne doit pas devenir un post ordinaire
+	if replyTo != "" && targetID == "" {
+		return nil, fmt.Errorf("identifiant de post cible invalide : %q", replyTo)
+	}
+	if quoteOf != "" && quotedID == "" {
+		return nil, fmt.Errorf("identifiant de post cité invalide : %q", quoteOf)
+	}
 	p := s.newPost(a, kind, text, "")
-	p.ReplyTo, p.QuoteOf, p.MediaPath = parseTweetID(replyTo), parseTweetID(quoteOf), media
+	p.ReplyTo, p.QuoteOf, p.MediaPath = targetID, quotedID, media
 	if media != "" && isLinkedIn(a) {
 		if _, err := readLinkedInImage(media); err != nil {
 			return nil, err
@@ -416,12 +418,18 @@ func (s *Studio) GenerateDrafts(ctx context.Context, account, brief, itemID stri
 	}
 	var posts []*Post
 	for _, o := range outs {
+		if strings.TrimSpace(o.Text) == "" {
+			continue
+		}
 		p := s.newPost(a, "post", o.Text, o.Rationale)
 		p.PostType, p.VisualBrief, p.AIText = o.Type, strings.TrimSpace(o.Visual), p.Text
 		if it != nil {
 			p.SourceItem = it.ID
 		}
 		posts = append(posts, p)
+	}
+	if len(posts) == 0 {
+		return nil, errAIEmpty // le contenu reste tel quel
 	}
 	return posts, s.store.Update(func(d *Data) error {
 		d.Posts = append(d.Posts, posts...)
@@ -448,6 +456,9 @@ func (s *Studio) DraftReply(ctx context.Context, account, ref string, quote bool
 		return nil, err
 	}
 	id := parseTweetID(ref)
+	if id == "" {
+		return nil, fmt.Errorf("identifiant de post invalide : %q", ref)
+	}
 	t, err := be.Tweet(ctx, id)
 	if err != nil {
 		return nil, err
@@ -1276,7 +1287,11 @@ func (s *Studio) AddItem(ctx context.Context, account, ref string) (*Item, error
 	if err != nil {
 		return nil, err
 	}
-	t, err := be.Tweet(ctx, parseTweetID(ref))
+	id := parseTweetID(ref)
+	if id == "" {
+		return nil, fmt.Errorf("identifiant de post invalide : %q", ref)
+	}
+	t, err := be.Tweet(ctx, id)
 	if err != nil {
 		return nil, err
 	}
@@ -1311,6 +1326,9 @@ type TriageResult struct {
 // le contenu reste « à trier » jusqu'à une action de l'utilisateur. Seule
 // exception, voulue par l'utilisateur : avec AutoDraft (ou draft=true), un
 // brouillon est rédigé pour chaque contenu suggéré, qui passe en « rédigé ».
+//
+// onlyAuto désigne le planificateur : seul lui respecte les attentes et le
+// plafond d'essais (aitries.go) et écrit ses essais au journal.
 func (s *Studio) TriagePending(ctx context.Context, account string, onlyAuto, draft bool) []TriageResult {
 	d := s.store.Snapshot()
 	var res []TriageResult
@@ -1323,24 +1341,67 @@ func (s *Studio) TriagePending(ctx context.Context, account string, onlyAuto, dr
 		}
 		var pending []*Item
 		for _, it := range d.Items {
-			if it.Account == a.Name && it.Status == ItemPending && it.TriagedAt == nil {
+			// filtré avant MaxItemsPerRun : un contenu en attente ou épuisé
+			// ne prend pas la place des suivants
+			if it.Account == a.Name && it.Status == ItemPending && it.TriagedAt == nil &&
+				(!onlyAuto || d.aiDue(aiTriage, it.ID, s.now())) {
 				pending = append(pending, it)
 			}
+		}
+		if onlyAuto {
+			slices.SortStableFunc(pending, func(x, y *Item) int { return d.aiOldestFirst(aiTriage, x.ID, y.ID) })
 		}
 		if max := d.Settings.MaxItemsPerRun; max > 0 && len(pending) > max {
 			pending = pending[:max]
 		}
 		r := TriageResult{Account: a.Name}
-		for start := 0; start < len(pending); start += 20 {
-			batch := pending[start:min(start+20, len(pending))]
+		for start, size := 0, 0; start < len(pending); start += size {
+			size = min(20, len(pending)-start)
+			if onlyAuto {
+				rest := make([]string, size)
+				for i, it := range pending[start : start+size] {
+					rest[i] = it.ID
+				}
+				size = d.aiBatchLen(aiTriage, rest, 20, 1)
+			}
+			batch := pending[start : start+size]
+			ids := make([]string, len(batch))
+			asked := map[string]bool{}
+			for i, it := range batch {
+				ids[i], asked[it.ID] = it.ID, true
+			}
+			try := 0
+			if onlyAuto {
+				var err error
+				if try, err = s.reserveAI(aiTriage, a.Name, ids); err != nil {
+					if !errors.Is(err, errAINotDue) {
+						r.Error = "essai non enregistré : data.json ne s'écrit pas"
+					}
+					break
+				}
+			}
 			outs, err := Triage(ctx, s.aiFor(a), a, d, batch)
 			if err != nil {
 				r.Error = err.Error()
+				if onlyAuto {
+					useless := errors.Is(err, errAIAnswered)
+					_ = s.store.Update(func(d *Data) error {
+						if useless {
+							d.aiUseless(aiTriage, ids...)
+						}
+						d.AddLog("error", "tri IA de @%s, essai %d, %d contenu(s) : échec (%s)", a.Handle, try, len(batch), aiFailureKind(err))
+						return nil
+					})
+				}
 				break
 			}
-			var kept []string
+			var kept, answered []string
 			_ = s.store.Update(func(d *Data) error {
 				for _, o := range outs {
+					if asked[o.ID] {
+						answered = append(answered, o.ID)
+						delete(asked, o.ID)
+					}
 					it := d.Item(o.ID)
 					if it == nil || it.Status != ItemPending || it.TriagedAt != nil {
 						continue
@@ -1355,15 +1416,37 @@ func (s *Studio) TriagePending(ctx context.Context, account string, onlyAuto, dr
 					}
 					r.Triaged++
 				}
+				d.aiAnswered(aiTriage, a.Name, answered...)
+				if onlyAuto {
+					// contenus oubliés : l'IA a répondu
+					d.aiUseless(aiTriage, slices.Collect(maps.Keys(asked))...)
+					if len(answered) == len(batch) {
+						d.AddLog("info", "tri IA de @%s, essai %d : %d contenu(s) noté(s)", a.Handle, try, len(batch))
+					} else {
+						d.AddLog("warn", "tri IA de @%s, essai %d : réponse incomplète, %d contenu(s) noté(s) sur %d", a.Handle, try, len(answered), len(batch))
+					}
+				}
 				return nil
 			})
 			r.Kept += len(kept)
 			if draft || a.AutoDraft {
 				for _, id := range kept {
-					if _, err := s.GenerateDrafts(ctx, a.Name, "", id, 1, ""); err == nil {
+					_, err := s.GenerateDrafts(ctx, a.Name, "", id, 1, "")
+					if err == nil {
 						r.Drafted++
 					}
+					if !onlyAuto {
+						continue
+					}
+					if err == nil {
+						s.aiLog("info", "brouillon IA de @%s rédigé après le tri", a.Handle)
+					} else {
+						s.aiLog("error", "brouillon IA de @%s après le tri : échec (%s)", a.Handle, aiFailureKind(err))
+					}
 				}
+			}
+			if len(answered) == 0 {
+				break // rien d'exploitable : la file attend
 			}
 		}
 		res = append(res, r)
@@ -1552,10 +1635,9 @@ func (s *Studio) TickAI(ctx context.Context) map[string]any {
 		out["campaigns"] = r
 	}
 	if synthesisDue(s.store.Snapshot(), s.now()) {
-		if r, err := s.Synthesize(ctx, ""); err == nil {
+		// l'échec d'un appel IA est journalisé par synthesize
+		if r, err := s.synthesize(ctx, "", true); err == nil {
 			out["synthesis"] = r
-		} else {
-			_ = s.store.Update(func(d *Data) error { d.AddLog("error", "synthèse des retours : %s", perfErrorKind(err)); return nil })
 		}
 	}
 	if perfAnalysisDue(s.store.Snapshot(), s.now()) {

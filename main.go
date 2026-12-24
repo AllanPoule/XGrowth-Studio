@@ -160,6 +160,19 @@ func need(a args, i int, usage string) string {
 	return v
 }
 
+// configureChangelogDir applique --changelog-dir ou XGROWTH_CHANGELOG_DIR. Un
+// dossier inutilisable est signalé sans rien arrêter : le studio doit continuer
+// de publier, seuls les changelogs locaux sont désactivés.
+func configureChangelogDir(st *Studio, a args) {
+	dir := a.str("changelog-dir")
+	if dir == "" {
+		dir = os.Getenv("XGROWTH_CHANGELOG_DIR")
+	}
+	if err := st.SetChangelogDir(dir); err != nil {
+		st.logf("avertissement : %v ; changelogs locaux désactivés (--changelog-dir ou XGROWTH_CHANGELOG_DIR)", err)
+	}
+}
+
 // ---------------------------------------------------------------- main
 
 func main() {
@@ -192,11 +205,7 @@ func main() {
 		fail("store", err)
 	}
 	st := NewStudio(store)
-	changelogDir := a.str("changelog-dir")
-	if changelogDir == "" {
-		changelogDir = os.Getenv("XGROWTH_CHANGELOG_DIR")
-	}
-	check(st.SetChangelogDir(changelogDir))
+	configureChangelogDir(st, a)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
