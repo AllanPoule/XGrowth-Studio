@@ -44,6 +44,7 @@ button,input,textarea,select{font:inherit;color:inherit}
 .main{min-width:0;padding:28px 36px 80px}
 .wrap{max-width:960px;margin:0 auto}
 .head{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;margin-bottom:22px;flex-wrap:wrap}
+.head > a{display:inline-flex;align-items:center;min-width:24px;min-height:24px}
 .head h1{margin:0;font-size:26px;letter-spacing:-.02em;font-weight:760}
 .head p{margin:4px 0 0;color:var(--muted)}
 h2{font-size:16px;margin:28px 0 12px;letter-spacing:-.01em}
@@ -89,7 +90,7 @@ label.l,div.l{display:block;font-size:12.5px;font-weight:600;color:var(--ink2);m
 .pill.bad{color:var(--bad);background:var(--badbg);border-color:transparent}
 .pill.accent{color:#fff;background:var(--grad);border-color:transparent}
 .chips{display:flex;flex-wrap:wrap;gap:8px}
-.chip{padding:6px 12px;border-radius:999px;border:1px solid var(--line2);background:var(--panel2);cursor:pointer;font-size:13px;font-weight:550;user-select:none}
+.chip{display:inline-flex;align-items:center;padding:6px 12px;border-radius:999px;border:1px solid var(--line2);background:var(--panel2);cursor:pointer;font-size:13px;font-weight:550;user-select:none}
 .chip:hover{border-color:var(--faint)}
 .chip.on{background:rgba(139,92,246,.16);border-color:var(--a1);color:var(--ink)}
 label.chip{display:inline-flex;align-items:center;gap:6px}
@@ -97,12 +98,12 @@ label.chip input[type=checkbox]{width:auto;margin:0;padding:0;accent-color:var(-
 .empty{padding:48px 20px;text-align:center;color:var(--muted)}
 .empty h2{font-size:15px;margin:0 0 4px}
 .empty svg{width:42px;height:42px;opacity:.5;margin-bottom:10px}
-.toggle{display:flex;align-items:center;gap:10px;cursor:pointer;user-select:none}
+.toggle{display:flex;align-items:center;gap:10px;min-height:24px;cursor:pointer;user-select:none}
 .toggle{position:relative}
-.toggle input{position:absolute;opacity:0;width:38px;height:22px;margin:0;left:0;top:50%;transform:translateY(-50%);cursor:pointer}
+.toggle input{position:absolute;opacity:0;width:38px;height:24px;min-height:24px;margin:0;left:0;top:50%;transform:translateY(-50%);cursor:pointer}
 .toggle input:focus-visible+.sw{outline:2px solid var(--a1);outline-offset:2px}
-.toggle .sw{width:38px;height:22px;border-radius:20px;background:var(--line2);position:relative;transition:background .2s;flex:none}
-.toggle .sw:after{content:"";position:absolute;top:3px;left:3px;width:16px;height:16px;border-radius:50%;background:#fff;transition:transform .2s}
+.toggle .sw{width:38px;height:24px;border-radius:20px;background:var(--line2);position:relative;transition:background .2s;flex:none}
+.toggle .sw:after{content:"";position:absolute;top:4px;left:3px;width:16px;height:16px;border-radius:50%;background:#fff;transition:transform .2s}
 .toggle input:checked+.sw{background:var(--a1)}
 .toggle input:checked+.sw:after{transform:translateX(16px)}
 .seg{display:inline-flex;padding:3px;border-radius:999px;background:var(--bg2);border:1px solid var(--line)}
@@ -136,6 +137,8 @@ label.chip input[type=checkbox]{width:auto;margin:0;padding:0;accent-color:var(-
 .tw-target .who{font-weight:650;color:var(--muted);font-size:12px;margin-bottom:2px}
 .tw-actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:12px;padding-top:12px;border-top:1px solid var(--line)}
 .tw-err{margin-top:8px;font-size:13px;color:var(--bad);background:var(--badbg);padding:8px 10px;border-radius:10px}
+.ai-stopped{display:flex;gap:8px;align-items:flex-start;margin:8px 0 0;font-size:13px;color:var(--ink2);background:var(--warnbg);border:1px solid var(--warn);padding:8px 10px;border-radius:10px}
+.ai-stopped svg{width:16px;height:16px;flex:none;margin-top:2px;color:var(--warn)}
 .ring{width:26px;height:26px;flex:none}
 .ring .bgc{stroke:var(--line2)}
 .ring .fg{stroke:var(--a2);transition:stroke-dashoffset .2s,stroke .2s}
@@ -373,7 +376,7 @@ a.a-block,a.a-block:hover{display:block;color:inherit;text-decoration:none}
 /* lot 6 : vWatch + vPublished. brand.css (chargé après) pose .card{padding:22px} (0,1,0) : .card.tbl-wrap (0,2,0) l'emporte, y compris sous @media. a.rm-x:hover (0,2,1) garde color/text-decoration comme le style en ligne (brand.css a:hover vaut 0,1,1). */
 .minw-180{min-width:180px}
 a.rm-x,a.rm-x:hover{color:var(--muted);text-decoration:underline}
-a.rm-x{margin-left:4px}
+a.rm-x{display:inline-flex;align-items:center;justify-content:center;min-width:24px;min-height:24px;margin:-3px -6px -3px 2px}
 .m-hint{margin:-4px 0 12px}
 .card.tbl-wrap{padding:6px 8px;overflow-x:auto}
 .chart-bars{width:100%;height:140px}
@@ -400,7 +403,7 @@ label.l.l-m0{margin:0}
 .mb-6{margin-bottom:6px}
 svg.ico-14-ok{width:14px;height:14px;color:var(--ok)}
 a.x-muted,a.x-muted:hover{color:var(--muted)}
-a.x-muted{margin-left:4px}
+a.x-muted{display:inline-flex;align-items:center;justify-content:center;min-width:24px;min-height:24px;margin:-3px -6px -3px 2px}
 /* lot 10 : vue Reddit (redditItemCard, redditDraftCard, vReddit). brand.css (chargé après) n'a aucune règle de largeur, flex, min-width ni marge sur input/select/.hint/.seg (.seg : padding/radius/fond seulement) : classes simples (0,1,0), placées après .hint (0,1,0) et input,select{width:100%} (0,0,1). */
 .mb-0{margin-bottom:0}
 .minw-160{min-width:160px}

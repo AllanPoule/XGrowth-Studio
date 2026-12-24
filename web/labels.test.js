@@ -134,6 +134,17 @@ test("erreurs de champ : helper setFieldError/clearFieldError, 9 validations, tw
   assert.match(css, /\.field-lbl\{/);
 });
 
+test("WCAG 2.5.8 : cibles tactiles minimales de 24x24px dans web/app.css", () => {
+  const appCss = fs.readFileSync("web/app.css", "utf8");
+  assert.match(appCss, /\.chip\{[^}]*display:inline-flex[^}]*align-items:center/);
+  assert.match(appCss, /a\.rm-x\{[^}]*min-width:24px[^}]*min-height:24px/);
+  assert.match(appCss, /a\.x-muted\{[^}]*min-width:24px[^}]*min-height:24px/);
+  assert.match(appCss, /\.toggle\{[^}]*min-height:24px/);
+  assert.match(appCss, /\.toggle input\{[^}]*height:24px[^}]*min-height:24px|\.toggle input\{[^}]*min-height:24px[^}]*height:24px/);
+  assert.match(appCss, /\.toggle \.sw\{[^}]*height:24px/);
+  assert.match(appCss, /\.head\s*>\s*a\{[^}]*min-width:24px[^}]*min-height:24px/);
+});
+
 test("WCAG 2.2 mobile nav, scroll-padding et défilement de .side", () => {
   const appCss = fs.readFileSync("web/app.css", "utf8");
   const brandCss = fs.readFileSync("web/brand.css", "utf8");
