@@ -234,7 +234,7 @@ func main() {
 		emit(st.PollSources(ctx, a.str("account"), true))
 
 	case "fetch":
-		emit(st.PollWatch(ctx, a.str("account"), true))
+		emit(orEmpty(st.PollWatch(ctx, a.str("account"), true)))
 
 	case "bookmarks":
 		r, err := st.ImportBookmarks(ctx, need(a, 0, "bookmarks <compte> [-n 20]"), a.integer("count", 20))

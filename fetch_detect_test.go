@@ -14,6 +14,13 @@ func TestFetchWithoutTargetsReturnsAnEmptyList(t *testing.T) {
 	}
 }
 
+func TestFetchCommandWithoutTargetsPrintsAnEmptyList(t *testing.T) {
+	cmd, out, errOut := startMain(t, t.TempDir(), "", "fetch")
+	if err := cmd.Wait(); err != nil || !strings.Contains(out.String(), `"data":[]`) {
+		t.Fatalf("%v : %s %s", err, out, errOut)
+	}
+}
+
 // La CLI rend sa version puis se termine, mais son sous-processus garde la
 // sortie ouverte : la détection ne l'attend pas et garde la version lue.
 func TestDetectProvidersDoesNotWaitForAChildHoldingTheOutput(t *testing.T) {
