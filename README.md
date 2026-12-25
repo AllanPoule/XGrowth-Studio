@@ -337,7 +337,7 @@ Les données tiennent dans un seul fichier, `$XGROWTH_HOME/data.json` (nom et em
 Chaque écriture est durable : fichier temporaire, `fsync` du fichier, renommage, puis `fsync` du dossier.
 
 - **Sauvegardes tournantes** : une copie horodatée par jour dans `$XGROWTH_HOME/backups/` (`data-AAAAMMJJ-HHMMSS.json`),
-  créée à la première écriture du jour. `XGROWTH_BACKUP_KEEP` règle le nombre de jours gardés (7 par défaut, `0` pour
+  créée au premier passage du planificateur ou à la première écriture du jour. `XGROWTH_BACKUP_KEEP` règle le nombre de jours gardés (7 par défaut, `0` pour
   désactiver).
 - **Restauration** : arrêtez le serveur, puis `xgrowth restore ~/.xgrowth/backups/data-20261124-091500.json`. Le fichier
   est validé (JSON lisible, version de schéma connue) avant tout remplacement ; un fichier corrompu est refusé et

@@ -55,6 +55,23 @@ func writeFileDurable(path string, b []byte) error { return writeFileAtomic(path
 // passe false : aucun réglage de production n'y mène.
 func writeFileAtomic(path string, b []byte, sync bool) error {
 	tmp := path + ".tmp"
+	if err := writeTemp(tmp, b, sync); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		os.Remove(tmp)
+		return err
+	}
+	if !sync {
+		return nil
+	}
+	return syncDir(filepath.Dir(path))
+}
+
+// writeTemp écrit le fichier temporaire d'une écriture atomique (0600, fsync
+// si sync). Un reste d'un arrêt brutal est écrasé ; en cas d'échec, rien ne
+// reste.
+func writeTemp(tmp string, b []byte, sync bool) error {
 	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
 	if err != nil {
 		return err
@@ -80,8 +97,21 @@ func writeFileAtomic(path string, b []byte, sync bool) error {
 		os.Remove(tmp)
 		return err
 	}
-	if err := os.Rename(tmp, path); err != nil {
-		os.Remove(tmp)
+	return nil
+}
+
+// probeSize : taille du fichier d'essai du disque (un bloc).
+const probeSize = 4096
+
+// probeWrite dit si le dossier de path accepte une écriture, sans toucher à
+// path : mêmes étapes qu'une écriture atomique et même fichier temporaire,
+// retiré au lieu d'être renommé. À appeler sous le verrou des écritures.
+func probeWrite(path string, sync bool) error {
+	tmp := path + ".tmp"
+	if err := writeTemp(tmp, make([]byte, probeSize), sync); err != nil {
+		return err
+	}
+	if err := os.Remove(tmp); err != nil {
 		return err
 	}
 	if !sync {

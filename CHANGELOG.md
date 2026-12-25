@@ -61,7 +61,10 @@ dernière version.
   post. Un fil ainsi découpé peut donner plusieurs brouillons, dans la limite du
   jour. Après un tri, la rédaction automatique s'arrête au bout de deux échecs d'affilée, au lieu d'un appel par
   contenu gardé.
-- **Panne d'écriture** : chaque passage du planificateur commence par une écriture à vide ; tant qu'elle échoue, ni
+- **Moins d'écritures sur le disque** : `data.json` n'est réécrit que si son contenu change ou si une écriture ratée est
+  à refaire. Au repos, le planificateur le réécrivait en entier trois fois par minute ; il écrit maintenant un petit
+  fichier d'essai, aussitôt retiré. La sauvegarde du jour est toujours faite, même sans changement.
+- **Panne d'écriture** : chaque passage du planificateur commence par un essai d'écriture ; tant qu'il échoue, ni
   publication ni appel IA, et un post programmé reste programmé puis part une seule fois au retour du disque. La
   réservation d'un envoi n'est gardée que si elle est écrite, ce qui n'a pas pu être enregistré est réécrit sans
   rejouer l'opération, et la panne n'est signalée qu'à son début et à sa fin.
