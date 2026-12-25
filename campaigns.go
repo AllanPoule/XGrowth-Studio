@@ -257,6 +257,20 @@ func SentToday(d *Data, c *Campaign, now time.Time) int {
 	return n
 }
 
+// hourOn donne l'heure h (0 à 24) affichée à l'horloge de loc, days jours après
+// celui de lt. Une heure sautée par le passage à l'heure d'été devient le
+// premier instant qui la suit : time.Date peut rendre celui d'avant, donc la
+// veille quand le changement a lieu à minuit.
+func hourOn(lt time.Time, days, h int, loc *time.Location) time.Time {
+	t := time.Date(lt.Year(), lt.Month(), lt.Day()+days, h, 0, 0, 0, loc)
+	_, offset := t.Zone()
+	want := time.Date(lt.Year(), lt.Month(), lt.Day()+days, h, 0, 0, 0, time.UTC)
+	if early := want.Sub(t.Add(time.Duration(offset) * time.Second)); early > 0 {
+		t = t.Add(early)
+	}
+	return t
+}
+
 // nextReplySlot : une réponse validée part au plus tôt, en respectant l'écart
 // entre deux réponses, le maximum par jour et la fenêtre horaire de la campagne.
 func nextReplySlot(d *Data, a *Account, c *Campaign, after time.Time, skipID string) (time.Time, error) {
@@ -267,18 +281,17 @@ func nextReplySlot(d *Data, a *Account, c *Campaign, after time.Time, skipID str
 	cand := after.Add(time.Minute)
 	for i := 0; i < 400; i++ {
 		lt := cand.In(loc)
-		dayStart := time.Date(lt.Year(), lt.Month(), lt.Day(), 0, 0, 0, 0, loc)
-		open, close := dayStart.Add(time.Duration(from)*time.Hour), dayStart.Add(time.Duration(to)*time.Hour)
+		open, close := hourOn(lt, 0, from, loc), hourOn(lt, 0, to, loc)
 		switch {
 		case cand.Before(open):
 			cand = open
 			continue
 		case !cand.Before(close):
-			cand = open.AddDate(0, 0, 1)
+			cand = hourOn(lt, 1, from, loc)
 			continue
 		}
 		if len(repliesOn(d, c, lt.Format("2006-01-02"), loc, skipID)) >= c.RepliesPerDay {
-			cand = open.AddDate(0, 0, 1)
+			cand = hourOn(lt, 1, from, loc)
 			continue
 		}
 		moved := false

@@ -414,7 +414,7 @@ func buildHandler(st *Studio, opt ServeOptions) http.Handler {
 		})
 	})
 	post("/api/fetch", func(r *http.Request, b map[string]any) (any, error) {
-		return st.PollWatch(r.Context(), s(b, "account"), true), nil
+		return orEmpty(st.PollWatch(r.Context(), s(b, "account"), true)), nil
 	})
 	post("/api/bookmarks", func(r *http.Request, b map[string]any) (any, error) {
 		return st.ImportBookmarks(r.Context(), s(b, "account"), n(b, "n", 20))
@@ -447,8 +447,8 @@ func buildHandler(st *Studio, opt ServeOptions) http.Handler {
 		return st.PublishDue(r.Context()), nil
 	})
 	post("/api/metrics", func(r *http.Request, b map[string]any) (any, error) {
-		n, err := st.RefreshMetrics(r.Context(), 0)
-		return map[string]any{"updated": n}, err
+		n, missing, err := st.RefreshMetrics(r.Context(), 0)
+		return map[string]any{"updated": n, "notFound": missing}, err
 	})
 
 	// ---- comptes et réglages

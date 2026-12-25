@@ -61,7 +61,7 @@ func TestCatchUpBeyond14Days(t *testing.T) {
 	addPublished(t, e, "early", 20*day, &Metrics{Views: 10, UpdatedAt: e.now.Add(-20*day + time.Hour)}, nil)
 	// 20 jours, mesure tardive : rien
 	addPublished(t, e, "late", 20*day, &Metrics{Views: 10, UpdatedAt: e.now.Add(-18 * day)}, nil)
-	n, err := e.st.RefreshMetrics(context.Background(), 0)
+	n, _, err := e.st.RefreshMetrics(context.Background(), 0)
 	if err != nil || n != 2 || x.tweetCalls != 2 {
 		t.Fatalf("n=%d calls=%d err=%v", n, x.tweetCalls, err)
 	}
@@ -70,7 +70,7 @@ func TestCatchUpBeyond14Days(t *testing.T) {
 		t.Fatalf("pas de mesure tardive : %+v", m)
 	}
 	// une mesure tardive obtenue met fin au rattrapage
-	if n, _ := e.st.RefreshMetrics(context.Background(), 0); n != 0 || x.tweetCalls != 2 {
+	if n, _, _ := e.st.RefreshMetrics(context.Background(), 0); n != 0 || x.tweetCalls != 2 {
 		t.Fatalf("bouclage : n=%d calls=%d", n, x.tweetCalls)
 	}
 }
@@ -80,7 +80,7 @@ func TestCatchUpIsBoundedOnFailure(t *testing.T) {
 	x.tweetErr = errors.New("indisponible")
 	addPublished(t, e, "old", 30*24*time.Hour, nil, nil)
 	for i := 0; i < 6; i++ {
-		_, _ = e.st.RefreshMetrics(context.Background(), 0)
+		_, _, _ = e.st.RefreshMetrics(context.Background(), 0)
 		e.now = e.now.Add(metricsCatchUpGap + time.Minute)
 	}
 	if x.tweetCalls != metricsCatchUpMax {
@@ -96,13 +96,13 @@ func TestCatchUpAttemptsAreSpaced(t *testing.T) {
 	x.tweetErr = errors.New("indisponible")
 	addPublished(t, e, "old", 30*24*time.Hour, nil, nil)
 	for i := 0; i < 3; i++ {
-		_, _ = e.st.RefreshMetrics(context.Background(), 0)
+		_, _, _ = e.st.RefreshMetrics(context.Background(), 0)
 	}
 	if x.tweetCalls != 1 {
 		t.Fatalf("%d appels rapprochés, attendu 1", x.tweetCalls)
 	}
 	e.now = e.now.Add(metricsCatchUpGap + time.Minute)
-	_, _ = e.st.RefreshMetrics(context.Background(), 0)
+	_, _, _ = e.st.RefreshMetrics(context.Background(), 0)
 	if x.tweetCalls != 2 {
 		t.Fatalf("%d appels après le délai, attendu 2", x.tweetCalls)
 	}
@@ -112,7 +112,7 @@ func TestWithin14DaysNotCountedAsCatchUp(t *testing.T) {
 	e, x := statsEnv(t)
 	addPublished(t, e, "recent", 3*24*time.Hour, nil, nil)
 	for i := 0; i < 3; i++ {
-		_, _ = e.st.RefreshMetrics(context.Background(), 0)
+		_, _, _ = e.st.RefreshMetrics(context.Background(), 0)
 	}
 	if x.tweetCalls != 3 || e.st.store.Snapshot().Post("recent").MetricsCatchUps != 0 {
 		t.Fatalf("calls=%d", x.tweetCalls)
@@ -123,7 +123,7 @@ func TestAbsentIsNotZero(t *testing.T) {
 	e, x := statsEnv(t)
 	x.noViews = true
 	addPublished(t, e, "novw", 3*24*time.Hour, nil, nil)
-	_, _ = e.st.RefreshMetrics(context.Background(), 0)
+	_, _, _ = e.st.RefreshMetrics(context.Background(), 0)
 	// un vrai zéro : le backend a renvoyé views=0
 	addPublished(t, e, "zero", 3*24*time.Hour, &Metrics{Views: 0, ViewsKnown: true, Likes: 0, UpdatedAt: e.now}, nil)
 	addPublished(t, e, "never", 2*24*time.Hour, nil, nil)
