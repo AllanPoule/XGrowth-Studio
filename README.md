@@ -130,7 +130,7 @@ compte, puis commun, puis une valeur par défaut neutre, affichée en grisé.
 | Consignes par demande | commun et compte | idées originales (sans sujet), posts tirés de la veille, réponses, citations, réécritures |
 | Idée de visuel | commun et compte | renseignée, l'IA propose un visuel avec chaque brouillon (le studio ne génère pas d'image) |
 | Types de posts | commun et compte | libellé, effet recherché, part visée et consigne ; l'IA classe chaque brouillon et privilégie le type le plus en retard sur 30 jours (ou celui que vous imposez) |
-| Règles apprises | commun ou compte | la synthèse relit vos rejets, réécritures et leçons et propose des règles ; vous les acceptez (texte modifiable), refusez ou retirez. Option : les appliquer d'office, synthèse hebdomadaire automatique (désactivées par défaut) |
+| Règles apprises | commun ou compte | la synthèse relit vos rejets, réécritures et leçons et propose des règles ; vous les acceptez (texte modifiable), refusez ou retirez. Aucune n'est appliquée sans votre accord. Option : synthèse hebdomadaire automatique (désactivée par défaut) |
 | Vos retours | compte | chaque correction faite à la main sur un texte de l'IA devient un retour « Correction » (avant → après), à côté des réécritures, rejets et leçons. Chaque retour a une catégorie (fond, ton, longueur, erreur factuelle, timing, visuel, autre) et une case « Ne pas apprendre ». L'IA relit les retours récents avant d'écrire, et la synthèse s'en nourrit |
 | Repères à compléter | — | l'IA n'invente aucun vécu ni chiffre : elle écrit « [À COMPLÉTER : situation réelle vécue côté créateur] ». Un brouillon qui en contient encore ne peut pas être validé |
 | Profil | compte | rôle (personnel : « je », marque : « nous », automatisé : neutre), compte ouvertement automatisé, nom affiché, une langue par compte |
@@ -203,6 +203,10 @@ fenêtre de sa campagne, sans occuper les créneaux des posts du compte. **Rien 
 Avant chaque envoi, XGrowth vérifie que la session connectée correspond bien au handle du compte. Un post ne part
 jamais depuis le mauvais compte.
 
+AgentX ne reçoit qu'une partie de l'environnement : variables système, proxys, certificats, `XDG_*`, `LC_*`,
+`AGENTX_HOME`, `AGENTX_ACCOUNT`, `AGENTX_PROXY`, `AGENTX_UTLS` et `AGENTX_QID_*`. Un nom de session ne contient que
+des lettres, des chiffres, `-` et `_`, et commence par une lettre ou un chiffre.
+
 ## LinkedIn : publication par l'API officielle
 
 Un compte `platform: linkedin` publie par l'API officielle « Share on LinkedIn » (scope `w_member_social`), sans
@@ -259,7 +263,7 @@ actualités sont dans **Réglages › Sources et actualités**.
 
 | Source | Effet |
 | --- | --- |
-| Changelog du produit | URL http(s) ou chemin absolu sur le serveur. Les nouvelles lignes arrivent dans la veille (*build in public*) ; le premier relevé sert de référence |
+| Changelog du produit | URL http(s) publique, ou chemin absolu dans le dossier autorisé par `--changelog-dir` (voir ci-dessous). Les nouvelles lignes arrivent dans la veille (*build in public*) ; le premier relevé sert de référence |
 | Dépôts GitHub étoilés | identifiant GitHub. Chaque nouveau dépôt étoilé devient un contenu de veille (API publique de GitHub) |
 | Actualités des sources primaires | cochez des comptes suivis comme sources primaires. Un nouveau post de l'un d'eux est rédigé en brouillon d'actualité quand son fil s'est calmé (4 min sans nouveau post), s'il a moins de 12 h, dans la limite de 8 actualités par jour et par compte. Le fil entier est donné à l'IA |
 | Consigne des brouillons de news | commune et par compte, avec une valeur par défaut prudente (ce qui change concrètement, sans extrapoler) |
@@ -306,6 +310,26 @@ prêtes. Les brouillons d'actualité attendent la validation, comme le reste.
 ./xgrowth sources --account moncompte      # relève maintenant
 ./xgrowth settings --news-quiet 4 --news-max-age 12 --news-per-day 8
 ```
+
+### Changelog : adresses et fichiers acceptés
+
+La source est contrôlée quand vous la changez, puis à chaque relevé. Une source enregistrée avant une mise à jour et
+désormais refusée n'empêche pas d'enregistrer les autres réglages du compte : le relevé affiche l'erreur et ne lit rien.
+
+- **URL** : `http` ou `https`, vers une adresse publique. Sont refusés les noms et adresses locaux, les réseaux privés
+  (dont NetBird et Tailscale, `100.64.0.0/10`), les plages réservées et les identifiants dans l'URL. Les redirections
+  (5 requêtes au plus) suivent la même règle. Le proxy système (`HTTP_PROXY`, `HTTPS_PROXY`) n'est pas utilisé pour ce
+  relevé.
+- **Fichier local** : désactivé par défaut. Lancez le studio avec `--changelog-dir /srv/changelogs`, ou posez
+  `XGROWTH_CHANGELOG_DIR` dans l'environnement du service **et** du terminal où vous utilisez la CLI. Le chemin du
+  compte est absolu, sans `..`, et désigne un fichier régulier de ce dossier. Un lien symbolique relatif qui reste dans
+  le dossier est suivi ; un lien absolu, ou qui en sort, est refusé.
+- **Le dossier** doit être réservé aux changelogs, lisible par le service et séparé du dossier de données du studio :
+  tout fichier qu'il contient, lien physique compris, peut être relevé. S'il est absent ou refusé au démarrage, le studio
+  démarre avec un avertissement et les fichiers locaux restent désactivés jusqu'au prochain démarrage.
+
+Limites : sur un réseau IPv6 seul avec DNS64, un site public peut être refusé ; l'adresse publique de la machine
+elle-même est acceptée.
 
 ## Sauvegarde et restauration
 

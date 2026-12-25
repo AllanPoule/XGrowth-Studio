@@ -72,8 +72,11 @@ func writeEnvelope(e envelope) {
 var boolFlags = map[string]bool{
 	"pretty": true, "now": true, "quote": true, "draft": true, "premium": true, "auto-triage": true,
 	"auto-draft": true, "no-scheduler": true, "help": true, "no-auth": true,
-	"rules-auto-accept": true, "auto-synthesis": true, "auto-perf-analysis": true, "automated": true, "ideas-enabled": true,
+	"auto-synthesis": true, "auto-perf-analysis": true, "automated": true, "ideas-enabled": true,
 	"ideas-auto-draft": true, "ignore": true, "comment": true,
+	// Option retirée, sans effet : elle reste connue comme option sans valeur,
+	// pour qu'un ancien script ne lui fasse pas avaler l'option suivante.
+	"rules-auto-accept": true,
 }
 
 type args struct {
@@ -160,6 +163,19 @@ func need(a args, i int, usage string) string {
 	return v
 }
 
+// configureChangelogDir applique --changelog-dir ou XGROWTH_CHANGELOG_DIR. Un
+// dossier inutilisable est signalé sans rien arrêter : le studio doit continuer
+// de publier, seuls les changelogs locaux sont désactivés.
+func configureChangelogDir(st *Studio, a args) {
+	dir := a.str("changelog-dir")
+	if dir == "" {
+		dir = os.Getenv("XGROWTH_CHANGELOG_DIR")
+	}
+	if err := st.SetChangelogDir(dir); err != nil {
+		st.logf("avertissement : %v ; changelogs locaux désactivés (--changelog-dir ou XGROWTH_CHANGELOG_DIR)", err)
+	}
+}
+
 // ---------------------------------------------------------------- main
 
 func main() {
@@ -192,6 +208,7 @@ func main() {
 		fail("store", err)
 	}
 	st := NewStudio(store)
+	configureChangelogDir(st, a)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
@@ -217,7 +234,7 @@ func main() {
 		emit(st.PollSources(ctx, a.str("account"), true))
 
 	case "fetch":
-		emit(st.PollWatch(ctx, a.str("account"), true))
+		emit(orEmpty(st.PollWatch(ctx, a.str("account"), true)))
 
 	case "bookmarks":
 		r, err := st.ImportBookmarks(ctx, need(a, 0, "bookmarks <compte> [-n 20]"), a.integer("count", 20))
@@ -497,8 +514,8 @@ func main() {
 		emit(map[string]any{"configured": st.liCfg().configured(), "accounts": st.linkedinStates(store.Snapshot())})
 
 	case "metrics":
-		n, err := st.RefreshMetrics(ctx, 0)
-		res := map[string]any{"updated": n}
+		n, missing, err := st.RefreshMetrics(ctx, 0)
+		res := map[string]any{"updated": n, "notFound": missing}
 		if err != nil {
 			res["lastError"] = err.Error()
 		}
@@ -599,7 +616,12 @@ func main() {
 	case "ai-test":
 		cfg := st.aiSettings()
 		if p := a.str("provider"); p != "" {
-			cfg.AIProvider, cfg.Model = p, a.str("model")
+			cfg.AIProvider, cfg.Model = p, strings.TrimSpace(a.str("model"))
+		} else if a.has("model") {
+			cfg.Model = strings.TrimSpace(a.str("model"))
+		}
+		if err := validateModel(cfg.Model); err != nil {
+			fail("invalid_input", err)
 		}
 		r := TestAI(ctx, cfg)
 		if !r.OK {
@@ -1092,6 +1114,7 @@ func cmdWatch(st *Studio, a args) {
 func cmdSettings(store *Store, a args) {
 	check(store.Update(func(d *Data) error {
 		s := &d.Settings
+		savedModel := s.Model
 		for flag, dst := range map[string]*int{"news-quiet": &s.NewsQuietMinutes, "news-max-age": &s.NewsMaxAgeHours,
 			"news-per-day": &s.NewsMaxPerDay, "sources-every": &s.SourcesEveryMinutes} {
 			if a.has(flag) {
@@ -1152,14 +1175,14 @@ func cmdSettings(store *Store, a args) {
 		if a.has("comments-prompt") {
 			s.CommentsPrompt = strings.TrimSpace(a.str("comments-prompt"))
 		}
-		if a.has("rules-auto-accept") {
-			s.RulesAutoAccept = a.boolean("rules-auto-accept")
-		}
 		if a.has("auto-synthesis") {
 			s.AutoSynthesis = a.boolean("auto-synthesis")
 		}
 		if a.has("auto-perf-analysis") {
 			s.AutoPerfAnalysis = a.boolean("auto-perf-analysis")
+		}
+		if err := normalizeModel(&s.Model, savedModel); err != nil {
+			return err
 		}
 		return NormalizeSettings(s)
 	}))
@@ -1196,14 +1219,15 @@ COMPTES
            [--competitors a,b] [--banned x,y] [--min-gap 60] [--triage-min 6] [--max-items 40]
            [--rules "une règle par ligne" | --rules-file regles.txt] [--post-types JSON|@types.json|defaut]
            [--ideas-prompt …] [--item-prompt …] [--reply-prompt …] [--quote-prompt …] [--rewrite-prompt …]
-           [--visual-guide …] [--rules-auto-accept[=false]] [--auto-synthesis[=false]] [--comments-prompt "..."]
+           [--visual-guide …] [--auto-synthesis[=false]] [--comments-prompt "..."]
            [--auto-perf-analysis[=false]]   analyse hebdomadaire des performances (désactivée par défaut)
   providers                              IA détectées sur cette machine (Claude Code, Codex, Gemini, API)
-  ai-test [--provider p] [--model m]     vérifie qu'une IA répond
+  ai-test [--provider p] [--model m]     vérifie qu'une IA répond (sans --provider : celle des réglages)
 
 SOURCES (changelog du produit, dépôts GitHub étoilés, actualités des sources primaires)
   account set <nom> [--changelog URL|/chemin] [--github-user login] [--news on|off] [--news-prompt "..."]
                     [--method "méthode de récupération (consignes libres)"]
+                    (les chemins locaux exigent --changelog-dir ou XGROWTH_CHANGELOG_DIR)
   watch primary <id> on|off              un compte suivi devient une source primaire (ses posts sont des actualités)
   sources [--account c]                  relève changelog et étoiles maintenant (les nouveautés vont dans la veille)
   sources news                           rédige les actualités dont le fil s'est calmé
@@ -1267,9 +1291,10 @@ VALIDATION ET PUBLICATION (rien ne part sans validation signée)
   hooks <id> [--apply N] | humanize <id> [--apply] | audit <id> | plan-week <compte>
                                          LinkedIn, méthode : aides sur demande, rien n'est modifié sans --apply
   metrics                                rafraîchit les statistiques des posts publiés
-  run [--every 60]                       planificateur : publication, veille, tri, statistiques
-  serve [--addr 127.0.0.1:8787] [--host studio.exemple.fr] [--no-auth] [--no-scheduler]
-                                         studio web + planificateur (mot de passe exigé)
+  run [--every 60] [--changelog-dir dossier]
+                                         planificateur : publication, veille, tri, statistiques
+  serve [--addr 127.0.0.1:8787] [--host studio.exemple.fr] [--changelog-dir dossier] [--no-auth] [--no-scheduler]
+                                         studio web + planificateur (mot de passe exigé ; XGROWTH_CHANGELOG_DIR pour les changelogs locaux)
   password                               change le mot de passe du studio (stdin ou XGROWTH_NEW_PASSWORD)
   log [-n 50] | version
 `

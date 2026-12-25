@@ -64,7 +64,7 @@ func TestCatchUpBeyond14Days(t *testing.T) {
 	addPublished(t, e, "early", 20*day, &Metrics{Views: 10, UpdatedAt: e.now.Add(-20*day + time.Hour)}, nil)
 	// 20 jours, mesure tardive : rien
 	addPublished(t, e, "late", 20*day, &Metrics{Views: 10, UpdatedAt: e.now.Add(-18 * day)}, nil)
-	n, err := e.st.RefreshMetrics(context.Background(), 0)
+	n, _, err := e.st.RefreshMetrics(context.Background(), 0)
 	if err != nil || n != 2 || x.tweetCalls != 2 {
 		t.Fatalf("n=%d calls=%d err=%v", n, x.tweetCalls, err)
 	}
@@ -73,7 +73,7 @@ func TestCatchUpBeyond14Days(t *testing.T) {
 		t.Fatalf("pas de mesure tardive : %+v", m)
 	}
 	// une mesure tardive obtenue met fin au rattrapage
-	if n, _ := e.st.RefreshMetrics(context.Background(), 0); n != 0 || x.tweetCalls != 2 {
+	if n, _, _ := e.st.RefreshMetrics(context.Background(), 0); n != 0 || x.tweetCalls != 2 {
 		t.Fatalf("bouclage : n=%d calls=%d", n, x.tweetCalls)
 	}
 }
@@ -83,7 +83,7 @@ func TestCatchUpIsBoundedOnFailure(t *testing.T) {
 	x.tweetErr = errors.New("indisponible")
 	addPublished(t, e, "old", 30*24*time.Hour, nil, nil)
 	for i := 0; i < 6; i++ {
-		_, _ = e.st.RefreshMetrics(context.Background(), 0)
+		_, _, _ = e.st.RefreshMetrics(context.Background(), 0)
 		e.now = e.now.Add(metricsCatchUpGap + time.Minute)
 	}
 	if x.tweetCalls != metricsCatchUpMax {
@@ -99,13 +99,13 @@ func TestCatchUpAttemptsAreSpaced(t *testing.T) {
 	x.tweetErr = errors.New("indisponible")
 	addPublished(t, e, "old", 30*24*time.Hour, nil, nil)
 	for i := 0; i < 3; i++ {
-		_, _ = e.st.RefreshMetrics(context.Background(), 0)
+		_, _, _ = e.st.RefreshMetrics(context.Background(), 0)
 	}
 	if x.tweetCalls != 1 {
 		t.Fatalf("%d appels rapprochés, attendu 1", x.tweetCalls)
 	}
 	e.now = e.now.Add(metricsCatchUpGap + time.Minute)
-	_, _ = e.st.RefreshMetrics(context.Background(), 0)
+	_, _, _ = e.st.RefreshMetrics(context.Background(), 0)
 	if x.tweetCalls != 2 {
 		t.Fatalf("%d appels après le délai, attendu 2", x.tweetCalls)
 	}
@@ -115,7 +115,7 @@ func TestWithin14DaysNotCountedAsCatchUp(t *testing.T) {
 	e, x := statsEnv(t)
 	addPublished(t, e, "recent", 3*24*time.Hour, nil, nil)
 	for i := 0; i < 3; i++ {
-		_, _ = e.st.RefreshMetrics(context.Background(), 0)
+		_, _, _ = e.st.RefreshMetrics(context.Background(), 0)
 	}
 	if x.tweetCalls != 3 || e.st.store.Snapshot().Post("recent").MetricsCatchUps != 0 {
 		t.Fatalf("calls=%d", x.tweetCalls)
@@ -126,7 +126,7 @@ func TestAbsentIsNotZero(t *testing.T) {
 	e, x := statsEnv(t)
 	x.noViews = true
 	addPublished(t, e, "novw", 3*24*time.Hour, nil, nil)
-	_, _ = e.st.RefreshMetrics(context.Background(), 0)
+	_, _, _ = e.st.RefreshMetrics(context.Background(), 0)
 	// un vrai zéro : le backend a renvoyé views=0
 	addPublished(t, e, "zero", 3*24*time.Hour, &Metrics{Views: 0, ViewsKnown: true, Likes: 0, UpdatedAt: e.now}, nil)
 	addPublished(t, e, "never", 2*24*time.Hour, nil, nil)
@@ -442,9 +442,9 @@ func TestRefreshMetricsBatchAndWriteCounts(t *testing.T) {
 		return &xapiBackend{token: "tok", hc: &http.Client{Transport: rt}}, nil
 	}
 	saves := countStoreSaves(t, e.st.store)
-	n, err := e.st.RefreshMetrics(context.Background(), 0)
-	if err != nil || n != 0 || backendCalls != 0 || httpReqs != 0 || *saves != 0 {
-		t.Fatalf("aucun éligible : n=%d err=%v backend=%d http=%d saves=%d", n, err, backendCalls, httpReqs, *saves)
+	n, notFound, err := e.st.RefreshMetrics(context.Background(), 0)
+	if err != nil || n != 0 || notFound != 0 || backendCalls != 0 || httpReqs != 0 || *saves != 0 {
+		t.Fatalf("aucun éligible : n=%d notFound=%d err=%v backend=%d http=%d saves=%d", n, notFound, err, backendCalls, httpReqs, *saves)
 	}
 
 	// 2. 50 posts récents : 1 backendFor, 1 requête GET /2/tweets, 1 écriture Store.
@@ -452,9 +452,9 @@ func TestRefreshMetricsBatchAndWriteCounts(t *testing.T) {
 		addPublished(t, e, fmt.Sprintf("r%02d", i), 2*24*time.Hour, nil, nil)
 	}
 	*saves = 0
-	n, err = e.st.RefreshMetrics(context.Background(), 0)
-	if err != nil || n != 50 {
-		t.Fatalf("50 récents : n=%d err=%v", n, err)
+	n, notFound, err = e.st.RefreshMetrics(context.Background(), 0)
+	if err != nil || n != 50 || notFound != 0 {
+		t.Fatalf("50 récents : n=%d notFound=%d err=%v", n, notFound, err)
 	}
 	if backendCalls != 1 || httpReqs != 1 || *saves != 1 {
 		t.Fatalf("50 récents : backend=%d http=%d saves=%d (attendu 1, 1, 1)", backendCalls, httpReqs, *saves)
@@ -479,9 +479,9 @@ func TestRefreshMetricsBatchAndWriteCounts(t *testing.T) {
 		addPublished(t, e2, fmt.Sprintf("old%d", i), 20*24*time.Hour, nil, nil)
 	}
 	saves2 := countStoreSaves(t, e2.st.store)
-	n, err = e2.st.RefreshMetrics(context.Background(), 0)
-	if err != nil || n != 50 {
-		t.Fatalf("45+5 rattrapage : n=%d err=%v", n, err)
+	n, notFound, err = e2.st.RefreshMetrics(context.Background(), 0)
+	if err != nil || n != 50 || notFound != 0 {
+		t.Fatalf("45+5 rattrapage : n=%d notFound=%d err=%v", n, notFound, err)
 	}
 	if backendCalls != 1 || httpReqs != 1 || *saves2 != 2 {
 		t.Fatalf("45+5 rattrapage : backend=%d http=%d saves=%d (attendu 1, 1, 2)", backendCalls, httpReqs, *saves2)
@@ -494,7 +494,7 @@ func TestRefreshMetricsBatchAndWriteCounts(t *testing.T) {
 		}
 	}
 
-	// 4. Rattrapage uniquement avec échec réseau : 1 écriture pré-appel, 0 écriture post-appel.
+	// 4. Rattrapage uniquement avec échec réseau : 1 écriture pré-appel (catchUp) + 1 écriture post-appel (MetricsRetryAt).
 	e3 := newEnv(t)
 	failRT := rtFunc(func(r *http.Request) (*http.Response, error) {
 		return &http.Response{StatusCode: 503, Body: io.NopCloser(strings.NewReader(`{"title":"down"}`)), Header: http.Header{}, Request: r}, nil
@@ -504,12 +504,12 @@ func TestRefreshMetricsBatchAndWriteCounts(t *testing.T) {
 	}
 	addPublished(t, e3, "oldfail", 25*24*time.Hour, nil, nil)
 	saves3 := countStoreSaves(t, e3.st.store)
-	n, err = e3.st.RefreshMetrics(context.Background(), 0)
-	if err == nil || n != 0 || *saves3 != 1 {
-		t.Fatalf("échec rattrapage : n=%d err=%v saves=%d (attendu 0, non-nil, 1)", n, err, *saves3)
+	n, notFound, err = e3.st.RefreshMetrics(context.Background(), 0)
+	if err == nil || n != 0 || notFound != 0 || *saves3 != 2 {
+		t.Fatalf("échec rattrapage : n=%d notFound=%d err=%v saves=%d (attendu 0, 0, non-nil, 2)", n, notFound, err, *saves3)
 	}
-	if got := e3.st.store.Snapshot().Post("oldfail").MetricsCatchUps; got != 1 {
-		t.Fatalf("MetricsCatchUps = %d, attendu 1", got)
+	if p := e3.st.store.Snapshot().Post("oldfail"); p.MetricsCatchUps != 1 || !p.MetricsRetryAt.Equal(e3.now.Add(metricsRetryGap)) {
+		t.Fatalf("oldfail : catchUps=%d retryAt=%v", p.MetricsCatchUps, p.MetricsRetryAt)
 	}
 }
 
@@ -552,7 +552,7 @@ func TestRefreshMetricsMultiAccountPartialAndFallback(t *testing.T) {
 	}
 
 	saves := countStoreSaves(t, e.st.store)
-	n, err := e.st.RefreshMetrics(context.Background(), 0)
+	n, _, err := e.st.RefreshMetrics(context.Background(), 0)
 	if err == nil {
 		t.Fatal("erreur attendue (compte broken + tweet supprimé)")
 	}
@@ -673,7 +673,7 @@ func BenchmarkRefreshMetricsBatched(b *testing.B) {
 	ctx := context.Background()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		if n, err := s.RefreshMetrics(ctx, 0); err != nil || n != 50 {
+		if n, _, err := s.RefreshMetrics(ctx, 0); err != nil || n != 50 {
 			b.Fatalf("n=%d err=%v", n, err)
 		}
 	}

@@ -391,7 +391,7 @@ func TestLinkedInTickMakesNoXCalls(t *testing.T) {
 		return nil
 	})
 	acc := &Account{Name: "pro", Platform: "linkedin", Line: "perso", Backend: "manual", Timezone: "UTC", AutoTriage: true, AutoDraft: true,
-		Slots: []string{"09:00"}, Sources: SourceSettings{News: true, Changelog: "http://127.0.0.1:1/changelog", GitHubUser: "personne"}}
+		Slots: []string{"09:00"}, Sources: SourceSettings{News: true, Changelog: "https://changelog.example.com/changelog", GitHubUser: "personne"}}
 	if err := e.st.SaveAccount(acc); err != nil {
 		t.Fatal(err)
 	}
@@ -521,7 +521,7 @@ func TestLinkedInNoMetrics(t *testing.T) {
 	e.st.PublishDue(context.Background())
 	*calls = 0
 	e.now = e.now.Add(7 * time.Hour)
-	if n, err := e.st.RefreshMetrics(context.Background(), 0); n != 0 || err != nil || *calls != 0 {
+	if n, _, err := e.st.RefreshMetrics(context.Background(), 0); n != 0 || err != nil || *calls != 0 {
 		t.Fatalf("n=%d err=%v calls=%d", n, err, *calls)
 	}
 	if e.st.store.Snapshot().Post(p.ID).Metrics != nil {

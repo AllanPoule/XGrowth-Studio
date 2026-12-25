@@ -247,30 +247,6 @@ func TestMergeRulesDuplicateIDRefused(t *testing.T) {
 	}
 }
 
-// (b) acceptation d'office : la règle issue de la synthèse reçoit son échéance.
-func TestAutoAcceptedRuleGetsReviewDate(t *testing.T) {
-	e := newEnv(t)
-	_ = e.st.store.Update(func(d *Data) error {
-		d.Settings.RulesAutoAccept = true
-		d.Learnings = append(d.Learnings,
-			Learning{ID: "l_a", Text: "trop long", CreatedAt: e.now, Source: "manual"},
-			Learning{ID: "l_b", Text: "trop long encore", CreatedAt: e.now, Source: "manual"})
-		return nil
-	})
-	if _, err := e.st.Synthesize(t.Context(), ""); err != nil {
-		t.Fatal(err)
-	}
-	var r *RuleProposal
-	for _, x := range e.st.store.Snapshot().RuleProposals {
-		if x.Text == "Règle commune" {
-			r = x
-		}
-	}
-	if r == nil || r.Status != RuleAccepted || r.ReviewAt == nil || !r.ReviewAt.Equal(e.now.AddDate(0, 0, defaultRuleReviewDays)) {
-		t.Fatalf("règle acceptée d'office avec échéance à 90 j : %+v", r)
-	}
-}
-
 // (c) (d) SetRuleReview refuse une règle non en place ; retirer efface l'échéance.
 func TestSetRuleReviewGuardsAndRevoke(t *testing.T) {
 	e := newEnv(t)

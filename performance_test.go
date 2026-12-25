@@ -697,9 +697,6 @@ func TestAnalyzeProposesRulesWithComputedBasis(t *testing.T) {
 	ctx := context.Background()
 	e := newEnv(t)
 	perfFixture(t, e, "main")
-	if err := e.st.store.Update(func(d *Data) error { d.Settings.RulesAutoAccept = true; return nil }); err != nil {
-		t.Fatal(err)
-	}
 	// la justification de l'IA avance ses propres chiffres : la base ne doit pas les reprendre
 	e.ai.perf = func(string) []map[string]any {
 		return []map[string]any{{"text": "Favorise les astuces concrètes tirées de la veille", "rationale": "99,9 % selon l'IA",
@@ -721,7 +718,7 @@ func TestAnalyzeProposesRulesWithComputedBasis(t *testing.T) {
 	dg := ComputePerfDigest(d, "main", e.now)
 	for _, r := range rules {
 		if r.Status != RuleProposed || r.DecidedAt != nil {
-			t.Errorf("règle %q : statut %s, attendu proposed malgré RulesAutoAccept", r.Text, r.Status)
+			t.Errorf("règle %q : statut %s, attendu proposed", r.Text, r.Status)
 		}
 		if r.Account != "main" || r.ID == "" || r.CreatedAt.IsZero() || len(r.Signals) == 0 {
 			t.Errorf("règle incomplète : %+v", r)
@@ -3046,7 +3043,7 @@ func TestPerfSynthesisLogsOnlyTheErrorCategory(t *testing.T) {
 		if strings.Contains(l.Message, "/home/user") || strings.Contains(l.Message, "req_SECRET") {
 			t.Fatalf("le journal garde le message brut du fournisseur : %q", l.Message)
 		}
-		if l.Message == "synthèse des retours : "+perfErrorKind(errors.New("x")) {
+		if l.Message == "synthèse des retours : sans réponse : "+perfErrorKind(errors.New("x")) {
 			found = true
 		}
 	}
