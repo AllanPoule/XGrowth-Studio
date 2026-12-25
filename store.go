@@ -6,6 +6,7 @@ package main
 
 import (
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -359,6 +360,8 @@ type Store struct {
 	// par une écriture ratée, un fichier absent ou une migration à la
 	// relecture ; levé seulement par une écriture réussie.
 	unsaved bool
+	// sum : empreinte du contenu de data.json, tel que lu ou écrit en dernier.
+	sum [sha256.Size]byte
 	// noFsync saute le fsync des écritures de ce Store. Faux par défaut
 	// (durable) ; non exporté, aucune variable d'environnement ni drapeau :
 	// seuls des tests de simulation sur 24 h le posent.
@@ -446,12 +449,11 @@ func (s *Store) reload() error {
 	}
 	if d.Settings.MinGapMinutes == 0 && d.Settings.MaxItemsPerRun == 0 {
 		d.Settings = defaultSettings()
-		s.unsaved = true
 	}
 	if migrate(d) {
 		s.unsaved = true
 	}
-	s.data, s.modTime = d, st.ModTime()
+	s.data, s.modTime, s.sum = d, st.ModTime(), sha256.Sum256(b)
 	return nil
 }
 
@@ -490,12 +492,26 @@ func migrate(d *Data) bool {
 	return true
 }
 
-// save écrit data.json. Tant que ce n'est pas fait, l'écriture reste due.
-func (s *Store) save() error {
+// save écrit data.json, même si rien n'a changé.
+func (s *Store) save() error { return s.write(false) }
+
+// saveIfChanged est save, sans l'écriture quand data.json a déjà ce contenu et
+// qu'aucune écriture n'est due. À appeler sous le verrou, après reload.
+func (s *Store) saveIfChanged() error { return s.write(true) }
+
+// write écrit data.json. Tant que ce n'est pas fait, l'écriture reste due.
+func (s *Store) write(skipSame bool) error {
+	owed := s.unsaved
 	s.unsaved = true
 	b, err := json.MarshalIndent(s.data, "", "  ")
 	if err != nil {
 		return err
+	}
+	sum := sha256.Sum256(b)
+	if skipSame && !owed && sum == s.sum {
+		s.unsaved = false
+		s.dailyBackup()
+		return nil
 	}
 	if err := s.writeFile(s.path, b); err != nil {
 		return err
@@ -503,7 +519,7 @@ func (s *Store) save() error {
 	if st, err := os.Stat(s.path); err == nil {
 		s.modTime = st.ModTime()
 	}
-	s.unsaved = false
+	s.unsaved, s.sum = false, sum
 	s.dailyBackup()
 	return nil
 }
@@ -537,12 +553,15 @@ func (s *Store) View(fn func(d *Data)) {
 // une panne de l'IA) et ne le refait pas tant que le disque refuse l'écriture.
 // Ce qui n'est qu'en mémoire est perdu si le processus s'arrête avant une
 // écriture réussie. Le planificateur réessaie cette écriture à chaque passage
-// (SaveFailing), sans rejouer fn.
+// (SaveFailing), sans rejouer fn ; l'Update suivant la réessaie aussi, même si
+// sa fonction ne change rien. Hors de ce cas, un Update qui ne change rien
+// n'écrit pas data.json.
 func (s *Store) Update(fn func(d *Data) error) error { return s.update(fn, true) }
 
 // Reserve est Update pour ce qui précède une action externe (réservation d'un
 // post avant son envoi) : si l'écriture échoue, rien ne change en mémoire non
-// plus. L'action n'a pas lieu, le post reste donc tel qu'il était.
+// plus. L'action n'a pas lieu, le post reste donc tel qu'il était. Reserve écrit
+// toujours : l'action attend une écriture réussie, même sans changement.
 func (s *Store) Reserve(fn func(d *Data) error) error { return s.update(fn, false) }
 
 // SaveFailing dit si le disque refuse l'écriture. S'il reste quelque chose à
@@ -590,8 +609,11 @@ func (s *Store) update(fn func(d *Data) error, keepOnSaveError bool) error {
 	}
 	prev := s.data
 	s.data = work
+	if keepOnSaveError {
+		return s.saveIfChanged()
+	}
 	err := s.save()
-	if err != nil && !keepOnSaveError {
+	if err != nil {
 		s.data = prev
 	}
 	return err

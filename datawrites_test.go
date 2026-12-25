@@ -8,11 +8,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 )
 
 // hookWrites appelle fn, avec le nom et la taille, à chaque fichier sur le point
@@ -342,4 +344,312 @@ func dataFrom(t *testing.T, b []byte) *Data {
 		t.Fatal(err)
 	}
 	return d
+}
+
+// ---------------------------------------------------------------- écritures sans changement
+
+func noop(*Data) error { return nil }
+
+func TestUpdateWithoutChangeDoesNotWrite(t *testing.T) {
+	dir := t.TempDir()
+	if err := setPrompt(openStore(t, dir), "un"); err != nil {
+		t.Fatal(err)
+	}
+	s := openStore(t, dir) // empreinte prise à la lecture
+	n := countDataWrites(t, s)
+	for range 3 {
+		if err := s.Update(noop); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if *n != 0 {
+		t.Fatalf("%d écriture(s) sans changement, attendu 0", *n)
+	}
+	for i, v := range []string{"deux", "un", "un"} { // empreinte prise à l'écriture
+		if err := setPrompt(s, v); err != nil {
+			t.Fatal(err)
+		}
+		if got := diskPrompt(t, s); got != v {
+			t.Fatalf("étape %d : disque %q, attendu %q", i, got, v)
+		}
+	}
+	if *n != 2 {
+		t.Fatalf("%d écriture(s), attendu 2", *n)
+	}
+}
+
+func TestIdleTickDoesNotWriteDataFile(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv(t)
+	e.st.logf = func(string, ...any) {}
+	e.st.Tick(ctx)
+	n := countDataWrites(t, e.st.store)
+	for range 5 {
+		e.now = e.now.Add(time.Second)
+		e.st.Tick(ctx)
+	}
+	if *n != 0 {
+		t.Fatalf("%d écriture(s) de data.json au repos, attendu 0", *n)
+	}
+}
+
+// Sans planificateur, une action qui n'apporte rien de nouveau enregistre
+// quand même ce qu'une écriture ratée a laissé en mémoire.
+func TestActionWithoutNewsFlushesPendingWrite(t *testing.T) {
+	ctx := context.Background()
+	for name, act := range map[string]func(*env) error{
+		"Update":      func(e *env) error { return e.st.store.Update(noop) },
+		"SyncInbox":   func(e *env) error { e.st.SyncInbox(ctx, "", true); return nil },
+		"PollSources": func(e *env) error { e.st.PollSources(ctx, "", true); return nil },
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t)
+			e.st.logf = func(string, ...any) {}
+			followChangelog(t, e)
+			pendingPrompt(t, e.st.store, "en attente")
+			if err := act(e); err != nil {
+				t.Fatal(err)
+			}
+			if got := diskPrompt(t, e.st.store); got != "en attente" {
+				t.Fatalf("disque : %q, l'écriture en attente n'est pas réessayée", got)
+			}
+		})
+	}
+}
+
+// Dossier non synchronisé : data.json porte déjà le nouveau contenu, mais
+// l'écriture a échoué. Elle est refaite même si le contenu est identique.
+func TestUnsyncedDirectoryIsRetriedWithoutChange(t *testing.T) {
+	s := openStore(t, t.TempDir())
+	orig := syncFile
+	t.Cleanup(func() { syncFile = orig })
+	syncFile = func(f *os.File) error {
+		if f.Name() == s.Dir() {
+			return syscall.EIO
+		}
+		return orig(f)
+	}
+	if err := setPrompt(s, "x"); !errors.Is(err, syscall.EIO) {
+		t.Fatalf("erreur %v, attendu EIO", err)
+	}
+	syncFile = orig
+	n := countDataWrites(t, s)
+	if err := s.Update(noop); err != nil || *n != 1 {
+		t.Fatalf("erreur %v, %d écriture(s), attendu 1", err, *n)
+	}
+}
+
+// L'empreinte suit ce qu'un autre processus écrit : son contenu est relu, pas
+// réécrit, et revenir à l'ancienne valeur est bien une nouvelle écriture.
+func TestFingerprintFollowsForeignWrite(t *testing.T) {
+	dir := t.TempDir()
+	s, other := openStore(t, dir), openStore(t, dir)
+	if err := setPrompt(s, "ancien"); err != nil {
+		t.Fatal(err)
+	}
+	if err := setPrompt(other, "autre processus"); err != nil {
+		t.Fatal(err)
+	}
+	n := countDataWrites(t, s)
+	if err := s.Update(noop); err != nil {
+		t.Fatal(err)
+	}
+	if got := diskPrompt(t, s); got != "autre processus" || *n != 0 {
+		t.Fatalf("disque : %q après %d écriture(s)", got, *n)
+	}
+	if err := setPrompt(s, "ancien"); err != nil {
+		t.Fatal(err)
+	}
+	if got := diskPrompt(t, s); got != "ancien" {
+		t.Fatalf("disque : %q, écriture utile sautée", got)
+	}
+}
+
+func TestDataFileWrittenWhenMissingOrMigrated(t *testing.T) {
+	dir := t.TempDir()
+	s := openStore(t, dir)
+	if _, err := os.Stat(s.path); err != nil {
+		t.Fatalf("première ouverture : %v", err)
+	}
+	if err := setPrompt(s, "gardé"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(s.path); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Update(noop); err != nil || diskPrompt(t, s) != "gardé" {
+		t.Fatalf("fichier supprimé à la main non réécrit (err %v)", err)
+	}
+	old := []byte(`{"version":1,"settings":{"minGapMinutes":60,"newsPrompt":"ancien"}}`)
+	for name, reach := range map[string]func() error{
+		"ouverture": func() error { _, err := OpenStore(dir); return err },
+		"relecture": func() error { return s.Update(noop) },
+	} {
+		if err := os.WriteFile(s.path, old, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := reach(); err != nil {
+			t.Fatal(err)
+		}
+		b, err := os.ReadFile(s.path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if d := dataFrom(t, b); d.Version != dataVersion || d.Settings.NewsPrompt != "ancien" {
+			t.Fatalf("%s : migration non écrite, version %d", name, d.Version)
+		}
+	}
+}
+
+func TestUpdateWithoutChangeKeepsDailyBackup(t *testing.T) {
+	dir := t.TempDir()
+	s := openStore(t, dir)
+	if err := os.RemoveAll(backupDir(dir)); err != nil {
+		t.Fatal(err)
+	}
+	n := countDataWrites(t, s)
+	if err := s.Update(noop); err != nil {
+		t.Fatal(err)
+	}
+	if got := len(listBackups(dir)); got != 1 || *n != 0 {
+		t.Fatalf("%d sauvegarde(s) et %d écriture(s) de data.json, attendu 1 et 0", got, *n)
+	}
+}
+
+func TestReserveAlwaysWrites(t *testing.T) {
+	s := openStore(t, t.TempDir())
+	n := countDataWrites(t, s)
+	if err := s.Reserve(noop); err != nil || *n != 1 {
+		t.Fatalf("erreur %v, %d écriture(s), attendu 1", err, *n)
+	}
+	restore := breakSave(t, s.path)
+	defer restore()
+	if err := s.Reserve(noop); err == nil {
+		t.Fatal("réservation annoncée écrite alors que le disque refuse")
+	}
+}
+
+// ---------------------------------------------------------------- sources.json, dans la transaction de data.json
+
+// followChangelog suit un changelog local, premier relevé fait.
+func followChangelog(t *testing.T, e *env) string {
+	t.Helper()
+	dir := t.TempDir()
+	p := filepath.Join(dir, "CHANGELOG.md")
+	if err := os.WriteFile(p, []byte("# C\n- 1.0\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.st.SetChangelogDir(dir); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.st.SaveSources("main", SourceSettings{Changelog: p}, nil); err != nil {
+		t.Fatal(err)
+	}
+	e.st.PollSources(context.Background(), "", true)
+	return p
+}
+
+// Une nouveauté arrive une seule fois, que data.json ou sources.json refuse
+// l'écriture, avec ou sans planificateur.
+func TestNewsItemArrivesOnceAcrossDiskFailure(t *testing.T) {
+	ctx := context.Background()
+	for _, which := range []string{"data", "sources"} {
+		for name, pass := range map[string]func(*env){
+			"direct": func(e *env) { e.st.PollSources(ctx, "", false) },
+			"Tick":   func(e *env) { e.st.TickAI(ctx) },
+		} {
+			t.Run(which+"/"+name, func(t *testing.T) {
+				e := newEnv(t)
+				e.st.logf = func(string, ...any) {}
+				p := followChangelog(t, e)
+				if err := os.WriteFile(p, []byte("# C\n- 1.1\n- 1.0\n"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				broken := e.st.store.path
+				if which == "sources" {
+					broken = e.st.sourcesPath()
+				}
+				e.now = e.now.Add(61 * time.Minute)
+				restore := breakSave(t, broken)
+				e.st.PollSources(ctx, "", false) // panne arrivée après la garde
+				for range 4 {
+					e.now = e.now.Add(time.Minute)
+					pass(e)
+				}
+				restore()
+				for range 3 {
+					e.now = e.now.Add(time.Minute)
+					pass(e)
+				}
+				if n := len(itemsFrom(onDisk(t, e), "changelog")); n != 1 {
+					t.Fatalf("%d contenu(s) sur le disque, attendu 1", n)
+				}
+			})
+		}
+	}
+}
+
+// Brouillons d'une actualité enregistrés, puis panne à plusieurs moments : l'IA
+// n'est appelée qu'une fois et la liste des posts traités est gardée.
+func TestNewsDraftNotReplayedAfterDiskFailure(t *testing.T) {
+	for _, skip := range []int{2, 4, 6} {
+		t.Run(fmt.Sprint(skip), func(t *testing.T) {
+			e := newEnv(t)
+			e.st.logf = func(string, ...any) {}
+			newsPosts(t, e, 3)
+			calls, left, armed := 0, 0, false
+			e.ai.fail = func(string) error {
+				if calls++; calls == 1 {
+					armed, left = true, skip
+				}
+				return nil
+			}
+			orig := syncFile
+			t.Cleanup(func() { syncFile = orig })
+			syncFile = func(f *os.File) error {
+				if armed {
+					if left == 0 {
+						return syscall.EIO
+					}
+					left--
+				}
+				return orig(f)
+			}
+			e.st.DraftNews(context.Background())
+			armed = false
+			for range 5 {
+				e.now = e.now.Add(time.Minute)
+				e.st.TickAI(context.Background())
+			}
+			if calls != 1 || len(e.st.sourceStatesSnapshot().get("main").NewsDone) == 0 {
+				t.Fatalf("%d appel(s) IA, attendu 1 ; posts traités : %v", calls, e.st.sourceStatesSnapshot().get("main").NewsDone)
+			}
+		})
+	}
+}
+
+// Deux processus modifient l'état des sources en même temps : rien ne se perd,
+// même quand data.json n'a pas à être réécrit.
+func TestTwoProcessesKeepBothSourceStates(t *testing.T) {
+	e := newEnv(t)
+	other := NewStudio(openStore(t, e.st.store.Dir()))
+	started, done := make(chan struct{}), make(chan error, 1)
+	if err := e.st.updateSources("main", func(_ *Data, x *SourceState) {
+		go func() {
+			close(started)
+			done <- other.updateSources("autre", func(_ *Data, y *SourceState) { y.NewsDone = []string{"b"} })
+		}()
+		<-started
+		time.Sleep(100 * time.Millisecond) // laisse l'autre atteindre le verrou
+		x.NewsDone = []string{"a"}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	s := e.st.sourceStatesSnapshot()
+	if len(s.get("main").NewsDone) != 1 || len(s.get("autre").NewsDone) != 1 {
+		t.Fatalf("état des sources perdu : main=%v autre=%v", s.get("main").NewsDone, s.get("autre").NewsDone)
+	}
 }
