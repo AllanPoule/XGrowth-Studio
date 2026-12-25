@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -127,5 +128,65 @@ func BenchmarkStoreReload(b *testing.B) {
 		if err := s.store.reload(); err != nil {
 			b.Fatal(err)
 		}
+	}
+}
+
+// BenchmarkTickIdleLarge : un passage au repos avec plusieurs Mo de données
+// fictives. En plus de la durée : écritures complètes de data.json par passage
+// et octets écrits par le Store (data.json, scheduler.json, essai du disque).
+func BenchmarkTickIdleLarge(b *testing.B) {
+	s, now := benchStudio(b)
+	fillStore(b, s.store, benchLargeBytes)
+	ctx := context.Background()
+	s.Tick(ctx)
+	st, err := os.Stat(s.store.path)
+	if err != nil {
+		b.Fatal(err)
+	}
+	var full, written int64
+	orig := syncFile
+	b.Cleanup(func() { syncFile = orig })
+	syncFile = func(f *os.File) error {
+		if fi, err := f.Stat(); err == nil && !fi.IsDir() {
+			written += fi.Size()
+			if f.Name() == s.store.path+".tmp" && fi.Size() > st.Size()/2 {
+				full++
+			}
+		}
+		return orig(f)
+	}
+	b.ResetTimer()
+	for b.Loop() {
+		*now = now.Add(time.Minute)
+		s.Tick(ctx)
+	}
+	b.ReportMetric(float64(st.Size())/1e6, "data-MB")
+	b.ReportMetric(float64(full)/float64(b.N), "data-writes/op")
+	b.ReportMetric(float64(written)/1e6/float64(b.N), "written-MB/op")
+}
+
+const benchLargeBytes = 5_000_000
+
+// fillStore ajoute des contenus de veille fictifs, déjà ignorés, jusqu'à ce que
+// data.json atteigne environ size octets.
+func fillStore(tb testing.TB, s *Store, size int) {
+	tb.Helper()
+	text := strings.Repeat("Texte fictif d'une longueur ordinaire. ", 6)
+	at := time.Date(2026, 10, 1, 8, 0, 0, 0, time.UTC)
+	item := func(i int) *Item {
+		return &Item{ID: fmt.Sprint("fill", i), Account: "main", Source: "watch:user:x",
+			URL: fmt.Sprint("https://x.example/", i), Text: text, Status: ItemIgnored, FetchedAt: at}
+	}
+	one, err := json.MarshalIndent([]*Item{item(1000)}, "  ", "  ")
+	if err != nil {
+		tb.Fatal(err)
+	}
+	if err := s.Update(func(d *Data) error {
+		for i := range size / len(one) {
+			d.Items = append(d.Items, item(i))
+		}
+		return nil
+	}); err != nil {
+		tb.Fatal(err)
 	}
 }
