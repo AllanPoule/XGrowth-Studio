@@ -414,7 +414,7 @@ func buildHandler(st *Studio, opt ServeOptions) http.Handler {
 		})
 	})
 	post("/api/fetch", func(r *http.Request, b map[string]any) (any, error) {
-		return st.PollWatch(r.Context(), s(b, "account"), true), nil
+		return orEmpty(st.PollWatch(r.Context(), s(b, "account"), true)), nil
 	})
 	post("/api/bookmarks", func(r *http.Request, b map[string]any) (any, error) {
 		return st.ImportBookmarks(r.Context(), s(b, "account"), n(b, "n", 20))

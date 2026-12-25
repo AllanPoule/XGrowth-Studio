@@ -34,6 +34,9 @@ dernière version.
   contenu vide.
 - **Campagnes, changement d'heure** : la fenêtre des réponses suit l'heure affichée. Ce jour-là, une fenêtre 09-18
   s'ouvrait à 08:00 (heure d'hiver) ou à 10:00 (heure d'été, et encore le lendemain).
+- **Actualiser sans compte suivi** : l'écran affiche « Aucune cible suivie » au lieu d'une erreur technique.
+- **Détection des IA** : une CLI dont un sous-processus garde la sortie ouverte ne retient plus la détection, ni l'écran
+  principal, au-delà du délai prévu (10 s, plus 1 s pour fermer la sortie).
 - **Échecs de l'IA à l'écran** : un tri, une actualité, une analyse, une campagne ou une idée qui échoue s'affiche en
   erreur, sans coche verte, et un résultat partiel dit ce qui a réussi et ce qui a échoué. Le texte du fournisseur
   d'IA est remplacé partout (écran, API, CLI, journal) par une phrase fixe, qui dit la cause quand elle est reconnue
