@@ -1,11 +1,12 @@
 package main
 
 import (
+	"fmt"
 	"testing"
 	"time"
 )
 
-func replySlot(t *testing.T, tz, hours, after string) time.Time {
+func replySlot(t *testing.T, tz, hours, after string, posts ...*Post) time.Time {
 	t.Helper()
 	loc, err := time.LoadLocation(tz)
 	if err != nil {
@@ -17,7 +18,7 @@ func replySlot(t *testing.T, tz, hours, after string) time.Time {
 	}
 	a := &Account{Name: "main", Timezone: tz}
 	c := &Campaign{ID: "c", Account: "main", Hours: hours, GapMinutes: 15, RepliesPerDay: 5}
-	got, err := nextReplySlot(&Data{}, a, c, from, "")
+	got, err := nextReplySlot(&Data{Posts: posts}, a, c, from, "")
 	if err != nil {
 		t.Fatalf("%s %s après %s : %v", tz, hours, after, err)
 	}
@@ -28,6 +29,7 @@ func TestReplyWindowFollowsTheClockOnDSTChange(t *testing.T) {
 	for _, c := range []struct{ name, tz, hours, after, want string }{
 		{"passage à l'heure d'hiver", "Europe/Paris", "09-18", "2026-10-25 00:30", "2026-10-25 09:00 +0100"},
 		{"passage à l'heure d'été", "Europe/Paris", "09-18", "2027-03-28 00:30", "2027-03-28 09:00 +0200"},
+		{"veille de l'heure d'été", "Europe/Paris", "09-18", "2027-03-27 18:30", "2027-03-28 09:00 +0200"},
 		{"lendemain de l'heure d'été", "Europe/Paris", "09-18", "2027-03-28 18:30", "2027-03-29 09:00 +0200"},
 		{"lendemain de l'heure d'hiver", "Europe/Paris", "09-18", "2026-10-25 18:30", "2026-10-26 09:00 +0100"},
 		{"dernière minute, heure d'hiver", "Europe/Paris", "09-18", "2026-10-25 17:58", "2026-10-25 17:59 +0100"},
@@ -48,5 +50,20 @@ func TestReplyWindowFollowsTheClockOnDSTChange(t *testing.T) {
 				t.Fatalf("obtenu %s, attendu %s", got, c.want)
 			}
 		})
+	}
+}
+
+// La veille du passage à l'heure d'été, plafond du jour atteint pendant la
+// fenêtre : la réponse suivante part à l'ouverture affichée du lendemain.
+func TestReplyDailyCapOnTheEveOfDSTChange(t *testing.T) {
+	var sent []*Post
+	for i := 0; i < 5; i++ {
+		at := time.Date(2027, 3, 27, 9+i, 0, 0, 0, time.UTC)
+		sent = append(sent, &Post{ID: fmt.Sprint(i), CampaignID: "c", Status: StatusPublished, PublishedAt: &at})
+	}
+	for _, after := range []string{"2027-03-27 15:30", "2027-03-27 18:30"} {
+		if got := replySlot(t, "Europe/Paris", "09-18", after, sent...).Format("2006-01-02 15:04 -0700"); got != "2027-03-28 09:00 +0200" {
+			t.Errorf("après %s : obtenu %s", after, got)
+		}
 	}
 }
