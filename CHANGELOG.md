@@ -32,6 +32,8 @@ dernière version.
   `POST /api/metrics` et `xgrowth metrics` le comptent dans `notFound`, et une vraie panne reste une erreur. Le relevé
   automatique ne le redemande que toutes les 6 h. L'ajouter à la main par son lien donne un message clair, sans créer de
   contenu vide.
+- **Campagnes, changement d'heure** : la fenêtre des réponses suit l'heure affichée. Ce jour-là, une fenêtre 09-18
+  s'ouvrait à 08:00 (heure d'hiver) ou à 10:00 (heure d'été, et encore le lendemain).
 - **Échecs de l'IA à l'écran** : un tri, une actualité, une analyse, une campagne ou une idée qui échoue s'affiche en
   erreur, sans coche verte, et un résultat partiel dit ce qui a réussi et ce qui a échoué. Le texte du fournisseur
   d'IA est remplacé partout (écran, API, CLI, journal) par une phrase fixe, qui dit la cause quand elle est reconnue
