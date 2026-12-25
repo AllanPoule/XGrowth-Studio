@@ -1485,6 +1485,10 @@ func (s *Studio) TriagePending(ctx context.Context, account string, onlyAuto, dr
 // ---------------------------------------------------------------- statistiques
 
 const (
+	// metricsMaxAge : âge d'une mesure à partir duquel le planificateur la relève.
+	metricsMaxAge = 6 * time.Hour
+	// metricsRetryGap : attente du planificateur après une panne de lecture.
+	metricsRetryGap = time.Hour
 	// metricsWindow : au-delà, un post n'est plus relevé… sauf rattrapage.
 	metricsWindow = 14 * 24 * time.Hour
 	// metricsCatchUpMax : tentatives de rattrapage par post (réussies ou non).
@@ -1500,10 +1504,22 @@ func hasLateMetrics(p *Post) bool {
 	return p.Metrics != nil && p.PublishedAt != nil && !p.Metrics.UpdatedAt.Before(p.PublishedAt.Add(perfMinAge))
 }
 
+// metricsRetryDelay : attente du planificateur avant de redemander un post dont
+// la lecture a échoué. Un post introuvable, ou remplacé par un autre dans la
+// réponse, a peu de chances de revenir : délai normal. Le reste est une panne.
+func metricsRetryDelay(err error) time.Duration {
+	if errors.Is(err, errTweetNotFound) || errors.Is(err, errTweetOther) {
+		return metricsMaxAge
+	}
+	return metricsRetryGap
+}
+
 // RefreshMetrics relève les statistiques des posts publiés depuis 14 jours. Un
 // post plus ancien qui n'a jamais reçu de mesure tardive est relevé une
 // dernière fois (rattrapage), au plus metricsCatchUpMax fois. Un post
-// introuvable garde sa dernière mesure et est compté à part, sans erreur.
+// introuvable garde sa dernière mesure et est compté à part, sans erreur. Après
+// un échec, le planificateur attend (MetricsRetryAt) ; maxAge à 0 (« Rafraîchir »)
+// redemande tout de suite.
 func (s *Studio) RefreshMetrics(ctx context.Context, maxAge time.Duration) (updated, notFound int, lastErr error) {
 	d := s.store.Snapshot()
 	for _, p := range d.Posts {
@@ -1528,7 +1544,7 @@ func (s *Studio) RefreshMetrics(ctx context.Context, maxAge time.Duration) (upda
 		if p.Metrics != nil && s.now().Sub(p.Metrics.UpdatedAt) < maxAge {
 			continue
 		}
-		if s.now().Sub(p.MetricsMissingAt) < maxAge {
+		if maxAge > 0 && s.now().Before(p.MetricsRetryAt) {
 			continue
 		}
 		a := d.Account(p.Account)
@@ -1556,19 +1572,21 @@ func (s *Studio) RefreshMetrics(ctx context.Context, maxAge time.Duration) (upda
 			})
 		}
 		t, err := be.Tweet(ctx, p.TweetID)
-		if errors.Is(err, errTweetNotFound) {
-			id := p.ID
-			_ = s.store.Update(func(d *Data) error {
-				if x := d.Post(id); x != nil {
-					x.MetricsMissingAt = s.now().UTC()
-				}
-				return nil
-			})
-			notFound++
-			continue
-		}
 		if err != nil {
-			lastErr = err
+			if ctx.Err() == nil { // un arrêt du studio ne dit rien du post
+				id, retryAt := p.ID, s.now().Add(metricsRetryDelay(err)).UTC()
+				_ = s.store.Update(func(d *Data) error {
+					if x := d.Post(id); x != nil {
+						x.MetricsRetryAt = retryAt
+					}
+					return nil
+				})
+			}
+			if errors.Is(err, errTweetNotFound) {
+				notFound++
+			} else {
+				lastErr = err
+			}
 			continue
 		}
 		m := &Metrics{ViewsKnown: t.Metrics.ViewsKnown || t.Metrics.Views > 0, Likes: t.Metrics.Likes, Retweets: t.Metrics.Retweets, Replies: t.Metrics.Replies,
@@ -1581,6 +1599,7 @@ func (s *Studio) RefreshMetrics(ctx context.Context, maxAge time.Duration) (upda
 		_ = s.store.Update(func(d *Data) error {
 			if x := d.Post(id); x != nil {
 				x.Metrics = m
+				x.MetricsRetryAt = time.Time{}
 			}
 			return nil
 		})
@@ -1666,7 +1685,7 @@ func (s *Studio) TickAI(ctx context.Context) map[string]any {
 	if r := s.DraftNews(ctx); len(r) > 0 {
 		out["news"] = r
 	}
-	if n, _, _ := s.RefreshMetrics(ctx, 6*time.Hour); n > 0 {
+	if n, _, _ := s.RefreshMetrics(ctx, metricsMaxAge); n > 0 {
 		out["metrics"] = n
 	}
 	if n, _ := s.RecordFollowers(ctx); n > 0 {

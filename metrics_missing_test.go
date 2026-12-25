@@ -96,8 +96,8 @@ func TestMetricsOutageIsStillAnError(t *testing.T) {
 	if code != 400 || m["ok"] != false || !strings.Contains(fmt.Sprint(m["error"]), "HTTP 503") {
 		t.Fatalf("statut %d, réponse %v", code, m)
 	}
-	if p := e.st.store.Snapshot().Post("10"); p.Metrics.Likes != 9 || !p.MetricsMissingAt.IsZero() {
-		t.Fatalf("une panne ne dit rien du post : %+v", p)
+	if p := e.st.store.Snapshot().Post("10"); p.Metrics.Likes != 9 || !p.MetricsRetryAt.Equal(e.now.Add(time.Hour)) {
+		t.Fatalf("mesure gardée et nouvel essai dans 1 h attendus : %+v", p)
 	}
 }
 
@@ -129,7 +129,11 @@ func TestAnswerWithoutPostIsAnErrorUnlessXSaysNotFound(t *testing.T) {
 			addPublished(t, e, "10", 48*time.Hour, &Metrics{Likes: 9, UpdatedAt: before}, nil)
 			code, m := call(t, &http.Client{}, "POST", srv.URL+"/api/metrics", `{}`)
 			p := e.st.store.Snapshot().Post("10")
-			if p.Metrics.Likes != 9 || !p.Metrics.UpdatedAt.Equal(before) || p.MetricsMissingAt.IsZero() == c.notFound {
+			wait := time.Hour
+			if c.notFound {
+				wait = 6 * time.Hour
+			}
+			if p.Metrics.Likes != 9 || !p.Metrics.UpdatedAt.Equal(before) || !p.MetricsRetryAt.Equal(e.now.Add(wait)) {
 				t.Errorf("post modifié à tort : %+v, mesure %+v", p, p.Metrics)
 			}
 			if c.notFound {
@@ -217,6 +221,119 @@ func TestDeletedPostIsNotAskedAtEveryPass(t *testing.T) {
 	pass(0, 1)
 	pass(time.Minute, 1)
 	pass(6*time.Hour, 2)
+}
+
+// everyMinute joue les passages du planificateur, un par minute.
+func everyMinute(e *env, d time.Duration) {
+	for end := e.now.Add(d); e.now.Before(end); e.now = e.now.Add(time.Minute) {
+		_, _, _ = e.st.RefreshMetrics(context.Background(), metricsMaxAge)
+	}
+}
+
+// Un jour de passages chaque minute : l'échec d'un post espace ses relevés,
+// sans retenir l'autre post du compte.
+func TestFailedPostIsNotAskedEveryMinute(t *testing.T) {
+	for _, c := range []struct {
+		name, body string
+		down       bool
+		min, max   int
+	}{
+		{"autre post", `{"data":{"id":"7799","text":"un autre post","public_metrics":{"like_count":5000}}}`, false, 4, 4},
+		{"réponse vide", `{}`, false, 24, 25},
+		{"panne", "", true, 24, 25},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			e := newEnv(t)
+			x := newLocalXAPI(t, e)
+			x.body, x.down = c.body, c.down
+			before := e.now.Add(-24 * time.Hour)
+			addPublished(t, e, "10", 48*time.Hour, &Metrics{Likes: 9, UpdatedAt: before}, nil)
+			everyMinute(e, 24*time.Hour)
+			if n := x.calls["7710"]; n < c.min || n > c.max {
+				t.Errorf("%d appels en 24 h, attendu %d à %d", n, c.min, c.max)
+			}
+			if m := e.st.store.Snapshot().Post("10").Metrics; m.Likes != 9 || !m.UpdatedAt.Equal(before) {
+				t.Errorf("mesure modifiée : %+v", m)
+			}
+		})
+	}
+}
+
+func TestFailedPostDoesNotDelayTheOthers(t *testing.T) {
+	e := newEnv(t)
+	x := newLocalXAPI(t, e)
+	x.down = true
+	addPublished(t, e, "10", 48*time.Hour, nil, nil)
+	everyMinute(e, time.Minute)
+	x.down = false
+	addPublished(t, e, "11", 48*time.Hour, nil, nil)
+	everyMinute(e, time.Minute)
+	if x.calls["7710"] != 1 || x.calls["7711"] != 1 {
+		t.Fatalf("appels : %v", x.calls)
+	}
+	if d := e.st.store.Snapshot(); d.Post("10").Metrics != nil || d.Post("11").Metrics == nil {
+		t.Fatal("seul le second post devait être relevé")
+	}
+}
+
+func TestMetricsComeBackWithinAnHourAfterAnOutage(t *testing.T) {
+	e := newEnv(t)
+	x := newLocalXAPI(t, e)
+	x.down = true
+	addPublished(t, e, "10", 48*time.Hour, &Metrics{Likes: 9, UpdatedAt: e.now.Add(-24 * time.Hour)}, nil)
+	everyMinute(e, 2*time.Hour)
+	if n := x.calls["7710"]; n != 2 {
+		t.Fatalf("%d appels pendant la panne, attendu 2", n)
+	}
+	x.down = false
+	back := e.now
+	everyMinute(e, time.Hour+time.Minute)
+	p := e.st.store.Snapshot().Post("10")
+	if p.Metrics.Likes != 7 || p.Metrics.UpdatedAt.Before(back) || p.Metrics.UpdatedAt.After(back.Add(time.Hour)) {
+		t.Fatalf("mesure non relevée dans l'heure : %+v", p.Metrics)
+	}
+	if !p.MetricsRetryAt.IsZero() {
+		t.Fatalf("attente non effacée : %v", p.MetricsRetryAt)
+	}
+}
+
+func TestRefreshIgnoresTheWaitAndSuccessClearsIt(t *testing.T) {
+	srv, e := tuningServer(t)
+	x := newLocalXAPI(t, e)
+	x.deleted["7710"] = true
+	addPublished(t, e, "10", 48*time.Hour, &Metrics{Likes: 9, UpdatedAt: e.now.Add(-24 * time.Hour)}, nil)
+	everyMinute(e, 2*time.Minute)
+	if n := x.calls["7710"]; n != 1 {
+		t.Fatalf("%d appels avant « Rafraîchir », attendu 1", n)
+	}
+	x.deleted["7710"] = false
+	code, m := call(t, &http.Client{}, "POST", srv.URL+"/api/metrics", `{}`)
+	p := e.st.store.Snapshot().Post("10")
+	if code != 200 || x.calls["7710"] != 2 || p.Metrics.Likes != 7 || !p.MetricsRetryAt.IsZero() {
+		t.Fatalf("statut %d, réponse %v, %d appels, post %+v", code, m, x.calls["7710"], p)
+	}
+}
+
+// Un arrêt pendant la lecture n'est pas un échec du post : il est redemandé au
+// premier passage après le redémarrage.
+func TestStoppedStudioDoesNotDelayMetrics(t *testing.T) {
+	e := newEnv(t)
+	x := newLocalXAPI(t, e)
+	addPublished(t, e, "10", 48*time.Hour, nil, nil)
+	ctx, cancel := context.WithCancel(context.Background())
+	real := e.st.backendFor
+	e.st.backendFor = func(a *Account) (XBackend, error) { cancel(); return real(a) }
+	if n, _, err := e.st.RefreshMetrics(ctx, metricsMaxAge); n != 0 || !errors.Is(err, context.Canceled) {
+		t.Fatalf("n=%d err=%v", n, err)
+	}
+	if p := e.st.store.Snapshot().Post("10"); !p.MetricsRetryAt.IsZero() {
+		t.Fatalf("arrêt compté comme un échec : %v", p.MetricsRetryAt)
+	}
+	e.st.backendFor = real
+	everyMinute(e, time.Minute)
+	if x.calls["7710"] != 1 || e.st.store.Snapshot().Post("10").Metrics == nil {
+		t.Fatalf("post non relevé au redémarrage : %v", x.calls)
+	}
 }
 
 func TestAddDeletedPostCreatesNoItem(t *testing.T) {

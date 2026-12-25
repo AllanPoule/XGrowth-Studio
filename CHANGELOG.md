@@ -35,6 +35,9 @@ dernière version.
   d'usage, est une erreur.
 - **Mesures d'un autre post** : si X ou AgentX répond avec un autre post que celui demandé, rien n'est enregistré et une
   erreur le dit.
+- **Relevé des mesures après un échec** : le relevé automatique attend 1 h avant de redemander un post après une panne,
+  une limite ou une réponse vide, et 6 h si X ou AgentX répond avec un autre post. Pendant une panne, il le redemandait
+  chaque minute. « Rafraîchir » redemande toujours tout de suite.
 - **Compte en simulation** : les mesures de ses vrais posts déjà publiés et leurs dates ne bougent plus. Elles passaient
   à 0.
 - **Campagnes, changement d'heure** : la fenêtre des réponses suit l'heure affichée. Ce jour-là, une fenêtre 09-18
