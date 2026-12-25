@@ -99,6 +99,10 @@ type XBackend interface {
 	Tweet(ctx context.Context, id string) (*Tweet, error)
 }
 
+// errTweetNotFound : X a répondu, mais sans le post demandé. Ce n'est pas une
+// panne, et l'absence de post ne vaut jamais des mesures à zéro.
+var errTweetNotFound = ownError{errors.New("post introuvable sur X : supprimé, privé ou inaccessible")}
+
 const defaultXAPITokenEnv = "X_USER_TOKEN"
 
 // xapiTokenEnvRe restreint les variables d'environnement lisibles par le
@@ -392,7 +396,17 @@ func (b *agentxBackend) Tweet(ctx context.Context, id string) (*Tweet, error) {
 	}
 	var t Tweet
 	if err := b.run(ctx, &t, "tweet", id); err != nil {
+		// not_found est un code documenté d'agentx. Pour « tweet », il n'est rendu
+		// que si la dernière source essayée répond que le post n'existe pas ;
+		// un refus ou une panne de cette source a un autre code.
+		var ax *agentxError
+		if errors.As(err, &ax) && ax.code == "not_found" {
+			return nil, errTweetNotFound
+		}
 		return nil, err
+	}
+	if t.ID == "" {
+		return nil, errTweetNotFound
 	}
 	return &t, nil
 }
@@ -603,6 +617,10 @@ func (b *xapiBackend) Tweet(ctx context.Context, id string) (*Tweet, error) {
 	}
 	if err := b.do(ctx, "GET", "/tweets/"+url.PathEscape(id)+"?tweet.fields=created_at,public_metrics,author_id", nil, &out); err != nil {
 		return nil, err
+	}
+	// post supprimé : X répond 200 avec « errors » et sans « data »
+	if out.Data.ID == "" {
+		return nil, errTweetNotFound
 	}
 	t := out.Data.toTweet([2]string{})
 	return &t, nil

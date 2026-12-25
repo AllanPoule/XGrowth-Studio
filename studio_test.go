@@ -509,7 +509,7 @@ func TestMetricsEngagementRate(t *testing.T) {
 	p := e.draft(t, "mesuré")
 	_, _ = e.st.Validate(p.ID, "Allan", nil, true)
 	e.st.PublishDue(context.Background())
-	n, err := e.st.RefreshMetrics(context.Background(), 0)
+	n, _, err := e.st.RefreshMetrics(context.Background(), 0)
 	if err != nil || n != 1 {
 		t.Fatalf("n=%d err=%v", n, err)
 	}

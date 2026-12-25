@@ -514,8 +514,8 @@ func main() {
 		emit(map[string]any{"configured": st.liCfg().configured(), "accounts": st.linkedinStates(store.Snapshot())})
 
 	case "metrics":
-		n, err := st.RefreshMetrics(ctx, 0)
-		res := map[string]any{"updated": n}
+		n, missing, err := st.RefreshMetrics(ctx, 0)
+		res := map[string]any{"updated": n, "notFound": missing}
 		if err != nil {
 			res["lastError"] = err.Error()
 		}

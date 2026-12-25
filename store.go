@@ -173,6 +173,9 @@ type Post struct {
 	MetricsCatchUps int `json:"metricsCatchUps,omitempty"`
 	// MetricsCatchUpAt : date de la dernière tentative de rattrapage (espacement).
 	MetricsCatchUpAt time.Time `json:"metricsCatchUpAt,omitempty"`
+	// MetricsMissingAt : dernier relevé où X n'avait plus ce post. Sans mesure
+	// nouvelle, cette date espace les relevés suivants.
+	MetricsMissingAt time.Time `json:"metricsMissingAt,omitzero"`
 
 	// LinkedIn : contrôle anti-tics d'IA, obligatoire avant la validation. Il
 	// porte sur le texte courant (empreinte) et tombe à la moindre modification.

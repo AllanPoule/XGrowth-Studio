@@ -447,8 +447,8 @@ func buildHandler(st *Studio, opt ServeOptions) http.Handler {
 		return st.PublishDue(r.Context()), nil
 	})
 	post("/api/metrics", func(r *http.Request, b map[string]any) (any, error) {
-		n, err := st.RefreshMetrics(r.Context(), 0)
-		return map[string]any{"updated": n}, err
+		n, missing, err := st.RefreshMetrics(r.Context(), 0)
+		return map[string]any{"updated": n, "notFound": missing}, err
 	})
 
 	// ---- comptes et réglages

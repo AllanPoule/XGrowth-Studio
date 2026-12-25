@@ -1502,11 +1502,10 @@ func hasLateMetrics(p *Post) bool {
 
 // RefreshMetrics relève les statistiques des posts publiés depuis 14 jours. Un
 // post plus ancien qui n'a jamais reçu de mesure tardive est relevé une
-// dernière fois (rattrapage), au plus metricsCatchUpMax fois.
-func (s *Studio) RefreshMetrics(ctx context.Context, maxAge time.Duration) (int, error) {
+// dernière fois (rattrapage), au plus metricsCatchUpMax fois. Un post
+// introuvable garde sa dernière mesure et est compté à part, sans erreur.
+func (s *Studio) RefreshMetrics(ctx context.Context, maxAge time.Duration) (updated, notFound int, lastErr error) {
 	d := s.store.Snapshot()
-	updated := 0
-	var lastErr error
 	for _, p := range d.Posts {
 		if p.Status != StatusPublished || p.TweetID == "" || strings.HasPrefix(p.TweetID, "dry-") || p.PublishedAt == nil {
 			continue
@@ -1527,6 +1526,9 @@ func (s *Studio) RefreshMetrics(ctx context.Context, maxAge time.Duration) (int,
 			catchUp = true
 		}
 		if p.Metrics != nil && s.now().Sub(p.Metrics.UpdatedAt) < maxAge {
+			continue
+		}
+		if s.now().Sub(p.MetricsMissingAt) < maxAge {
 			continue
 		}
 		a := d.Account(p.Account)
@@ -1551,6 +1553,17 @@ func (s *Studio) RefreshMetrics(ctx context.Context, maxAge time.Duration) (int,
 			})
 		}
 		t, err := be.Tweet(ctx, p.TweetID)
+		if errors.Is(err, errTweetNotFound) {
+			id := p.ID
+			_ = s.store.Update(func(d *Data) error {
+				if x := d.Post(id); x != nil {
+					x.MetricsMissingAt = s.now().UTC()
+				}
+				return nil
+			})
+			notFound++
+			continue
+		}
 		if err != nil {
 			lastErr = err
 			continue
@@ -1570,7 +1583,7 @@ func (s *Studio) RefreshMetrics(ctx context.Context, maxAge time.Duration) (int,
 		})
 		updated++
 	}
-	return updated, lastErr
+	return updated, notFound, lastErr
 }
 
 // Tick est un passage complet (publication puis traitements IA), pour la
@@ -1650,7 +1663,7 @@ func (s *Studio) TickAI(ctx context.Context) map[string]any {
 	if r := s.DraftNews(ctx); len(r) > 0 {
 		out["news"] = r
 	}
-	if n, _ := s.RefreshMetrics(ctx, 6*time.Hour); n > 0 {
+	if n, _, _ := s.RefreshMetrics(ctx, 6*time.Hour); n > 0 {
 		out["metrics"] = n
 	}
 	if n, _ := s.RecordFollowers(ctx); n > 0 {

@@ -27,6 +27,11 @@ dernière version.
   clair et en sombre (`node scripts/contrast.js`).
 
 ### Fiabilité
+- **Post supprimé sur X** : il garde sa dernière mesure et sa date, au lieu de passer à 0 avec l'API officielle. S'il n'a
+  jamais été mesuré, il reste « pas encore relevé ». « Rafraîchir » ne se met plus en échec pour lui, aussi avec AgentX :
+  `POST /api/metrics` et `xgrowth metrics` le comptent dans `notFound`, et une vraie panne reste une erreur. Le relevé
+  automatique ne le redemande que toutes les 6 h. L'ajouter à la main par son lien donne un message clair, sans créer de
+  contenu vide.
 - **Échecs de l'IA à l'écran** : un tri, une actualité, une analyse, une campagne ou une idée qui échoue s'affiche en
   erreur, sans coche verte, et un résultat partiel dit ce qui a réussi et ce qui a échoué. Le texte du fournisseur
   d'IA est remplacé partout (écran, API, CLI, journal) par une phrase fixe, qui dit la cause quand elle est reconnue
