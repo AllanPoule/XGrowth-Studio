@@ -31,10 +31,16 @@ dernière version.
   jamais été mesuré, il reste « pas encore relevé ». « Rafraîchir » ne se met plus en échec pour lui, aussi avec AgentX :
   `POST /api/metrics` et `xgrowth metrics` le comptent dans `notFound`, et une vraie panne reste une erreur. Le relevé
   automatique ne le redemande que toutes les 6 h. L'ajouter à la main par son lien donne un message clair, sans créer de
-  contenu vide.
+  contenu vide. Seule une réponse où X dit le post introuvable ou non autorisé compte : une réponse vide, ou une limite
+  d'usage, est une erreur.
+- **Mesures d'un autre post** : si X ou AgentX répond avec un autre post que celui demandé, rien n'est enregistré et une
+  erreur le dit.
+- **Compte en simulation** : les mesures de ses vrais posts déjà publiés et leurs dates ne bougent plus. Elles passaient
+  à 0.
 - **Campagnes, changement d'heure** : la fenêtre des réponses suit l'heure affichée. Ce jour-là, une fenêtre 09-18
   s'ouvrait à 08:00 (heure d'hiver) ou à 10:00 (heure d'été, et encore le lendemain).
-- **Actualiser sans compte suivi** : l'écran affiche « Aucune cible suivie » au lieu d'une erreur technique.
+- **Actualiser sans compte suivi** : l'écran affiche « Aucune cible suivie » au lieu d'une erreur technique, et
+  `xgrowth fetch` rend une liste vide au lieu de `null`.
 - **Détection des IA** : une CLI dont un sous-processus garde la sortie ouverte ne retient plus la détection, ni l'écran
   principal, au-delà du délai prévu (10 s, plus 1 s pour fermer la sortie).
 - **Échecs de l'IA à l'écran** : un tri, une actualité, une analyse, une campagne ou une idée qui échoue s'affiche en

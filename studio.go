@@ -1540,6 +1540,9 @@ func (s *Studio) RefreshMetrics(ctx context.Context, maxAge time.Duration) (upda
 			lastErr = err
 			continue
 		}
+		if be.Name() == "dryrun" {
+			continue // simulation : aucune mesure réelle, celles d'avant restent
+		}
 		if catchUp {
 			// la tentative est comptée avant l'appel : un échec ne relance pas
 			// le rattrapage à chaque passage.

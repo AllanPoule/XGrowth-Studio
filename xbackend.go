@@ -99,9 +99,26 @@ type XBackend interface {
 	Tweet(ctx context.Context, id string) (*Tweet, error)
 }
 
-// errTweetNotFound : X a répondu, mais sans le post demandé. Ce n'est pas une
-// panne, et l'absence de post ne vaut jamais des mesures à zéro.
+// errTweetNotFound : X dit que le post n'existe pas ou n'est pas lisible. Ce
+// n'est pas une panne, et l'absence de post ne vaut jamais des mesures à zéro.
 var errTweetNotFound = ownError{errors.New("post introuvable sur X : supprimé, privé ou inaccessible")}
+
+// Réponse reçue sans le post demandé, et sans que X le dise introuvable.
+var (
+	errTweetMissing = ownError{errors.New("lecture sur X impossible : la réponse ne contient pas de post, réessayez plus tard")}
+	errTweetOther   = ownError{errors.New("lecture sur X impossible : la réponse concerne un autre post, réessayez plus tard")}
+)
+
+// checkTweetID refuse une réponse vide ou qui porte un autre post que id.
+func checkTweetID(got, id string) error {
+	switch got {
+	case id:
+		return nil
+	case "":
+		return errTweetMissing
+	}
+	return errTweetOther
+}
 
 const defaultXAPITokenEnv = "X_USER_TOKEN"
 
@@ -405,8 +422,8 @@ func (b *agentxBackend) Tweet(ctx context.Context, id string) (*Tweet, error) {
 		}
 		return nil, err
 	}
-	if t.ID == "" {
-		return nil, errTweetNotFound
+	if err := checkTweetID(t.ID, id); err != nil {
+		return nil, err
 	}
 	return &t, nil
 }
@@ -613,14 +630,26 @@ func (b *xapiBackend) Bookmarks(ctx context.Context, n int) ([]Tweet, error) {
 
 func (b *xapiBackend) Tweet(ctx context.Context, id string) (*Tweet, error) {
 	var out struct {
-		Data xapiTweet `json:"data"`
+		Data   xapiTweet `json:"data"`
+		Errors []struct {
+			Type string `json:"type"`
+		} `json:"errors"`
 	}
 	if err := b.do(ctx, "GET", "/tweets/"+url.PathEscape(id)+"?tweet.fields=created_at,public_metrics,author_id", nil, &out); err != nil {
 		return nil, err
 	}
-	// post supprimé : X répond 200 avec « errors » et sans « data »
+	// sans post, X répond 200 avec « errors » : seuls ces deux types parlent du
+	// post lui-même, les autres (limite d'usage, coupure) sont des pannes.
 	if out.Data.ID == "" {
-		return nil, errTweetNotFound
+		for _, e := range out.Errors {
+			switch e.Type[strings.LastIndex(e.Type, "/")+1:] {
+			case "resource-not-found", "not-authorized-for-resource":
+				return nil, errTweetNotFound
+			}
+		}
+	}
+	if err := checkTweetID(out.Data.ID, id); err != nil {
+		return nil, err
 	}
 	t := out.Data.toTweet([2]string{})
 	return &t, nil
