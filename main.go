@@ -234,7 +234,7 @@ func main() {
 		emit(st.PollSources(ctx, a.str("account"), true))
 
 	case "fetch":
-		emit(st.PollWatch(ctx, a.str("account"), true))
+		emit(orEmpty(st.PollWatch(ctx, a.str("account"), true)))
 
 	case "bookmarks":
 		r, err := st.ImportBookmarks(ctx, need(a, 0, "bookmarks <compte> [-n 20]"), a.integer("count", 20))
@@ -514,8 +514,8 @@ func main() {
 		emit(map[string]any{"configured": st.liCfg().configured(), "accounts": st.linkedinStates(store.Snapshot())})
 
 	case "metrics":
-		n, err := st.RefreshMetrics(ctx, 0)
-		res := map[string]any{"updated": n}
+		n, missing, err := st.RefreshMetrics(ctx, 0)
+		res := map[string]any{"updated": n, "notFound": missing}
 		if err != nil {
 			res["lastError"] = err.Error()
 		}

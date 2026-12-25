@@ -231,13 +231,13 @@ func TestXAPIBookmarksSansIdentifiant(t *testing.T) {
 
 func TestXAPITweet(t *testing.T) {
 	b, seen := xapiServe(t, func(*http.Request) (int, string) {
-		return 200, `{"data":{"id":"12","text":"salut","public_metrics":{"like_count":7,"impression_count":0}}}`
+		return 200, `{"data":{"id":"12/../x","text":"salut","public_metrics":{"like_count":7,"impression_count":0}}}`
 	})
 	tw, err := b.Tweet(context.Background(), "12/../x")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if tw.ID != "12" || tw.Text != "salut" || tw.Metrics.Likes != 7 || !tw.Metrics.ViewsKnown || tw.Metrics.Views != 0 {
+	if tw.ID != "12/../x" || tw.Text != "salut" || tw.Metrics.Likes != 7 || !tw.Metrics.ViewsKnown || tw.Metrics.Views != 0 {
 		t.Fatalf("tweet : %+v", tw)
 	}
 	if p := (*seen)[0].URL.EscapedPath(); p != "/2/tweets/12%2F..%2Fx" {
