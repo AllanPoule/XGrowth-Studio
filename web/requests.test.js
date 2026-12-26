@@ -283,6 +283,16 @@ for (const [act, how] of [["now", "coupée"], ["validate", 504]]) {
   });
 }
 
+test("deux posts validés avec le même corps, le premier sans réponse : deux identifiants", async () => {
+  const s = open("queue", { posts: [draft(), draft({ id: "p2" })], routes: Object.fromEntries(["p1", "p2"].map(id =>
+    [`/api/posts/${id}/validate`, (b, p) => Object.assign(p, { status: "scheduled", scheduledAt: later })])) });
+  s.lost.push("coupée");
+  for (const id of ["p1", "p2"]) await s.click(`[data-act="validate"][data-id="${id}"]`);
+  assert.deepEqual(s.sent[0].body, s.sent[1].body);
+  assert.match(s.ids()[1], ID);
+  assert.notEqual(s.ids()[0], s.ids()[1]);
+});
+
 test("validation reçue, post déprogrammé : le clic suivant est une nouvelle demande et valide de nouveau", async () => {
   const s = validating({});
   await s.click('[data-act="validate"]');
