@@ -81,6 +81,28 @@ func TestNewsLostDraftsAreDraftedAgain(t *testing.T) {
 	}
 }
 
+// data.json retombe en panne juste après l'essai d'écriture : la note n'est ni
+// jugée ni retirée tant que des changements ne sont qu'en mémoire.
+func TestNewsMarkNotSettledWhileDataIsUnsaved(t *testing.T) {
+	e := newEnv(t)
+	e.st.logf = func(string, ...any) {}
+	e.st.oweNews(newsMark{account: "main", drafts: []string{"p1"}})
+	restore := breakSave(t, e.st.store.path)
+	if setPrompt(e.st.store, "en mémoire") == nil {
+		t.Fatal("prérequis : l'écriture aurait dû échouer")
+	}
+	if _, ok := e.st.settleNews("main"); ok || e.st.news.marks["main"][0].saved {
+		t.Fatal("note jugée alors que data.json attend une écriture")
+	}
+	restore()
+	if e.st.store.SaveFailing() {
+		t.Fatal("prérequis : l'écriture doit réussir")
+	}
+	if owed, ok := e.st.settleNews("main"); !ok || owed != 1 || !e.st.news.marks["main"][0].saved {
+		t.Fatalf("data.json écrit : %d note(s) due(s), jugée %v, attendu 1 et vrai", owed, ok)
+	}
+}
+
 // Des brouillons écrits puis supprimés ne font pas rappeler l'IA, qu'il en
 // reste ou non : le fil est noté comme traité.
 func TestNewsDraftsDeletedAfterSaveDoNotRecallAI(t *testing.T) {
@@ -133,6 +155,19 @@ func TestNewsDraftsDeletedAfterSaveDoNotRecallAI(t *testing.T) {
 		pendingPrompt(t, e.st.store, "perdue")
 		otherProcess(t, e, deleteDrafts(fakeDrafts))
 		restoreSources()
+		check(t, e, posts, calls, 0)
+	})
+	// une perte d'avant la rédaction ne concerne pas ces brouillons
+	t.Run("tous, après une perte plus ancienne", func(t *testing.T) {
+		e := newEnv(t)
+		restore := func() {}
+		posts, calls := newsOutage(t, e, func() { restore = breakSave(t, e.st.store.path) })
+		pendingPrompt(t, e.st.store, "perdue")
+		otherProcess(t, e, unrelatedChange)
+		e.st.DraftNews(t.Context())
+		restore()
+		saveNow(t, e)
+		otherProcess(t, e, deleteDrafts(fakeDrafts))
 		check(t, e, posts, calls, 0)
 	})
 	// brouillons écrits du premier coup : seule la note attendait
