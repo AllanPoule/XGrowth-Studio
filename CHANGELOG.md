@@ -68,6 +68,8 @@ dernière version.
   source. Ce que vous changez pendant le relevé est gardé, et une source retirée entre-temps n'ajoute plus de contenu. Si
   le studio s'arrête brutalement pendant un relevé, ses sources sont relues au démarrage suivant, sans doublon ; un arrêt
   normal enregistre ce qui a été lu.
+- **Vues d'un contenu de veille** : le studio retient si X a donné un nombre de vues (`viewsKnown`). Sans lui, 0 veut dire
+  « inconnu ». L'écran ne change pas encore. Les contenus déjà enregistrés se lisent comme avant.
 - **Copie des données plus rapide** : chaque lecture et chaque changement copie les données en mémoire champ par champ,
   au lieu de les écrire en JSON puis de les relire. Avec beaucoup de contenus, un passage du planificateur et
   l'affichage de l'écran demandent moins de calcul.

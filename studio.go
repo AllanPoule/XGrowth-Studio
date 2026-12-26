@@ -1177,7 +1177,7 @@ func itemFromTweet(account, source string, t Tweet, now time.Time) *Item {
 	return &Item{ID: newID("i"), Account: account, Source: source, TweetID: t.ID,
 		URL:    fmt.Sprintf("https://x.com/%s/status/%s", t.Author.ScreenName, t.ID),
 		Author: t.Author.ScreenName, Text: t.Text, Likes: t.Metrics.Likes, Views: t.Metrics.Views,
-		Status: ItemPending, FetchedAt: now.UTC()}
+		ViewsKnown: t.Metrics.ViewsKnown || t.Metrics.Views > 0, Status: ItemPending, FetchedAt: now.UTC()}
 }
 
 // addTweets ajoute à d les posts que le compte n'a pas encore, limit au plus,

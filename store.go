@@ -196,21 +196,24 @@ type Post struct {
 }
 
 type Item struct {
-	ID        string    `json:"id"`
-	Account   string    `json:"account"`
-	Source    string    `json:"source"` // watch:user:x | watch:search:q | bookmarks | manual
-	TweetID   string    `json:"tweetId"`
-	URL       string    `json:"url"`
-	Author    string    `json:"author"`
-	Text      string    `json:"text"`
-	Likes     int       `json:"likes"`
-	Views     int       `json:"views"`
-	Status    string    `json:"status"`
-	Score     float64   `json:"score"`
-	Reason    string    `json:"reason,omitempty"`
-	Angle     string    `json:"angle,omitempty"`
-	FetchedAt time.Time `json:"fetchedAt"`
-	PostedAt  time.Time `json:"postedAt,omitzero"` // date du contenu d'origine, quand la source la donne (Reddit)
+	ID      string `json:"id"`
+	Account string `json:"account"`
+	Source  string `json:"source"` // watch:user:x | watch:search:q | bookmarks | manual
+	TweetID string `json:"tweetId"`
+	URL     string `json:"url"`
+	Author  string `json:"author"`
+	Text    string `json:"text"`
+	Likes   int    `json:"likes"`
+	Views   int    `json:"views"`
+	// ViewsKnown : comme dans Metrics. Sans lui, Views == 0 veut dire
+	// « indisponible », ce qui est aussi le cas des contenus plus anciens.
+	ViewsKnown bool      `json:"viewsKnown,omitempty"`
+	Status     string    `json:"status"`
+	Score      float64   `json:"score"`
+	Reason     string    `json:"reason,omitempty"`
+	Angle      string    `json:"angle,omitempty"`
+	FetchedAt  time.Time `json:"fetchedAt"`
+	PostedAt   time.Time `json:"postedAt,omitzero"` // date du contenu d'origine, quand la source la donne (Reddit)
 	// Le tri par l'IA ne fait que suggérer : seul l'utilisateur change Status
 	// (sauf les brouillons automatiques, qui passent le contenu en « drafted »).
 	Suggestion string     `json:"suggestion,omitempty"` // keep | skip

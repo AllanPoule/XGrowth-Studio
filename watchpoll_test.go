@@ -6,6 +6,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -273,5 +274,45 @@ func TestPollWatchCrashReadsSourcesAgain(t *testing.T) {
 	e.st.PollWatch(context.Background(), "", false)
 	if ids := itemIDs(onDisk(t, e)); len(*reads) != 4 || !slices.Equal(ids, []string{"t-s0", "t-s1", "t-s2", "t-s3"}) {
 		t.Fatalf("après le redémarrage : %d lectures, contenus %v", len(*reads), ids)
+	}
+}
+
+// Un contenu de veille garde la différence entre « zéro vue » et « vues
+// inconnues », jusque dans data.json, et un ancien contenu se lit sans erreur.
+func TestWatchItemKeepsUnknownViews(t *testing.T) {
+	ctx := context.Background()
+	e, _ := watchEnv(t, 0, nil)
+	e.st.backendFor = func(*Account) (XBackend, error) { return e.x, nil }
+	want := map[string]bool{"absentes": false, "nulles": false, "zero": true, "mesurees": true}
+	for id, metrics := range map[string]string{"absentes": `{"likes":3}`, "nulles": `{"views":null}`, "zero": `{"views":0}`, "mesurees": `{"views":12}`} {
+		var x Tweet
+		if err := json.Unmarshal([]byte(`{"id":"`+id+`","text":"Texte","metrics":`+metrics+`}`), &x); err != nil {
+			t.Fatal(err)
+		}
+		e.x.feed = append(e.x.feed, x)
+	}
+	if _, err := e.st.AddWatch("main", "user", "src", 60); err != nil {
+		t.Fatal(err)
+	}
+	e.st.PollWatch(ctx, "", false)
+	d := onDisk(t, e)
+	if len(d.Items) != len(want) {
+		t.Fatalf("contenus : %v", itemIDs(d))
+	}
+	for _, it := range d.Items {
+		if it.ViewsKnown != want[it.TweetID] {
+			t.Errorf("%s : viewsKnown %v, attendu %v", it.TweetID, it.ViewsKnown, want[it.TweetID])
+		}
+		b, err := json.Marshal(it)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(b), "viewsKnown") != want[it.TweetID] {
+			t.Errorf("%s : champ facultatif mal écrit : %s", it.TweetID, b)
+		}
+	}
+	var old Item
+	if err := json.Unmarshal([]byte(`{"id":"i_1","account":"main","views":0,"status":"pending"}`), &old); err != nil || old.ViewsKnown {
+		t.Errorf("ancien contenu : %+v, erreur %v", old, err)
 	}
 }
