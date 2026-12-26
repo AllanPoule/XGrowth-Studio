@@ -89,7 +89,8 @@ function unnamedControls(src) {
     const hasFor = idM && src.includes(`for="${idM[1]}"`);
     const prevLabelL = /<label\b[^>]*class="[^"]*\bl\b[^"]*"[^>]*>[\s\S]*?<\/label>\s*$/.test(before);
     const nestedLabel = /<label\b[^>]*>(?:(?!<\/label>)[\s\S])*$/.test(before);
-    if (!hasAria && !hasFor && !prevLabelL && !nestedLabel) {
+    const wrappedField = /\bfield\([^,]+,\s*(?:"[^"]*"|'[^']*'|`[^`]*`),\s*`$/.test(before);
+    if (!hasAria && !hasFor && !prevLabelL && !nestedLabel && !wrappedField) {
       bad.push(src.slice(0, m.index).split("\n").length + " : <" + tag + " " + attrs.trim().slice(0, 60) + ">");
     }
   }
@@ -119,16 +120,18 @@ test("erreurs de champ : helper setFieldError/clearFieldError, 9 validations, tw
   const css = fs.readFileSync("web/app.css", "utf8");
   assert.match(s, /function setFieldError\(/);
   assert.match(s, /function clearFieldError\(/);
-  assert.match(s, /setAttribute\("aria-invalid",\s*"true"\)/);
-  assert.match(s, /setAttribute\("aria-describedby",/);
+  assert.match(s, /function markError\(/);
+  assert.match(s, /put\("aria-invalid",/);
+  assert.match(s, /put\("aria-describedby",/);
   assert.match(s, /setAttribute\("role",\s*"alert"\)/);
   assert.match(s, /for \(const ev of \["input", "change"\]\)/);
   const calls = s.match(/\bsetFieldError\(/g) || [];
   // 1 définition + au moins 9 appels dans les 9 gestionnaires de validation
   assert.ok(calls.length >= 10, `attendu >= 10 occurrences de setFieldError(, trouvé ${calls.length}`);
-  assert.match(s, /id="\$\{phErrId\}" class="tw-err"/);
-  assert.match(s, /id="\$\{postErrId\}" class="tw-err"/);
-  assert.match(s, /aria-invalid="true" aria-describedby="\$\{errIds\.join\(" "\)\}"/);
+  assert.match(s, /id="ph-\$\{esc\(p\.id\)\}"/);
+  assert.match(s, /id="perr-\$\{esc\(p\.id\)\}"/);
+  assert.match(s, /aria-invalid="true"/);
+  assert.match(s, /aria-describedby="\$\{esc\(desc\.join\(" "\)\)\}"/);
   assert.match(css, /\[aria-invalid="true"\]/);
   assert.match(css, /\.field-col\{/);
   assert.match(css, /\.field-lbl\{/);

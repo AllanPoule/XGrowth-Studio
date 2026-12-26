@@ -21,6 +21,11 @@ dernière version.
   sur iPhone zoome à la prise de focus. Le zoom manuel reste permis. Non essayé sur un iPhone réel. La liste « Type »
   (Accueil et Créer) n'élargit plus la page quand des types de post sont réglés.
 
+- **Retouche d'un post déjà planifié ou publié** : la carte montre le texte du serveur, celui qui part ou qui est parti.
+  La retouche non enregistrée est gardée et signalée, au lieu de prendre sa place.
+- **Aide LinkedIn puis nouvelle retouche** : enregistrer n'affiche plus un conflit alors que personne d'autre n'a touché
+  au brouillon. Un vrai changement fait ailleurs est toujours refusé.
+
 ### Règles apprises
 - **Plus d'acceptation d'office** : l'interrupteur « Appliquer d'office les règles proposées » et l'option
   `settings --rules-auto-accept` sont retirés. Toute règle proposée par l'IA attend que vous l'acceptiez. Un réglage
@@ -40,8 +45,23 @@ dernière version.
   « indisponible » au lieu de 0. La courbe compare le dernier post au précédent, sans annoncer de tendance.
 - **Contrastes** : bords des champs et des boutons, interrupteurs, courbes et zone de dépôt d'image à 3:1 au moins, en
   clair et en sombre (`node scripts/contrast.js`).
+- **Erreurs de saisie** : une saisie manquante s'écrit sous le champ, relié à son message, au lieu d'un message volant.
+  Elle part à la frappe et survit à la mise à jour automatique. Un repère « À COMPLÉTER » remplacé n'est plus signalé.
+- **Libellés visibles** : les champs qui n'avaient qu'un texte d'exemple ou un nom invisible ont un libellé au-dessus.
+  Sur téléphone, un champ passe à la ligne plutôt que d'être écrasé.
+- **Compteur de caractères** : « limite dépassée (+N) » en toutes lettres, relié au champ et annoncé au passage de la
+  limite, sur tous les écrans qui montrent un brouillon avec compteur.
+- **Annonces** : les erreurs interrompent le lecteur d'écran, les autres messages attendent. Le résultat d'une aide
+  LinkedIn ou d'un test de l'IA est annoncé. Une mise à jour automatique n'annonce ni statistiques ni sources.
+- **Zones qui défilent** : la semaine du Calendrier, les tableaux de Performances, les règles apprises et le journal ont
+  un nom, et le clavier ne s'y arrête que s'ils débordent. Dans Réglages, le tableau des règles défile dans son cadre.
+- **« Indisponible »** tient entier dans les cartes de Performances, et remplace 0 dans la Veille quand les vues d'un post
+  sont inconnues.
 
 ### Fiabilité
+- **Écrans plus rapides avec beaucoup de posts** : les formats de date et de nombre sont réutilisés, sans changer un seul
+  texte affiché.
+- **« Rafraîchir » les mesures** dit aussi combien de posts sont introuvables sur X.
 - **Post supprimé sur X** : il garde sa dernière mesure et sa date, au lieu de passer à 0 avec l'API officielle. S'il n'a
   jamais été mesuré, il reste « pas encore relevé ». « Rafraîchir » ne se met plus en échec pour lui, aussi avec AgentX :
   `POST /api/metrics` et `xgrowth metrics` le comptent dans `notFound`, et une vraie panne reste une erreur. Le relevé
