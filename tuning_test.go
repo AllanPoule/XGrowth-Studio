@@ -333,6 +333,51 @@ func TestSynthesisTurnsFeedbackIntoRules(t *testing.T) {
 	}
 }
 
+// Remet dans data.json l'ancien réglage d'acceptation d'office, retiré depuis,
+// comme sur une instance installée avant.
+func legacyRulesAutoAccept(t *testing.T, e *env) {
+	t.Helper()
+	path := e.st.store.path
+	before, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var data map[string]any
+	if err := json.Unmarshal(b, &data); err != nil {
+		t.Fatal(err)
+	}
+	data["settings"].(map[string]any)["rulesAutoAccept"] = true
+	if b, err = json.Marshal(data); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// date différente : le store relit le fichier
+	later := before.ModTime().Add(time.Second)
+	if err := os.Chtimes(path, later, later); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Ce que le planificateur tire de l'IA n'est jamais accepté d'office.
+func mustStayProposed(t *testing.T, e *env) {
+	t.Helper()
+	rules := e.st.store.Snapshot().RuleProposals
+	if len(rules) == 0 {
+		t.Fatal("aucune règle proposée : le test ne prouverait rien")
+	}
+	for _, r := range rules {
+		if r.Status != RuleProposed || r.DecidedAt != nil || r.ReviewAt != nil {
+			t.Errorf("règle %q : %s, attendue seulement proposée", r.Text, r.Status)
+		}
+	}
+}
+
 func TestWeeklySynthesisInTick(t *testing.T) {
 	e := newEnv(t)
 	add := func(n int) {
@@ -348,9 +393,11 @@ func TestWeeklySynthesisInTick(t *testing.T) {
 		t.Fatal("synthèse hebdomadaire désactivée par défaut")
 	}
 	e.tune(t, nil, func(s *Settings) { s.AutoSynthesis = true })
+	legacyRulesAutoAccept(t, e)
 	if _, ok := e.st.Tick(context.Background())["synthesis"]; !ok {
 		t.Fatal("synthèse attendue : activée, 3 retours en attente")
 	}
+	mustStayProposed(t, e)
 	add(3)
 	e.now = e.now.Add(6 * 24 * time.Hour)
 	if _, ok := e.st.Tick(context.Background())["synthesis"]; ok {

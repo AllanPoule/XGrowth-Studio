@@ -6,6 +6,21 @@ dernière version.
 
 ## Non publié
 
+### Mise à jour automatique
+- **Un brouillon non enregistré ne fige plus l'écran** : les compteurs et les autres posts continuent de se mettre à
+  jour, le texte saisi reste affiché et garde sa version d'origine. Rien n'est redessiné pendant la saisie ni pendant
+  une action, et une réponse partie avant une action (envoi d'image compris) est ignorée. Quand la mise à jour est
+  retenue, l'écran le dit.
+- **Aides LinkedIn** : le résultat des Accroches, du Humanizer, de l'Audit ou du Contrôle anti-tics reste affiché. La
+  mise à jour automatique attend que la proposition soit appliquée ou l'écran quitté, et l'écran le dit.
+- **Serveur injoignable** : un message en français remplace celui du navigateur, aussi pour l'envoi d'une image. Quand
+  une action reste sans réponse, elle a pu réussir : le message demande de vérifier le résultat avant de recommencer.
+  Après deux mises à jour en échec, l'écran dit que les données datent, puis retire la mention quand le serveur répond.
+  « Restaurer » ne jette plus le texte non enregistré quand la demande échoue.
+- **Champs sur mobile** : sous 900 px, les champs, listes et zones de texte sont en 16 px, taille sous laquelle Safari
+  sur iPhone zoome à la prise de focus. Le zoom manuel reste permis. Non essayé sur un iPhone réel. La liste « Type »
+  (Accueil et Créer) n'élargit plus la page quand des types de post sont réglés.
+
 ### Règles apprises
 - **Plus d'acceptation d'office** : l'interrupteur « Appliquer d'office les règles proposées » et l'option
   `settings --rules-auto-accept` sont retirés. Toute règle proposée par l'IA attend que vous l'acceptiez. Un réglage
