@@ -372,13 +372,18 @@ func (g *authGate) routes(mux *http.ServeMux, decode func(http.ResponseWriter, *
 	})
 }
 
+// unauthorized : la réponse sans session valide.
+func unauthorized(w http.ResponseWriter) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusUnauthorized)
+	_, _ = w.Write([]byte(`{"ok":false,"schema_version":"1","error":{"code":"unauthorized","message":"connexion requise"}}` + "\n"))
+}
+
 // wrap exige une session valide pour toute route /api/ hors /api/auth/.
 func (g *authGate) wrap(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(r.URL.Path, "/api/") && !strings.HasPrefix(r.URL.Path, "/api/auth/") && !g.authenticated(r) {
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusUnauthorized)
-			_, _ = w.Write([]byte(`{"ok":false,"schema_version":"1","error":{"code":"unauthorized","message":"connexion requise"}}` + "\n"))
+			unauthorized(w)
 			return
 		}
 		h.ServeHTTP(w, r)

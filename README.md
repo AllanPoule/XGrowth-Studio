@@ -396,6 +396,7 @@ Un agent (Claude Code ou autre) peut veiller, trier, rédiger et réécrire. **I
 ```
 main.go        CLI (enveloppe JSON)              server.go   API HTTP + studio web embarqué (web/)
 studio.go      brouillons, validation,           auth.go     mot de passe PBKDF2, sessions, code d'installation
+requests.go    demandes répétées : un seul traitement
                planification, publication,       providers.go Claude Code / Codex / Gemini CLI / API
                veille, tri, statistiques         ai.go       prompts et schémas JSON
 xbackend.go    agentx, API X officielle, simulation
