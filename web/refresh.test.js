@@ -17,7 +17,7 @@ function open(posts = [draft("p1", "texte un"), draft("p2", "texte deux")]) {
   const server = { state: state(posts), onState: null };
   const app = loadStudio({
     hash: "#/queue",
-    names: ["edits", "editBases", "pushEdit", "render", "run", "api", "actions", "store", "location", "window"],
+    names: ["edits", "editBases", "pushEdit", "render", "run", "api", "actions", "store", "location", "window", "dropMedia"],
     api: url => {
       if (url === "/api/reddit") return server.reddit || {};
       if (url === "/api/sources") return {};
@@ -40,9 +40,96 @@ function open(posts = [draft("p1", "texte un"), draft("p2", "texte deux")]) {
   const stateCalls = () => app.calls.filter(c => c.url === "/api/state").length;
   const note = () => $("#sync-note").textContent;
   const go = route => { app.location.hash = "#/" + route; app.render(); };
-  return { ...app, server, $, area, type, blur, tick, stateCalls, note, go };
+  // comme un clic sur un lien du menu : l'adresse change, puis l'écouteur de app.js
+  const navigate = route => { app.location.hash = "#/" + route; for (const { t, f } of app.windowListeners) if (t === "hashchange") f(); };
+  return { ...app, server, $, area, type, blur, tick, stateCalls, note, go, navigate };
 }
 const deferred = () => { let resolve; const promise = new Promise(r => { resolve = r; }); return { promise, resolve }; };
+
+const AID = "Mise à jour en pause : le résultat d'une aide LinkedIn est affiché.";
+const liState = (text, version = 1) => ({ ...state([{ ...draft("p1", text, version), account: "li" }]), accounts: [{ name: "li", handle: "li", platform: "linkedin" }] });
+// Brouillon LinkedIn retouché, puis aide demandée : le serveur a enregistré la retouche (version 2).
+async function openWithAid(act) {
+  const app = open([]);
+  app.setState(liState("texte d'origine"));
+  app.render();
+  app.type(app.area("p1"), "ma retouche");
+  app.blur();
+  app.server.state = liState("ma retouche", 2);
+  app.server.post = { hooks: ["PROPOSITION"], text: "PROPOSITION", changes: [], chars: 11, hookChars: 11, suggestions: [{ area: "PROPOSITION", advice: "" }], tics: [{ severity: "haute", rule: "r", excerpt: "PROPOSITION" }] };
+  await app.actions[act](app.$(`[data-act="${act}"]`));
+  const out = () => app.$('[data-li-out="p1"]').innerHTML;
+  assert.match(out(), /PROPOSITION/);
+  return { ...app, out };
+}
+
+for (const act of ["li-hooks", "li-humanize", "li-audit", "li-tics"]) {
+  test(`${act} : la relève n'efface pas le résultat affiché, et la mention dit pourquoi`, async () => {
+    const app = await openWithAid(act);
+    const before = app.stateCalls();
+    await app.tick();
+
+    assert.match(app.out(), /PROPOSITION/);
+    assert.equal(app.stateCalls(), before, "aucune requête");
+    assert.equal(app.note(), AID);
+  });
+}
+
+test("aide affichée pendant une panne : la relève voit le retour du serveur sans effacer le résultat", async () => {
+  const app = await openWithAid("li-humanize");
+  app.blur();
+  // la panne commence avant l'aide : la relève interroge quand même
+  const box = app.$('[data-li-out="p1"]'), html = box.innerHTML;
+  box.innerHTML = "";
+  const restore = cut(app);
+  await app.tick();
+  await app.tick();
+  assert.equal(app.note(), OFFLINE);
+  box.innerHTML = html;
+  restore();
+  const before = app.stateCalls();
+  await app.tick();
+
+  assert.equal(app.stateCalls(), before + 1, "la requête est bien partie");
+  assert.match(app.out(), /PROPOSITION/);
+  assert.equal(app.note(), AID);
+});
+
+test("la relève repart quand la proposition est appliquée", async () => {
+  const app = await openWithAid("li-humanize");
+  await app.tick();
+  assert.equal(app.note(), AID);
+  app.server.state = liState("PROPOSITION", 3);
+  await app.actions["li-humanize-apply"](app.$('[data-act="li-humanize-apply"]'));
+  assert.equal(app.out(), "");
+  assert.equal(app.note(), "", "la mention part avec l'action, sans attendre la relève suivante");
+
+  app.server.state = liState("écrit ailleurs", 4);
+  await app.tick();
+  assert.equal(app.area("p1").value, "écrit ailleurs");
+});
+
+test("la relève repart quand l'écran est quitté, et la mention part aussitôt", async () => {
+  const app = await openWithAid("li-audit");
+  await app.tick();
+  assert.equal(app.note(), AID);
+  app.navigate("calendar");
+  assert.equal(app.note(), "");
+
+  const before = app.stateCalls();
+  await app.tick();
+  assert.equal(app.stateCalls(), before + 1);
+  assert.equal(app.note(), "");
+});
+
+test("quitter l'écran pendant une panne garde la mention des données anciennes", async () => {
+  const app = open();
+  cut(app);
+  await app.tick();
+  await app.tick();
+  app.navigate("calendar");
+  assert.equal(app.note(), OFFLINE);
+});
 
 test("avec un texte en attente, la relève met à jour les compteurs et les autres posts, sans toucher au texte ni à sa version de base", async () => {
   const app = open();
@@ -231,17 +318,92 @@ function cut(app, respond = unreachable) {
   return () => { app.window.fetch = real; };
 }
 
-test("serveur injoignable : api() répond en français, jamais avec le message du navigateur", async () => {
-  const app = open();
-  const reply = (status, json) => async () => ({ status, json });
-  const badJSON = async () => { throw Object.assign(new Error("Unexpected token <"), { name: "SyntaxError" }); };
-  for (const respond of [unreachable, reply(502, badJSON), reply(503, badJSON), reply(504, badJSON), reply(200, async () => { throw new TypeError("network error"); })]) {
+const UNSURE = "Le serveur n'a pas confirmé l'action. Votre texte est conservé : vérifiez le résultat avant de recommencer.";
+const reply = (status, json) => async () => ({ status, json });
+const badJSON = async () => { throw Object.assign(new Error("Unexpected token <"), { name: "SyntaxError" }); };
+const outages = {
+  "connexion coupée": unreachable,
+  "réponse coupée en route": reply(200, async () => { throw new TypeError("network error"); }),
+  502: reply(502, badJSON), 503: reply(503, badJSON), 504: reply(504, badJSON),
+};
+const image = { size: 10 };
+
+for (const [name, respond] of Object.entries(outages)) {
+  test(`lecture sans réponse (${name}) : phrase en français, qui invite à réessayer`, async () => {
+    const app = open();
     cut(app, respond);
     await assert.rejects(app.api("/api/state"), { message: DOWN });
-    await assert.rejects(app.api("/api/posts/p1/reject", {}), { message: DOWN });
-  }
+  });
+
+  test(`écriture sans réponse (${name}) : l'action a pu réussir, on n'invite pas à la relancer`, async () => {
+    const app = open();
+    cut(app, respond);
+    await assert.rejects(app.api("/api/posts/p1/reject", {}), { message: UNSURE });
+  });
+
+  test(`connexion, installation et déconnexion sans réponse (${name}) : phrase d'une lecture`, async () => {
+    const app = open();
+    cut(app, respond);
+    for (const p of ["login", "setup", "logout"]) await assert.rejects(app.api("/api/auth/" + p, {}), { message: DOWN });
+  });
+
+  test(`envoi d'image sans réponse (${name}) : même phrase que les autres écritures`, async () => {
+    const app = open();
+    cut(app, respond);
+    await app.dropMedia("p1", image);
+    assert.deepEqual(toasts(app), [UNSURE]);
+  });
+}
+
+test("une réponse illisible sans panne garde son message", async () => {
+  const app = open();
   cut(app, reply(200, badJSON));
   await assert.rejects(app.api("/api/state"), { message: "réponse invalide du serveur (200)" });
+  await assert.rejects(app.api("/api/posts/p1/reject", {}), { message: "réponse invalide du serveur (200)" });
+});
+
+test("envoi d'image : le fichier part tel quel, « Image trop lourde » (413) et la session expirée gardent leur message", async () => {
+  const app = open();
+  let sent;
+  cut(app, async (url, opt) => { sent = { url, opt }; return { status: 413, json: badJSON }; });
+  await app.dropMedia("p1", image);
+  assert.deepEqual(toasts(app), ["Image trop lourde"]);
+  assert.equal(sent.url, "/api/posts/p1/media-file");
+  assert.equal(sent.opt.method, "POST");
+  assert.equal(sent.opt.credentials, "same-origin");
+  assert.ok(sent.opt.body === image);
+  assert.equal(JSON.stringify(sent.opt.headers), JSON.stringify({ "X-XGrowth": "1", "Content-Type": "application/octet-stream" }));
+
+  cut(app, async url => ({ status: url.endsWith("/media-file") ? 401 : 200, json: async () => ({ ok: !url.endsWith("/media-file"), data: {} }) }));
+  await app.dropMedia("p1", image);
+  assert.equal(toasts(app).at(-1), "session expirée");
+});
+
+test("envoi d'image : une relève partie avant est ignorée à son retour", async () => {
+  const app = open(), slow = deferred();
+  app.server.onState = () => slow.promise;
+  const stale = app.tick();
+  const real = app.window.fetch;
+  app.window.fetch = (url, opt) => url.endsWith("/media-file") ? reply(200, async () => ({ ok: true, data: {} }))() : real(url, opt);
+  app.server.state = state([{ ...draft("p1", "texte un", 2), mediaFile: "m.png" }]);
+  await app.dropMedia("p1", image);
+  assert.ok(app.$(".media-thumb"), "l'image est affichée");
+
+  slow.resolve(state([draft("p1", "texte un")]));
+  await stale;
+  assert.ok(app.$(".media-thumb"), "l'image reste affichée");
+});
+
+test("« Écrire vous-même » avec une image non confirmée : le message ne dit pas qu'elle est refusée", async () => {
+  const app = open();
+  app.go("compose");
+  app.server.post = { id: "p1" };
+  app.$("#manual").value = "mon texte";
+  app.$("#media").files = [image];
+  const real = app.window.fetch;
+  app.window.fetch = (url, opt) => url.endsWith("/media-file") ? unreachable() : real(url, opt);
+  await app.actions.manual(app.$('[data-act="manual"]'));
+  assert.ok(toasts(app).includes("Brouillon ajouté, image à vérifier : " + UNSURE));
 });
 
 test("« Enregistrer » hors ligne : message en français, texte conservé", async () => {
@@ -250,7 +412,7 @@ test("« Enregistrer » hors ligne : message en français, texte conservé", asy
   cut(app);
   await assert.rejects(app.run(null, () => app.pushEdit("p1")));
 
-  assert.deepEqual(toasts(app), [DOWN]);
+  assert.deepEqual(toasts(app), [UNSURE]);
   assert.equal(app.edits.p1, "ma retouche");
   assert.equal(app.area("p1").value, "ma retouche");
 });
@@ -271,18 +433,33 @@ test("relèves en échec : la mention vient au deuxième échec, sans message r�
   assert.equal(app.note(), "", "un échec isolé ne dit rien");
   await app.tick();
   assert.equal(app.note(), OFFLINE);
-  const node = app.$("#sync-note").childNodes[0];
+  // on compte les écritures : deux textes identiques ne se distinguent pas une fois écrits
+  const el = app.$("#sync-note"), written = [], replace = el._replace;
+  el._replace = nodes => { written.push(nodes[0]); replace.call(el, nodes); };
   await app.tick();
   await app.tick();
-  assert.ok(app.$("#sync-note").childNodes[0] === node, "la mention n'est pas réécrite, donc pas annoncée de nouveau");
+  assert.deepEqual(written, [], "la mention n'est pas réécrite, donc pas annoncée de nouveau");
   assert.deepEqual(toasts(app), [], "aucun message par relève");
 
   restore();
   await app.tick();
-  assert.equal(app.note(), "");
+  assert.deepEqual(written, [""], "retirée une fois");
   assert.deepEqual(toasts(app), ["Le serveur répond de nouveau"]);
+  // message fermé : un second, identique, remplacerait le premier sans se voir
+  app.document.click(app.$("#toasts .toast-close"));
+  assert.deepEqual(toasts(app), []);
   await app.tick();
-  assert.deepEqual(toasts(app), ["Le serveur répond de nouveau"]);
+  assert.deepEqual(toasts(app), [], "annoncé une seule fois");
+});
+
+test("un état rechargé par une action retire la mention de pause sans attendre la relève", async () => {
+  const app = open();
+  app.type(app.$("#who"), "Camille");
+  app.blur();
+  await app.tick();
+  assert.equal(app.note(), PAUSE);
+  await app.run(null, () => app.api("/api/posts/p1/reject", {}));
+  assert.equal(app.note(), "");
 });
 
 test("tant que tout va bien, aucun message ; un état reçu par une action retire aussi la mention", async () => {

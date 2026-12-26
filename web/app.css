@@ -358,6 +358,8 @@ mark.ph{background:var(--warnbg);color:var(--warn);border-radius:4px;padding:0 3
 .m-0{margin:0}
 .my-seg{margin:18px 0 12px}
 .w-auto{width:auto}
+/* un libellé de type long élargirait toute la page sur mobile */
+.type-sel{max-width:100%}
 .w-150{width:150px}
 .txt-bad{color:var(--bad)}
 /* lot 3 : cartes partagées (tweetCard, historyHTML, mediaBox, liTools). Icônes en svg.ico-* (0,1,1) après .tw-why svg ; .tw-why.blk (0,2,0) l'emporte sur .tw-why{display:flex} */

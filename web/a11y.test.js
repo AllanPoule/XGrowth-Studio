@@ -319,6 +319,17 @@ test("sous 900 px, les champs font 16 px et le zoom manuel reste permis (pas de 
   assert.doesNotMatch(read("index.html"), /maximum-scale|user-scalable/);
 });
 
+for (const route of ["home", "compose"]) {
+  test(`${route} : la liste « Type » ne dépasse pas son bloc, même avec un libellé long`, () => {
+    const app = loadStudio({ hash: "#/" + route, names: ["render"] });
+    app.setState({ accounts: [{ name: "acc", handle: "alice", postTypes: [{ key: "t", label: "Un libellé de type de post nettement plus large qu'un téléphone" }] }], posts: [], items: [], learnings: [], rules: [], log: [], calendar: [], settings: {} });
+    app.render();
+    const sel = app.document.querySelector('select[title="Type de post"]');
+    assert.ok(!sel.classList.contains("hidden"), "la liste est affichée");
+    assert.equal(computed(sel, "max-width"), "100%");
+  });
+}
+
 test("Performances à 375 px : aucun texte .sr-only ne sort du bloc défilant de son tableau", async () => {
   const hidden = (await renderStats()).querySelectorAll(".tbl-wrap .sr-only");
   assert.ok(hidden.length >= 2, "les en-têtes ♥ et ↻ portent un texte masqué");

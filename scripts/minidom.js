@@ -194,7 +194,7 @@ function createDocument() {
 
 // Charge web/app.js sans son démarrage. api(url, body) répond à la place du serveur ; names : variables rendues.
 function loadStudio({ api = () => ({}), names = [], hash = "" } = {}) {
-  const document = createDocument(), noop = () => {}, calls = [], timers = [], intervals = [];
+  const document = createDocument(), noop = () => {}, calls = [], timers = [], intervals = [], windowListeners = [];
   document.body.innerHTML = '<div id="root"></div><div id="toasts" aria-live="polite"></div><div id="sync-note" role="status"></div>';
   const m = new Map();
   const sandbox = {
@@ -213,7 +213,7 @@ function loadStudio({ api = () => ({}), names = [], hash = "" } = {}) {
       try { const data = await api(url, body); return { status: 200, json: async () => ({ ok: true, data }) } }
       catch (e) { return { status: 500, json: async () => ({ ok: false, error: { message: e.message } }) } }
     },
-    setTimeout: noop, clearTimeout: noop, setInterval: (f, ms) => intervals.push({ f, ms }), clearInterval: noop, addEventListener: noop, scrollTo: noop, confirm: () => true,
+    setTimeout: noop, clearTimeout: noop, setInterval: (f, ms) => intervals.push({ f, ms }), clearInterval: noop, addEventListener: (t, f) => { windowListeners.push({ t, f }) }, scrollTo: noop, confirm: () => true,
   };
   // toast.js tourne hors du bac à sable : on enregistre ses minuteurs au lieu de les attendre
   const { holdTimer } = sandbox.Toast;
@@ -223,7 +223,7 @@ function loadStudio({ api = () => ({}), names = [], hash = "" } = {}) {
   const src = fs.readFileSync(path.join(__dirname, "../web/app.js"), "utf8"), cut = src.replace(/\bboot\(\);\s*$/, "");
   if (cut === src) throw new Error("boot() introuvable à la fin de web/app.js");
   vm.runInContext(cut + `\n;globalThis.__t = { ${names.join(", ")}, setState(s, p) { S = s; P = p || [] } };`, sandbox, { filename: "web/app.js" });
-  return { ...sandbox.__t, document, calls, timers, intervals };
+  return { ...sandbox.__t, document, calls, timers, intervals, windowListeners };
 }
 
 module.exports = { createDocument, loadStudio, matches };
