@@ -47,7 +47,7 @@ Limites de la méthode : un seul navigateur (Chromium) ; aucun lecteur d'écran 
 | Réglages (`#/settings`) | 64 | 60 | 5,66–6,47 | 13,64–15,31 | aucun (voir note ci-dessous) |
 | Assistant de bienvenue | 1, 10, 8, 6, 10, 8, 7, 4 (étapes 1 à 8) | non mesuré | « outline 2 px » à chaque arrêt | idem | aucun |
 
-Note : le détecteur signale aussi des `label.toggle` / `span.sw` (Reddit, Réglages, Commentaires). Ce sont de **faux positifs** : le `<input type="checkbox">` est dans le libellé, positionné en `opacity: 0` sur l'interrupteur, donc focalisable ; il a été vérifié au clavier (T6 ci-dessous : Espace bascule « Appliquer d'office les règles proposées », l'élément garde le focus, l'anneau de focus s'affiche sur `.sw`).
+Note : le détecteur signale aussi des `label.toggle` / `span.sw` (Reddit, Réglages, Commentaires). Ce sont de **faux positifs** : le `<input type="checkbox">` est dans le libellé, positionné en `opacity: 0` sur l'interrupteur, donc focalisable ; il a été vérifié au clavier (T6 ci-dessous : Espace bascule « Appliquer d'office les règles proposées », interrupteur retiré depuis, l'élément garde le focus, l'anneau de focus s'affiche sur `.sw`).
 
 Les valeurs de « ratio » sont les rapports de contraste mesurés entre la couleur calculée de l'`outline` au moment du focus et le fond réellement derrière lui (fond du parent, composé couche par couche). Voir « Contraste du focus ».
 
@@ -164,7 +164,7 @@ Aucun constat : 19 arrêts, ordre cohérent, aucun piège. Le titre `<h1>` est d
 |---|---|---|---|---|
 | S-1 | Le champ `#lt` (règle de voix « Ex. : jamais de question rhétorique en accroche ») n'a pour nom accessible que son `placeholder` (aucun `aria-label` ni `<label>`) | Réglages : contrôle des noms sur les 64 éléments : un seul sans nom hors `placeholder`, `<input id="lt" placeholder="Ex. : jamais de question rhétorique en accroche">`. | mineur | Ajouter `aria-label="Nouvelle règle de voix"`. |
 
-Sinon : 64 arrêts, aucun piège ; les interrupteurs répondent à Espace (vérifié sur « Appliquer d'office les règles proposées » : coché → décoché, focus conservé).
+Sinon : 64 arrêts, aucun piège ; les interrupteurs répondent à Espace (vérifié sur « Appliquer d'office les règles proposées », retiré depuis : coché → décoché, focus conservé).
 
 ### Assistant de bienvenue
 

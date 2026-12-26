@@ -521,7 +521,7 @@ func TestLinkedInNoMetrics(t *testing.T) {
 	e.st.PublishDue(context.Background())
 	*calls = 0
 	e.now = e.now.Add(7 * time.Hour)
-	if n, err := e.st.RefreshMetrics(context.Background(), 0); n != 0 || err != nil || *calls != 0 {
+	if n, _, err := e.st.RefreshMetrics(context.Background(), 0); n != 0 || err != nil || *calls != 0 {
 		t.Fatalf("n=%d err=%v calls=%d", n, err, *calls)
 	}
 	if e.st.store.Snapshot().Post(p.ID).Metrics != nil {

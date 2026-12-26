@@ -711,6 +711,27 @@ function computed(el, prop) {
   return best?.v ?? "";
 }
 
+test("sous 900 px, les champs font 16 px et le zoom manuel reste permis (pas de zoom forcé de Safari sur iPhone)", () => {
+  const read = f => fs.readFileSync(path.join(__dirname, f), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+  const css = read("app.css") + read("brand.css");
+  const narrow = read("app.css").match(/@media \(max-width:900px\)\{(?:[^{}]*\{[^{}]*\})*[^{}]*\}/g).join("");
+  assert.match(narrow, /(?:^|[{}])\s*input,textarea,select\{font-size:16px!important\}/);
+  // aucune autre règle !important ne peut repasser devant
+  assert.equal(css.match(/font(?:-size)?:[^;{}]*!important/g).length, 1);
+  assert.doesNotMatch(read("index.html"), /maximum-scale|user-scalable/);
+});
+
+for (const route of ["home", "compose"]) {
+  test(`${route} : la liste « Type » ne dépasse pas son bloc, même avec un libellé long`, () => {
+    const app = loadStudio({ hash: "#/" + route, names: ["render"] });
+    app.setState({ accounts: [{ name: "acc", handle: "alice", postTypes: [{ key: "t", label: "Un libellé de type de post nettement plus large qu'un téléphone" }] }], posts: [], items: [], learnings: [], rules: [], log: [], calendar: [], settings: {} });
+    app.render();
+    const sel = app.document.querySelector('select[title="Type de post"]');
+    assert.ok(!sel.classList.contains("hidden"), "la liste est affichée");
+    assert.equal(computed(sel, "max-width"), "100%");
+  });
+}
+
 test("Performances à 375 px : aucun texte .sr-only ne sort du bloc défilant de son tableau", async () => {
   const hidden = (await renderStats()).querySelectorAll(".tbl-wrap .sr-only");
   assert.ok(hidden.length >= 2, "les en-têtes ♥ et ↻ portent un texte masqué");

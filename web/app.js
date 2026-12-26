@@ -144,7 +144,25 @@ async function pushEdit(id) {
 }
 let busy = false;
 let dirty = false;       // formulaire modifié et pas encore enregistré : pas de rafraîchissement automatique
-document.addEventListener("input", e => { if (e.target.closest("#view")) dirty = true });
+// Un brouillon gardé dans `edits` ne compte pas : un rendu le réaffiche tel quel. Sauf dans « Tout juste écrits »,
+// un bloc ajouté après le rendu, qu'un nouveau rendu ferait disparaître.
+document.addEventListener("input", e => { if (e.target.closest("#view") && (!(e.target.dataset.edit in edits) || e.target.closest("[data-fresh]"))) dirty = true });
+let writes = 0;          // avance au départ et au retour de chaque écriture : une relève partie avant est périmée
+let writing = 0;         // écritures en cours
+const DOWN_MSG = "Le serveur ne répond pas. Votre texte est conservé : réessayez dans un instant.";
+// écriture sans réponse : elle a pu réussir côté serveur, on n'invite donc pas à la relancer
+const UNSURE_MSG = "Le serveur n'a pas confirmé l'action. Votre texte est conservé : vérifiez le résultat avant de recommencer.";
+const OFFLINE_NOTE ="Le serveur ne répond pas : les données affichées datent. Nouvel essai automatique.";
+let pollFailures = 0;    // relèves en échec d'affilée
+let offline = false;     // la mention OFFLINE_NOTE est affichée
+// un état reçu, par la relève ou par une action : retire la mention et le dit une seule fois
+function serverBack() {
+  pollFailures = 0;
+  if (!offline) return;
+  offline = false;
+  syncNote("");
+  toast("Le serveur répond de nouveau");
+}
 
 const PROVIDER_STYLE = {
   "claude-code": { c: "p-claude-code", l: "CC" },
@@ -154,17 +172,32 @@ const PROVIDER_STYLE = {
 };
 
 // ------------------------------------------------------------------ API
-async function api(path, body) {
-  const opt = body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json", "X-XGrowth": "1" }, body: JSON.stringify(body) };
-  const r = await fetch(path, { credentials: "same-origin", ...opt });
+// extra : options de fetch en plus ; unreadable : phrase par statut quand la réponse n'est pas du JSON
+async function api(path, body, extra, unreadable = {}) {
+  const opt = { ...(body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json", "X-XGrowth": "1" }, body: JSON.stringify(body) }), ...extra };
+  const write = opt.method === "POST";
+  // accès (connexion, installation, déconnexion) : aucun texte à vérifier
+  const down = write && !path.startsWith("/api/auth/") ? UNSURE_MSG : DOWN_MSG;
+  if (write) { writes++; writing++ }
+  let r;
+  // jamais le message du navigateur (« Failed to fetch »)
+  try { r = await fetch(path, { credentials: "same-origin", ...opt }) }
+  catch { throw new Error(down) }
+  finally { if (write) { writes++; writing-- } }
   let e;
-  try { e = await r.json() } catch { throw new Error("réponse invalide du serveur (" + r.status + ")") }
+  try { e = await r.json() } catch (x) {
+    if (unreadable[r.status]) throw new Error(unreadable[r.status]);
+    // connexion coupée en cours de réponse, ou relais qui ne joint pas le studio : même phrase
+    if (x?.name !== "SyntaxError" || [502, 503, 504].includes(r.status)) throw new Error(down);
+    throw new Error("réponse invalide du serveur (" + r.status + ")");
+  }
   if (r.status === 401 && !path.startsWith("/api/auth/")) { boot(); throw new Error("session expirée") }
   if (!e.ok) { const err = new Error(e.error?.message || "erreur"); err.data = e.data; throw err }
   if (path === "/api/state" && e.data) {
     // toujours des listes, même vides : l'interface les parcourt sans test
     for (const k of ["accounts", "posts", "items", "learnings", "rules", "log", "calendar"]) if (!Array.isArray(e.data[k])) e.data[k] = [];
     e.data.settings ||= {};
+    serverBack();
   }
   return e.data;
 }
@@ -295,7 +328,10 @@ async function run(btn, fn, okMsg, opts = {}) {
   }
 }
 
-async function refresh(snap) { S = await api("/api/state"); render(snap) }
+async function refresh(snap) { S = await api("/api/state"); syncNote(""); render(snap) }
+
+// Mention hors de #root : elle survit aux rendus, et n'est réécrite (donc annoncée) que si elle change.
+function syncNote(msg) { const el = $("#sync-note"); if (el && el.textContent !== msg) el.textContent = msg }
 
 // ------------------------------------------------------------------ formats
 const fmtDate = (t, opts = { dateStyle: "medium", timeStyle: "short" }) => t ? new Intl.DateTimeFormat("fr-FR", opts).format(new Date(t)) : "";
@@ -484,7 +520,8 @@ function setMobileMenu(open, { restoreFocus = false } = {}) {
   if (bd) bd.hidden = !mobileMenuOpen;
   if (!mobileMenuOpen && restoreFocus) btn?.focus({ preventScroll: true });
 }
-window.addEventListener("hashchange", () => { mobileMenuOpen = false; if (S) render() });
+// quitter l'écran lève aussi la raison d'une mise à jour en pause : la mention ne l'attend pas pour partir
+window.addEventListener("hashchange", () => { mobileMenuOpen = false; if (S) { if (!offline) syncNote(""); render() } });
 
 function counts() {
   const q = S.posts.filter(p => inCtx(p.account) && (p.status === "draft" || p.status === "failed") && !p.campaignId && !isHand(p)).length;
@@ -640,12 +677,7 @@ function mediaLimitsText(l) {
 async function uploadMedia(id, file) {
   const l = (S.mediaLimits || {})[(S.posts.find(x => x.id === id) || {}).account];
   if (l && l.maxBytes && file.size > l.maxBytes) throw new Error(`Image trop lourde : ${Math.round(l.maxBytes / 1048576)} Mo au plus`);
-  const r = await fetch(`/api/posts/${id}/media-file`, { method: "POST", credentials: "same-origin", headers: { "X-XGrowth": "1", "Content-Type": "application/octet-stream" }, body: file });
-  let e;
-  try { e = await r.json() } catch { throw new Error(r.status === 413 ? "Image trop lourde" : "réponse invalide du serveur (" + r.status + ")") }
-  if (r.status === 401) { boot(); throw new Error("session expirée") }
-  if (!e.ok) throw new Error(e.error?.message || "erreur");
-  return e.data;
+  return api(`/api/posts/${id}/media-file`, undefined, { method: "POST", headers: { "X-XGrowth": "1", "Content-Type": "application/octet-stream" }, body: file }, { 413: "Image trop lourde" });
 }
 function mediaBox(p) {
   const a = acct(p.account), l = (S.mediaLimits || {})[p.account], li = a?.platform === "linkedin";
@@ -887,7 +919,7 @@ function composerBox(ctx) {
   if (!S.accounts.length) return empty(I.gear, "Aucun compte", "Ajoutez un compte X dans les réglages.", `<a class="btn primary" href="#/settings">Réglages</a>`);
   return `<div class="composer glow"><textarea aria-label="De quoi voulez-vous parler ? Un sujet, une anecdote, une idée en vrac… (vide = idées originales)" id="brief-${ctx}" placeholder="De quoi voulez-vous parler ? Un sujet, une anecdote, une idée en vrac… (vide = idées originales)">${esc(store.get("brief", ""))}</textarea>
     <div class="bar">${accountSelect("acc-" + ctx)}
-      <select id="type-${ctx}" class="w-auto${typesFor(acct(curAcc())).length ? "" : " hidden"}" title="Type de post">${typeOptions(curAcc())}</select>
+      <select id="type-${ctx}" class="w-auto type-sel${typesFor(acct(curAcc())).length ? "" : " hidden"}" title="Type de post">${typeOptions(curAcc())}</select>
       <div class="seg" id="n-${ctx}">${[1, 3, 5].map(n => `<button data-n="${n}" class="${n === +store.get("n", 3) ? "on" : ""}">${n}</button>`).join("")}</div>
       <span class="small muted">brouillon(s) par ${esc(providerName(S.ai?.provider))}</span><span class="spacer"></span>
       <button class="btn primary" data-act="generate" data-ctx="${ctx}">${I.spark} Générer</button></div></div>
@@ -1261,8 +1293,7 @@ function rulesBlock() {
     ${dueN ? `<p class="hint"><span class="pill warn">${dueN} règle${dueN > 1 ? "s" : ""} à réexaminer</span> Rien n'est désactivé automatiquement.</p>` : ""}
     ${dups || conflicts ? `<div class="card my-8">${dups}${conflicts}<p class="small muted m-6-b0">Ce sont des propositions : rien ne change sans votre clic.</p></div>` : ""}
     <p class="small muted mt-0">L'IA relit vos retours (rejets, réécritures, leçons) et les résultats de vos posts publiés, et en tire des règles d'écriture. Une règle en place guide chaque demande ; une règle refusée ou retirée n'est jamais reproposée.</p>
-    <div class="row"><label class="toggle"><input type="checkbox" data-setting="rulesAutoAccept" ${S.settings.rulesAutoAccept ? "checked" : ""}><span class="sw"></span>Appliquer d'office les règles proposées</label>
-      <label class="toggle"><input type="checkbox" data-setting="autoSynthesis" ${S.settings.autoSynthesis ? "checked" : ""}><span class="sw"></span>Synthèse chaque semaine</label>
+    <div class="row"><label class="toggle"><input type="checkbox" data-setting="autoSynthesis" ${S.settings.autoSynthesis ? "checked" : ""}><span class="sw"></span>Synthèse chaque semaine</label>
       <label class="small muted lbl-flex">Réexamen des règles (jours)<input type="number" min="1" max="730" value="${S.settings.ruleReviewDays || 90}" class="w-70" data-setting="ruleReviewDays"></label>
       <span class="spacer"></span><span class="small muted">${pending} retour${pending > 1 ? "s" : ""} à synthétiser</span>
       <button class="btn sm" data-act="synthesize" ${pending < 2 ? "disabled title=\"2 retours au moins\"" : ""}>${I.spark} Synthétiser maintenant</button></div>
@@ -1500,7 +1531,7 @@ const actions = {
     if (route() === "queue") return render();
     render();
     const out = $("#gen-" + ctx);
-    if (out) { out.innerHTML = `<h2>Tout juste écrits</h2>${ps.map(p => tweetCard(S.posts.find(x => x.id === p.id) || p, "edit")).join("")}`; bindDraftEditors(out) }
+    if (out) { out.innerHTML = `<div data-fresh><h2>Tout juste écrits</h2>${ps.map(p => tweetCard(S.posts.find(x => x.id === p.id) || p, "edit")).join("")}</div>`; bindDraftEditors(out) }
   },
   async validate(b) { await doValidate(b, {}) },
   async now(b) { if (confirm("Publier ce post sur X dans la minute ?")) await doValidate(b, { now: true }) },
@@ -1518,7 +1549,8 @@ const actions = {
   },
   async restore(b) {
     if (!confirm("Restaurer cette version ? Elle devient la version courante ; l'actuelle reste dans l'historique.")) return;
-    await run(b, async () => { delete edits[b.dataset.id]; return api(`/api/posts/${b.dataset.id}/restore`, { index: +b.dataset.idx }) }, "Version restaurée");
+    // le texte local n'est abandonné qu'une fois la version restaurée par le serveur
+    await run(b, async () => { const r = await api(`/api/posts/${b.dataset.id}/restore`, { index: +b.dataset.idx }); delete edits[b.dataset.id]; return r }, "Version restaurée");
   },
   async reject(b) {
     const id = b.dataset.id, reason = $(`[data-fb="${id}"]`).value.trim() || prompt("Pourquoi ? (facultatif, l'IA en tiendra compte)") || "";
@@ -1638,7 +1670,7 @@ const actions = {
     await run(b, async () => {
       const p = await api("/api/write", { account: curAcc(), text: $("#manual").value });
       if (file) {
-        try { await uploadMedia(p.id, file) } catch (e) { toast("Brouillon ajouté, mais l'image est refusée : " + e.message, true) }
+        try { await uploadMedia(p.id, file) } catch (e) { toast((e.message === UNSURE_MSG ? "Brouillon ajouté, image à vérifier : " : "Brouillon ajouté, mais l'image est refusée : ") + e.message, true) }
       }
       return p;
     }, "Ajouté à la file");
@@ -2229,7 +2261,7 @@ function vReddit(v) {
   if (sel) sel.onchange = e => { store.set("rdAcc", e.target.value); render(); }; // tout l'écran suit : listes, réglages, compteur
   bindDraftEditors(v);
   setTimeout(loadSources, 0);
-  if (!RDT) api("/api/reddit").then(r => { RDT = r; if (route() === "reddit" && !dirty) render() }).catch(() => {});
+  if (!RDT) api("/api/reddit").then(r => { RDT = r; if (route() === "reddit" && !dirty && !typing()) render() }).catch(() => {});
 }
 
 Object.assign(actions, {
@@ -2408,11 +2440,38 @@ Object.assign(actions, {
 });
 
 // ------------------------------------------------------------------ rafraîchissement
-setInterval(async () => {
-  if (!S || busy || document.hidden || $(".overlay")) return;
-  if (document.activeElement && /TEXTAREA|INPUT|SELECT/.test(document.activeElement.tagName)) return;
-  if (Object.keys(edits).length || dirty) return;
-  try { S = await api("/api/state"); render() } catch {}
-}, 25000);
+const typing = () => !!document.activeElement && /TEXTAREA|INPUT|SELECT/.test(document.activeElement.tagName);
+const PAUSE_NOTE = "Mise à jour en pause : saisie en cours ou non enregistrée.";
+const AID_NOTE = "Mise à jour en pause : le résultat d'une aide LinkedIn est affiché.";
+// Raison de retenir la relève, ou "". Un rendu viderait aussi [data-li-out], rempli après coup par une aide
+// (Accroches, Humanizer, Audit, anti-tics) : il reste jusqu'à ce que la proposition soit appliquée ou l'écran quitté.
+const holdNote = () => typing() || dirty ? PAUSE_NOTE : $$("[data-li-out]").some(x => x.innerHTML) ? AID_NOTE : "";
+let polling = false; // une seule relève à la fois
+// Un brouillon non enregistré ne retient pas la relève : son texte et sa version de base restent dans `edits`.
+async function poll() {
+  if (polling || !S || busy || document.hidden || $(".overlay")) return;
+  // serveur muet : la relève interroge quand même, pour voir son retour ; S reste protégé au retour
+  const hold = holdNote();
+  if (hold && !offline) return syncNote(hold);
+  polling = true;
+  const seen = writes;
+  try {
+    let next;
+    try {
+      // sans échéance, une requête restée sans réponse arrêterait toutes les relèves suivantes
+      next = await api("/api/state", undefined, { signal: globalThis.AbortSignal?.timeout(20000) });
+    } catch (e) {
+      // un seul échec peut être un aléa : la mention vient au deuxième. Une session expirée n'en est pas un.
+      if (e.message !== "session expirée" && ++pollFailures >= 2) { offline = true; syncNote(OFFLINE_NOTE) }
+      return;
+    }
+    // tout est revérifié au retour, avant de toucher à S : une action ou une saisie a pu commencer entre-temps
+    if (writes !== seen || writing || busy || $(".overlay")) return;
+    const late = holdNote();
+    if (late) return syncNote(late);
+    S = next; syncNote(""); render();
+  } catch {} finally { polling = false }
+}
+setInterval(poll, 25000);
 
 boot();

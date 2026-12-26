@@ -697,9 +697,6 @@ func TestAnalyzeProposesRulesWithComputedBasis(t *testing.T) {
 	ctx := context.Background()
 	e := newEnv(t)
 	perfFixture(t, e, "main")
-	if err := e.st.store.Update(func(d *Data) error { d.Settings.RulesAutoAccept = true; return nil }); err != nil {
-		t.Fatal(err)
-	}
 	// la justification de l'IA avance ses propres chiffres : la base ne doit pas les reprendre
 	e.ai.perf = func(string) []map[string]any {
 		return []map[string]any{{"text": "Favorise les astuces concrètes tirées de la veille", "rationale": "99,9 % selon l'IA",
@@ -721,7 +718,7 @@ func TestAnalyzeProposesRulesWithComputedBasis(t *testing.T) {
 	dg := ComputePerfDigest(d, "main", e.now)
 	for _, r := range rules {
 		if r.Status != RuleProposed || r.DecidedAt != nil {
-			t.Errorf("règle %q : statut %s, attendu proposed malgré RulesAutoAccept", r.Text, r.Status)
+			t.Errorf("règle %q : statut %s, attendu proposed", r.Text, r.Status)
 		}
 		if r.Account != "main" || r.ID == "" || r.CreatedAt.IsZero() || len(r.Signals) == 0 {
 			t.Errorf("règle incomplète : %+v", r)
@@ -1073,11 +1070,13 @@ func TestPerfAnalysisDueInTick(t *testing.T) {
 		t.Fatalf("analyse désactivée : %d appel(s) IA dans Tick", e.ai.calls)
 	}
 	e.tune(t, nil, func(s *Settings) { s.AutoPerfAnalysis = true })
+	legacyRulesAutoAccept(t, e)
 	out := e.st.Tick(ctx)
 	res, ok := out["perf"].(*PerfResult)
 	if !ok || e.ai.calls != 1 {
 		t.Fatalf("activée, 5 posts récents, dernière analyse à 7 jours : %d appel(s) IA, sortie %v", e.ai.calls, out)
 	}
+	mustStayProposed(t, e)
 	if len(res.Accounts) != 1 || res.Accounts[0].Eligible != 10 || len(res.Accounts[0].Proposed) == 0 {
 		t.Fatalf("résultat : %+v", res.Accounts)
 	}
