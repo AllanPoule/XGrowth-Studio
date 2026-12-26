@@ -53,7 +53,7 @@ Les valeurs de « ratio » sont les rapports de contraste mesurés entre la coul
 
 ## Contraste du focus (thème clair et sombre)
 
-Indicateur général : `:focus-visible { outline: 2px solid var(--a1); outline-offset: 3px }` (`web/brand.css:41`). Les champs (`input`, `select`, `textarea`) ajoutent en plus une bordure `--a2` et un halo `box-shadow: 0 0 0 3px var(--focus)` (`web/brand.css:163`) ; les interrupteurs affichent l'anneau sur `.sw` (`web/app.css:97`) ; `.ev` / `.qrow` ont leur propre anneau (`web/app.css:294`).
+Indicateur général : `:focus-visible { outline: 2px solid var(--a1); outline-offset: 3px }` (`web/brand.css:41`). Les champs (`input`, `select`, `textarea`) ajoutent en plus une bordure `--a2` et un halo `box-shadow: 0 0 0 3px var(--focus)` (`web/brand.css:163`) ; les interrupteurs affichent l'anneau sur `.sw` (`web/app.css:97`) ; `.ev` / `.qrow` avaient leur propre anneau, retiré avec leur arrêt de tabulation (voir la section du 26/12/2026, « Ordre des posts »).
 
 Rapport de contraste WCAG 2.x : `(L1 + 0,05) / (L2 + 0,05)` avec `L = 0,2126 R + 0,7152 G + 0,0722 B` (composantes linéarisées). Critère : 3 : 1 minimum pour un composant d'interface (WCAG 1.4.11).
 
@@ -80,7 +80,7 @@ Lecture : l'anneau `outline` dépasse 3 : 1 sur les quatre fonds dans les deux t
 - **`<details>` / `<summary>`** (File, Commentaires, Reddit) : Entrée ouvre, Espace referme, Échap ne fait rien (comportement natif, pas une fenêtre). Aucun `<summary>` visible dans Réglages ni Veille sur les données fictives.
 - **Échap** : aucune fenêtre modale (`dialog`, `role=dialog`, `aria-modal`, `popover`) n'existe dans aucune des 12 vues (comptage = 0 partout). Échap dans un champ ne l'efface pas et ne change pas le focus. Depuis le 24/12/2026, Échap ferme le menu mobile s'il est ouvert, sinon le dernier message (avant : les toasts ne se fermaient pas, voir KB-3). **Pas de constat** sur Échap.
 - **Sélecteur de compte** : les flèches changent de compte, mais le focus est perdu au re-rendu (KB-2).
-- **Calendrier** : un `.ev` focalisé répond à Flèche droite (le toast « Reprogrammé 12 déc. 2026, 09:00 » est apparu, jour de départ 2026-12-11). L'étiquette annonce « flèches gauche et droite pour changer de jour ». Le réordonnancement par Flèche bas sur `.qrow` n'a pas pu être jugé (une seule ligne dans le jeu fictif) : **non mesuré**. Le maintien du focus après l'action n'est pas concluant, car HP-1 empêche le rafraîchissement normal.
+- **Calendrier** (avant le 26/12/2026 ; les flèches sont remplacées par des boutons, voir plus bas) : un `.ev` focalisé répond à Flèche droite (le toast « Reprogrammé 12 déc. 2026, 09:00 » est apparu, jour de départ 2026-12-11). L'étiquette annonce « flèches gauche et droite pour changer de jour ». Le réordonnancement par Flèche bas sur `.qrow` n'a pas pu être jugé (une seule ligne dans le jeu fictif) : **non mesuré**. Le maintien du focus après l'action n'est pas concluant, car HP-1 empêche le rafraîchissement normal.
 
 ## Constats transversaux
 
@@ -96,7 +96,7 @@ Lecture : l'anneau `outline` dépasse 3 : 1 sur les quatre fonds dans les deux t
 
 | N° | Constat | Preuve / étapes | Gravité | Correctif minimal |
 |---|---|---|---|---|
-| H-1 | Les tuiles « Prochains posts » ne se réordonnent qu'à la souris (glisser-déposer, `div.qtile[draggable]`, curseur `grab`, sans `tabindex`) ; l'aide affichée dit seulement « Glissez une tuile pour changer l'ordre ». L'équivalent au clavier existe dans le Calendrier (`.qrow`, flèches haut / bas) | Accueil : Tab sur toute la vue (27 arrêts) : aucune tuile n'est atteinte ; détecteur : `div.qtile « 11 déc. 2026, 01:00 … » cursor=grab`. | mineur (une alternative clavier existe ailleurs) | Ajouter à l'aide « Au clavier : Calendrier, flèches haut et bas sur la ligne », ou donner aux tuiles `tabindex="0"` et le même gestionnaire de flèches que `.qrow`. |
+| H-1 (corrigé le 26/12/2026) | Les tuiles « Prochains posts » ne se réordonnent qu'à la souris (glisser-déposer, `div.qtile[draggable]`, curseur `grab`, sans `tabindex`) ; l'aide affichée dit seulement « Glissez une tuile pour changer l'ordre ». L'équivalent au clavier existe dans le Calendrier (`.qrow`, flèches haut / bas) | Accueil : Tab sur toute la vue (27 arrêts) : aucune tuile n'est atteinte ; détecteur : `div.qtile « 11 déc. 2026, 01:00 … » cursor=grab`. | mineur (une alternative clavier existe ailleurs) | Ajouter à l'aide « Au clavier : Calendrier, flèches haut et bas sur la ligne », ou donner aux tuiles `tabindex="0"` et le même gestionnaire de flèches que `.qrow`. |
 
 Autre : liens « Derniers brouillons » (`a.a-block[draggable]`) atteints et activables normalement (vers `#/queue`).
 
@@ -120,7 +120,7 @@ Sinon : 29 arrêts, segment « 1 / 3 / 5 » : Entrée et Espace changent la vale
 
 | N° | Constat | Preuve / étapes | Gravité | Correctif minimal |
 |---|---|---|---|---|
-| K-1 | `.ev` est un `<div tabindex="0">` sans rôle : seul son `aria-label` explique l'usage, et le code ne gère que les flèches (`keydown`, `web/app.js`) : Entrée / Espace n'ont pas été testés sur cet élément | Calendrier : focaliser `.ev` (un seul dans le jeu fictif). Étiquette lue : « Post de 01:00 : flèches gauche et droite pour changer de jour ». | mineur | Ajouter `role="group"` (ou `button`) et décrire l'usage via `aria-describedby`. |
+| K-1 (corrigé le 26/12/2026) | `.ev` est un `<div tabindex="0">` sans rôle : seul son `aria-label` explique l'usage, et le code ne gère que les flèches (`keydown`, `web/app.js`) : Entrée / Espace n'ont pas été testés sur cet élément | Calendrier : focaliser `.ev` (un seul dans le jeu fictif). Étiquette lue : « Post de 01:00 : flèches gauche et droite pour changer de jour ». | mineur | Ajouter `role="group"` (ou `button`) et décrire l'usage via `aria-describedby`. |
 
 Sinon : 28 arrêts, aucun piège ; le défaut Lighthouse (98) suivi par un autre ticket n'est pas un défaut clavier et n'a pas été retraité ici.
 
@@ -212,7 +212,7 @@ Preuve, parcours Tab dans Chrome headless (script indépendant hors dépôt, don
 
 ## Ce qui n'a pas été mesuré
 
-Lecteur d'écran (annonces, ordre de lecture, noms des liens de navigation) ; Firefox et Safari ; zoom 200 % et texte agrandi ; mode contraste forcé ; clavier virtuel mobile ; états d'erreur et listes longues ; les autres filtres des segments (Envoyés, Écartés, Traités, Rejetés, etc.) à la touche Tab ; réordonnancement par flèches de `.qrow` sur plusieurs lignes ; nom des deux `<nav>` (aucun `aria-label` ; une seule est affichée à la fois sur bureau, le comportement à 900 px et en dessous n'a pas été examiné) .
+Lecteur d'écran (annonces, ordre de lecture, noms des liens de navigation) ; Firefox et Safari ; zoom 200 % et texte agrandi ; mode contraste forcé ; clavier virtuel mobile ; états d'erreur et listes longues ; les autres filtres des segments (Envoyés, Écartés, Traités, Rejetés, etc.) à la touche Tab ; nom des deux `<nav>` (aucun `aria-label` ; une seule est affichée à la fois sur bureau, le comportement à 900 px et en dessous n'a pas été examiné) .
 
 ## KB-1 corrigé (11/12/2026)
 
@@ -305,3 +305,16 @@ Mesuré dans un navigateur à 375 et 1366 px, sur les données fictives de `scri
 - **Annonces sans message affiché** (`#sr-status`) : résultat d'une aide LinkedIn, réussite d'un test de l'IA, passage de la limite de caractères. Toujours après un geste, jamais à l'affichage d'un écran ni pendant une mise à jour automatique.
 
 Tests : `web/fields.test.js`, `web/screens.test.js` et `web/focus.test.js`, tous lancés par `make test`.
+
+## Ordre des posts, choix annoncés et écrans d'entrée (26/12/2026)
+
+Mesuré dans un navigateur à 375 et 1366 px, en clair et en sombre, sur des données fictives (deux comptes X dont les posts alternent), avec de vraies touches pour Monter, le changement de jour, Échap et la note dépliée. Aucun lecteur d'écran réel n'a été utilisé.
+
+- **H-1 et K-1 corrigés.** L'accueil et la file du Calendrier ont les mêmes boutons « Monter » et « Descendre ». Le post change de place avec son voisin du même compte parmi les posts affichés : les heures se redistribuent compte par compte, et l'échange avec un post d'un autre compte ne changeait rien. Les boutons s'éteignent au bout de la file de chaque compte. Leur nom dit quel post ils déplacent. `.ev` et `.qrow` ne sont plus des arrêts de tabulation, et les flèches du clavier n'y agissent plus : les boutons font la même chose.
+- **Focus.** Après un déplacement, le focus reste sur le même bouton du même post. Si ce bouton vient de s'éteindre (première ou dernière place), il va à l'autre bouton de la ligne. Si le changement de jour fait sortir le post de la semaine affichée, il va à la ligne du post dans la file, juste dessous. Après « Abandonner la retouche », il va à la carte du post. Un focus parti ailleurs pendant la requête n'est pas repris. Un second clic pendant la requête, ou moins d'une demi-seconde après, est ignoré.
+- **Message.** Une réussite ne s'affiche que si une heure a changé, au bouton comme au glisser-déposer. Sinon « Rien n'a changé » est annoncé dans la zone polie, sans message à l'écran.
+- **Choix et panneaux.** Les cartes à choisir et les barres de filtres sont des groupes nommés, dont les boutons portent `aria-pressed`. « Choisir l'heure », « Modifier » et « Créer une campagne » portent `aria-expanded` et `aria-controls`. L'état est écrit au rendu : l'observateur posé sur toute la page est retiré.
+- **Écrans d'entrée.** Installation, connexion et « Studio injoignable » ont un titre de page, un `<h1>` et un `<main>`. L'assistant aussi, avec « Étape X sur N : nom » écrit au-dessus du titre et relié à lui par `aria-describedby` ; les barres de couleur sont ignorées par les lecteurs d'écran. Aucun niveau de titre n'est sauté.
+- **Mise à jour automatique.** Performances garde ses derniers chiffres pendant la demande suivante : un lien de l'Historique garde le focus, et les tableaux comme la semaine du Calendrier gardent leur défilement. Une note « Retouche non enregistrée » dépliée le reste, et son `<summary>` reste dans la tabulation.
+
+Tests : `web/states.test.js`, `web/moves.test.js`, `web/entry.test.js`, `web/scroll.test.js` et `web/kept.test.js`.

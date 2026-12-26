@@ -41,11 +41,12 @@ test("multi-comptes : IDs voice-field et src-primary-lbl préfixés par compte (
   assert.match(s, /aria-labelledby="src-primary-lbl-\$\{esc\(a\.name\)\}"/);
 });
 
-test("liens icône ✕ : nom accessible présent y compris sur ob-unwatch (KIN-1168)", () => {
+test("boutons icône ✕ : nom accessible présent y compris sur ob-unwatch (KIN-1168)", () => {
   const s = fs.readFileSync("web/app.js", "utf8");
   assert.match(s, /data-act="ob-unwatch"[^>]*title="Retirer"[^>]*aria-label="Retirer \$\{esc\(t\.value\)\}"/);
-  const bad = [...s.matchAll(/<a\b([^>]*)>✕<\/a>/g)].filter(m => !/\baria-label=/.test(m[1]));
-  assert.deepEqual(bad, []);
+  const all = [...s.matchAll(/<(\w+)\b([^>]*)>✕<\/\1>/g)];
+  assert.equal(all.length, 3);
+  assert.deepEqual(all.filter(m => m[1] !== "button" || !/\baria-label=/.test(m[2])), []);
 });
 
 test("tableaux de données : en-têtes <thead>/<th> sur Règles apprises et Journal, et <th> sur chaque <table> (KIN-1168)", () => {
@@ -79,8 +80,8 @@ test("CSP : aucun attribut style= en ligne dans web/app.js ni web/index.html (KI
 test("WCAG 2.5.8 : cibles tactiles minimales de 24x24px dans web/app.css", () => {
   const appCss = fs.readFileSync("web/app.css", "utf8");
   assert.match(appCss, /\.chip\{[^}]*display:inline-flex[^}]*align-items:center/);
-  assert.match(appCss, /a\.rm-x\{[^}]*min-width:24px[^}]*min-height:24px/);
-  assert.match(appCss, /a\.x-muted\{[^}]*min-width:24px[^}]*min-height:24px/);
+  assert.match(appCss, /\.link-btn\.rm-x\{[^}]*min-width:24px[^}]*min-height:24px/);
+  assert.match(appCss, /\.link-btn\.x-muted\{[^}]*min-width:24px[^}]*min-height:24px/);
   assert.match(appCss, /\.toggle\{[^}]*min-height:24px/);
   assert.match(appCss, /\.toggle input\{[^}]*height:24px[^}]*min-height:24px|\.toggle input\{[^}]*min-height:24px[^}]*height:24px/);
   assert.match(appCss, /\.toggle \.sw\{[^}]*height:24px/);
