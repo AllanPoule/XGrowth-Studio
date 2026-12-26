@@ -500,7 +500,8 @@ async function boot() {
     render();
     liReturn();
   } catch (e) {
-    $("#root").innerHTML = `<div class="authbox"><div class="card"><h3>Studio injoignable</h3><p class="muted">${esc(e.message)}</p><button class="btn" id="retry">Réessayer</button></div></div>`;
+    document.title = titled("Studio injoignable");
+    $("#root").innerHTML = `<main class="authbox"><div class="card"><h1>Studio injoignable</h1><p class="muted">${esc(e.message)}</p><button class="btn" id="retry">Réessayer</button></div></main>`;
     $("#retry").addEventListener("click", () => location.reload());
   }
 }
@@ -543,15 +544,17 @@ function applyTheme() {
 systemLight?.addEventListener?.("change", () => { if (themePref() === "auto") applyTheme() });
 
 // ------------------------------------------------------------------ écrans d'accès
-function authShell(inner) {
-  $("#root").innerHTML = `<div class="overlay"><div class="authbox">
+const titled = t => t + " · XGrowth Studio";
+function authShell(title, inner) {
+  document.title = titled(title);
+  $("#root").innerHTML = `<div class="overlay"><main class="authbox">
     <div class="brand brand-auth"><span class="mark">${I.logo}</span><span class="brandword">XGrowth<span class="brand-sub">STUDIO</span></span></div>
-    <div class="card">${inner}</div>
-    <p class="small faint ta-c mt-16">Logiciel libre sous AGPL-3.0 · <a href="${SOURCE_URL}" target="_blank" rel="noopener">code source</a></p></div></div>`;
+    <div class="card"><h1>${esc(title)}</h1>${inner}</div>
+    <p class="small faint ta-c mt-16">Logiciel libre sous AGPL-3.0 · <a href="${SOURCE_URL}" target="_blank" rel="noopener">code source</a></p></main></div>`;
 }
 
 function renderSetup() {
-  authShell(`<h3>Sécurisez votre studio</h3><p class="muted small">Entrez le code d'installation affiché par le serveur au démarrage (aussi dans <code>~/.xgrowth/setup-code.txt</code>), puis choisissez votre mot de passe.</p>
+  authShell("Sécurisez votre studio", `<p class="muted small">Entrez le code d'installation affiché par le serveur au démarrage (aussi dans <code>~/.xgrowth/setup-code.txt</code>), puis choisissez votre mot de passe.</p>
     <form id="f"><label class="l">Code d'installation</label><input aria-label="Code d'installation" name="code" placeholder="XXXXX-XXXXX" autocomplete="one-time-code" required>
     <label class="l">Mot de passe (10 caractères min.)</label><input aria-label="Mot de passe" name="pw" type="password" autocomplete="new-password" minlength="10" required>
     <label class="l" for="setup-pw2">Confirmez</label><input id="setup-pw2" name="pw2" type="password" autocomplete="new-password" required>
@@ -566,7 +569,7 @@ function renderSetup() {
 }
 
 function renderLogin() {
-  authShell(`<h3>Connexion</h3><p class="muted small">Votre studio est protégé par mot de passe.</p>
+  authShell("Connexion", `<p class="muted small">Votre studio est protégé par mot de passe.</p>
     <form id="f"><label class="l">Mot de passe</label><input aria-label="Mot de passe" name="pw" type="password" autocomplete="current-password" autofocus required>
     <div class="row mt-18"><button class="btn primary w-100">Entrer</button></div></form>`);
   $("#f").onsubmit = async e => {
@@ -595,7 +598,7 @@ ROUTES.splice(5, 0, ["reddit", "Reddit", I.radar]);
 const routesShown = () => ROUTES.filter(x => (x[0] !== "replies" || (S.accounts || []).some(a => a.platform === "linkedin")) && (x[0] !== "reddit" || hasReddit()));
 const route = () => (location.hash.replace(/^#\/?/, "") || "home").split("/")[0];
 // titre d'onglet français propre à chaque vue : « Vue · XGrowth Studio »
-const pageTitle = (k) => { const x = ROUTES.find(y => y[0] === k); return (x ? x[1] : "Accueil") + " · XGrowth Studio" };
+const pageTitle = (k) => { const x = ROUTES.find(y => y[0] === k); return titled(x ? x[1] : "Accueil") };
 const MOBILE_PRIMARY = ["home", "queue", "compose", "calendar"];
 let mobileMenuOpen = false;
 function setMobileMenu(open, { restoreFocus = false } = {}) {
@@ -2112,11 +2115,15 @@ const wizard = {
     // changement d'étape : le focus va au titre, qui annonce la nouvelle étape
     const moved = this.shown !== null && this.shown !== w.step;
     this.shown = w.step;
-    const first = w.addOnly ? 2 : 0;
+    // ajouter un compte : de « Compte X » à « Veille », où l'ajout se termine
+    const first = w.addOnly ? 2 : 0, shown = st.slice(first, w.addOnly ? 6 : undefined);
+    const where = `Étape ${w.step - first + 1} sur ${shown.length} : ${st[w.step]}`;
+    document.title = titled(where);
     $("#root").innerHTML = `<div class="overlay"><div class="ob">
-      <div class="ob-top"><span class="mark">${I.logo}</span><span class="brandword">XGrowth<span class="brand-sub">STUDIO</span></span><div class="steps">${st.slice(first).map((_, i) => `<i class="${i + first === w.step ? "on" : i + first < w.step ? "done" : ""}"></i>`).join("")}</div></div>
-      <div id="obv"></div></div></div>`;
+      <div class="ob-top"><span class="mark">${I.logo}</span><span class="brandword">XGrowth<span class="brand-sub">STUDIO</span></span><div class="steps" aria-hidden="true">${shown.map((_, i) => `<i class="${i + first === w.step ? "on" : i + first < w.step ? "done" : ""}"></i>`).join("")}</div></div>
+      <main><p id="ob-step" class="ob-step">${esc(where)}</p><div id="obv"></div></main></div></div>`;
     this["s" + w.step]($("#obv"));
+    $("#obv h1").setAttribute("aria-describedby", "ob-step"); // le titre reçoit le focus : l'étape est lue avec lui
     focusRestore(snap, lost || moved);
   },
   nav(nextLabel = "Continuer", opts = {}) {
