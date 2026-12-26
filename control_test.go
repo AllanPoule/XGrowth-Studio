@@ -368,3 +368,41 @@ func TestControlConnectionIssuesRejectsInvalidXAPITokenEnv(t *testing.T) {
 		t.Fatalf("valid-perso attendu dans Unmonitored : %v", r.Unmonitored)
 	}
 }
+
+// Un passage arrêté par la garde d'écriture n'est pas un passage normal : le
+// dernier passage normal garde son heure, dans le même processus comme après un
+// redémarrage, et une panne qui dure est signalée.
+func TestControlStoppedPassIsNotANormalPass(t *testing.T) {
+	e := newEnv(t)
+	e.st.logf = func(string, ...any) {}
+	e.st.every = time.Minute
+	loops := func() []LoopHealth { return e.st.ControlReport(e.st.store.Snapshot()).Loops }
+	e.st.Tick(t.Context())
+	normal := e.now
+
+	restore := breakSave(t, e.st.store.path)
+	for range 6 {
+		e.now = e.now.Add(time.Minute)
+		e.st.Tick(t.Context())
+	}
+	for _, again := range []bool{false, true} {
+		if again {
+			restart(t, e)
+			e.st.every = time.Minute
+		}
+		for _, l := range loops() {
+			if l.LastAt == nil || !l.LastAt.Equal(normal) || !l.Stale || l.StoppedAt == nil || !l.StoppedAt.Equal(e.now) {
+				t.Fatalf("redémarrage=%v, passage arrêté noté comme normal : %+v", again, l)
+			}
+		}
+	}
+
+	restore()
+	e.now = e.now.Add(time.Minute)
+	e.st.Tick(t.Context())
+	for _, l := range loops() {
+		if l.LastAt == nil || !l.LastAt.Equal(e.now) || l.Stale || l.StoppedAt != nil {
+			t.Fatalf("passage normal après la panne : %+v", l)
+		}
+	}
+}

@@ -77,6 +77,8 @@ dernière version.
   s'écrit pas. L'attente après une erreur de l'IA et l'analyse lancée à la main ne changent pas.
 - **Sauvegarde du jour en échec** : une ligne au journal du processus au début de la panne et une à son retour, au lieu de
   plusieurs par passage. La sauvegarde est toujours réessayée à chaque passage.
+- **Passage arrêté par une panne d'écriture** : il n'est plus noté comme un passage normal. Si la panne dure, le centre de
+  contrôle signale les boucles comme trop anciennes, et `GET /api/state` donne l'heure de l'arrêt (`stoppedAt`).
 - **Essais de l'IA** : après un échec ou une réponse incomplète, le tri, les actualités et la synthèse attendent
   1, 2, 4, 8, 16 puis 32 min (60 au plus), par file et par compte. Un contenu n'est essayé que 5 fois quand l'IA répond
   sans résultat utilisable ; une panne (réseau, délai, clé, quota, plafond de dépense, erreur serveur) ne compte pas

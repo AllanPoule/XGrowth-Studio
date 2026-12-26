@@ -1643,8 +1643,9 @@ func (s *Studio) TickPublish(ctx context.Context) map[string]any {
 	if !s.beginLoop(schedulerLoopPublish) {
 		return out
 	}
-	defer s.endLoop(schedulerLoopPublish)
-	if !s.diskReady() {
+	ready := s.diskReady()
+	defer s.endLoop(schedulerLoopPublish, ready)
+	if !ready {
 		return out
 	}
 	if r := s.PublishDue(ctx); len(r) > 0 {
@@ -1667,8 +1668,9 @@ func (s *Studio) TickAI(ctx context.Context) map[string]any {
 	if !s.beginLoop(schedulerLoopAI) {
 		return out
 	}
-	defer s.endLoop(schedulerLoopAI)
-	if !s.diskReady() {
+	ready := s.diskReady()
+	defer s.endLoop(schedulerLoopAI, ready)
+	if !ready {
 		return out
 	}
 	ctx = schedulerCtx(ctx)
