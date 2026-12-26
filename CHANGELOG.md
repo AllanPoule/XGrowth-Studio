@@ -81,7 +81,7 @@ dernière version.
   rédigée, et le journal ne le dit qu'au début et à la fin. Si une commande `xgrowth` écrit `data.json` avant que les
   brouillons gardés en mémoire soient enregistrés, ils sont perdus : le journal le dit, l'actualité n'est pas notée comme
   rédigée et elle est essayée de nouveau après l'attente habituelle. Un brouillon supprimé après son enregistrement ne
-  fait pas rappeler l'IA.
+  fait pas rappeler l'IA. Pendant l'attente qui suit un essai sans résultat, `sources.json` n'est plus réécrit.
 - **Analyse automatique des performances** : l'essai est écrit avant l'appel à l'IA, comme pour le tri, les actualités et
   la synthèse. Sur un disque presque plein, un redémarrage ne rappelle plus l'IA : aucun appel tant que l'essai ne
   s'écrit pas. L'attente après une erreur de l'IA et l'analyse lancée à la main ne changent pas.

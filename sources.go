@@ -600,6 +600,9 @@ func (s *Studio) DraftNews(ctx context.Context) []NewsResult {
 		if len(items) == 0 {
 			continue
 		}
+		if d.aiQueueWaiting(aiNews, a.Name, now.UTC()) {
+			continue // aucun appel possible : inutile d'essayer d'écrire sources.json
+		}
 		day := now.In(location(a)).Format("2006-01-02")
 		count := st.NewsCount
 		if st.NewsDay != day {
