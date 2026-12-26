@@ -168,10 +168,14 @@ func TestStoppedCLIStopsItsSubprocesses(t *testing.T) {
 				ch := runFake(ctx)
 				p.wait("enfant")
 				p.wait("petit-enfant")
+				start := time.Now()
 				if how == "annulation" {
 					cancel()
 				}
 				r := soon(t, ch, "runCLI")
+				if took := time.Since(start); how == "annulation" && took >= cliWaitDelay {
+					t.Errorf("rendu après %s : le groupe devait s'arrêter tout de suite", took)
+				}
 				var own ownError
 				if !errors.As(r.err, &own) || r.err.Error() != want || !errors.Is(r.err, cause) {
 					t.Errorf("erreur %v, attendu %q", r.err, want)
@@ -285,6 +289,7 @@ func TestCompleteAnswerOfAStoppedCLIIsKept(t *testing.T) {
 		{"Claude Code", "claude", "echo '" + claudeDraft + "'", &claudeCodeAI{}, true},
 		{"Claude Code, texte", "claude", `echo '{"result":"{\"text\":\"réponse payée\"}"}'`, &claudeCodeAI{}, true},
 		{"Claude Code coupé", "claude", `printf '{"is_error":false,"structured_output":{"text":"répon'`, &claudeCodeAI{}, false},
+		{"Claude Code illisible", "claude", `echo '{"result":"x","is_error":"non"}'`, &claudeCodeAI{}, false},
 		{"Claude Code vide", "claude", `echo '{}'`, &claudeCodeAI{}, false},
 		{"Claude Code muet", "claude", ":", &claudeCodeAI{}, false},
 		{"Codex", "codex", last + `echo '{"text":"réponse payée"}' > "$f"`, &codexAI{}, true},
@@ -314,6 +319,20 @@ func TestCompleteAnswerOfAStoppedCLIIsKept(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Même chose quand c'est le délai qui arrête la CLI.
+func TestCompleteAnswerSurvivesTheTimeout(t *testing.T) {
+	p := newProcs(t)
+	setCLITimeout(t, time.Second)
+	fakeClaude(t, "echo '"+claudeDraft+"'\n"+p.save("cli", "$$")+"\nexec sleep 60")
+	var out DraftOut
+	done := make(chan error, 1)
+	go func() { done <- (&claudeCodeAI{}).JSON(context.Background(), "s", "u", draftSchema, &out) }()
+	if err := soon(t, done, "la demande"); err != nil || out.Text != "réponse payée" {
+		t.Errorf("réponse perdue : %v %+v", err, out)
+	}
+	p.gone("cli")
 }
 
 // Réponse normale, erreur de la CLI, CLI absente : rien ne change.
