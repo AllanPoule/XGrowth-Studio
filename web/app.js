@@ -817,17 +817,25 @@ function handActions(p) {
   ${feedbackRow(p, "Plus court, plus direct…")}`;
 }
 
+// Panneaux « Choisir l'heure » ouverts : id du brouillon -> créneau saisi. Un rendu les laisse ouverts, avec leur saisie.
+const slotDrafts = new Map();
+for (const ev of ["input", "change"]) document.addEventListener(ev, e => {
+  const id = e.target?.closest?.("[data-at]")?.dataset.at;
+  if (id && slotDrafts.has(id)) slotDrafts.set(id, e.target.value);
+});
+
 function queueActions(p) {
+  const open = slotDrafts.has(p.id);
   return `<div class="tw-actions">
     <button class="btn primary sm" data-act="validate" data-id="${esc(p.id)}">${I.check} Valider</button>
-    <button class="btn sm" data-act="validate-at" data-id="${esc(p.id)}" aria-expanded="false" aria-controls="at-box-${esc(p.id)}">${I.clock} Choisir l'heure</button>
+    <button class="btn sm" data-act="validate-at" data-id="${esc(p.id)}" aria-expanded="${open}" aria-controls="at-box-${esc(p.id)}">${I.clock} Choisir l'heure</button>
     <button class="btn sm" data-act="now" data-id="${esc(p.id)}">${I.send} Publier maintenant</button>
     <span class="spacer"></span>
     <button class="btn sm ghost" data-act="save" data-id="${esc(p.id)}">Enregistrer</button>
     <button class="btn sm ghost danger" data-act="reject" data-id="${esc(p.id)}">Rejeter</button>
   </div>
   ${feedbackRow(p, "Plus court, plus direct, ajoute un exemple…")}
-  <div id="at-box-${esc(p.id)}" class="row row-end hidden mt-10" data-at="${esc(p.id)}">${field("at-" + p.id, "Date et heure de publication", `<input id="at-${esc(p.id)}" type="datetime-local" class="w-auto">`)}<button class="btn sm primary" data-act="validate-at-go" data-id="${esc(p.id)}">Planifier</button></div>`;
+  <div id="at-box-${esc(p.id)}" class="row row-end${open ? "" : " hidden"} mt-10" data-at="${esc(p.id)}">${field("at-" + p.id, "Date et heure de publication", `<input id="at-${esc(p.id)}" type="datetime-local" class="w-auto" value="${esc(slotDrafts.get(p.id) || "")}">`)}<button class="btn sm primary" data-act="validate-at-go" data-id="${esc(p.id)}">Planifier</button></div>`;
 }
 
 function empty(icon, title, sub, cta) {
@@ -893,8 +901,8 @@ function vHome(v) {
     </div>
     <h2>Écrire vite</h2>${composerBox("home")}
     <div class="grid2 mt-4">
-      <div><h2>Prochains posts</h2>${next ? `<div class="qlist" data-dropqueue>${planned.slice(0, 6).map(queueTile).join("")}</div>
-        <p class="hint">Glissez une tuile pour changer l'ordre, ou déposez-y un brouillon pour le valider à cet endroit : les heures suivent la programmation du compte.</p>`
+      <div><h2>Prochains posts</h2>${next ? `<div class="qlist" data-dropqueue>${planned.slice(0, 6).map((p, i, list) => queueTile(p, list)).join("")}</div>
+        <p class="hint">Changez l'ordre avec Monter et Descendre, ou en glissant une tuile : il vaut compte par compte, et les heures suivent la programmation du compte. Déposez ici un brouillon pour le valider à cet endroit.</p>`
         : `<div class="qlist" data-dropqueue>${empty(I.cal, "Rien de planifié", "Validez un brouillon, ou glissez-le ici : il prend le prochain créneau libre.")}</div>`}</div>
       <div><h2>Derniers brouillons</h2>${drafts.length ? drafts.map(p => `<a href="#/queue" class="a-block" draggable="true" data-drag="draft" data-id="${esc(p.id)}">${tweetCard(p, "view")}</a>`).join("") : empty(I.inbox, "Aucun brouillon", "Générez-en depuis Créer ou la Veille.")}</div>
     </div>`;
@@ -920,11 +928,28 @@ function sparkline(posts) {
 // redistribue les heures déjà calculées, déposer sur un jour prend le premier
 // créneau libre de ce jour, déposer un brouillon le valide (signé) à cet endroit.
 
-function queueTile(p) {
-  const drag = p.status === "scheduled" && !p.campaignId;
+const canMove = p => p.status === "scheduled" && !p.campaignId;
+// Le post tel qu'un bouton le nomme : compte, date, début du texte.
+function postName(p) {
+  const t = [...String(p.text || "").replace(/\s+/g, " ").trim()];
+  return `le post de ${isLI(p.account) ? "" : "@"}${handleOf(p.account)}, ${fmtDate(p.scheduledAt)} : « ${t.length > 50 ? t.slice(0, 50).join("").trimEnd() + "…" : t.join("")} »`;
+}
+// Monter et Descendre, partout où la file s'affiche (list : les posts affichés, dans l'ordre). Le serveur redistribue
+// les heures compte par compte : le post change de place avec son voisin du même compte, jamais avec celui d'un autre.
+function moveButtons(list, p) {
+  const mine = list.filter(x => canMove(x) && x.account === p.account), i = mine.findIndex(x => x.id === p.id);
+  const btn = (d, arrow, verb) => {
+    const other = mine[i + d];
+    return `<button type="button" class="btn sm ghost" data-act="q-move" data-id="${esc(p.id)}" data-d="${d}"${other ? ` data-with="${esc(other.id)}"` : " disabled"} aria-label="${esc(`${verb} ${postName(p)}`)}"><span aria-hidden="true">${arrow}</span> ${verb}</button>`;
+  };
+  return `<div class="qmv">${btn(-1, "↑", "Monter")}${btn(1, "↓", "Descendre")}</div>`;
+}
+
+function queueTile(p, list = [p]) {
+  const drag = canMove(p);
   return `<div class="qtile ${drag ? "" : "fixed"}"${drag ? ` draggable="true" data-drag="planned" data-id="${esc(p.id)}"` : ""}>
     <div class="row"><span class="qt-when">${p.status === "validated" ? "Dans la minute" : esc(fmtDate(p.scheduledAt))}</span><span class="small muted">@${esc(handleOf(p.account))}</span><span class="spacer"></span>${drag ? `<span class="qt-grip" aria-hidden="true">⋮⋮</span>` : ""}</div>
-    <div class="qt-text">${esc(p.text)}</div></div>`;
+    <div class="qt-text">${esc(p.text)}</div>${drag ? moveButtons(list, p) : ""}</div>`;
 }
 
 let DRAG = null;
@@ -961,24 +986,36 @@ function bindDnD(root) {
     day.addEventListener("drop", e => {
       e.preventDefault(); clearMarks();
       const d = DRAG;
-      if (d?.kind === "planned") run(null, () => api(`/api/posts/${d.id}/move`, { day: day.dataset.dropday }), r => `Reprogrammé ${fmtDate(r.scheduledAt)}`);
+      if (d?.kind === "planned") run(null, () => api(`/api/posts/${d.id}/move`, { day: day.dataset.dropday }), movedMsg(r => `Reprogrammé ${fmtDate(r.scheduledAt)}`));
     });
   });
 }
 
-// déplacement sans souris : le serveur choisit l'heure selon la programmation du compte
-async function moveToDay(id, day, delta) {
-  const to = TZ.addDays(day, delta);
-  try { await run(null, () => api(`/api/posts/${id}/move`, { day: to }), r => `Reprogrammé ${fmtDate(r.scheduledAt)}`) } catch {}
-  $(`.ev[data-id="${id}"]`)?.focus();
+const ORDER_MSG = "Nouvel ordre enregistré : les heures suivent la programmation";
+// Message d'un déplacement : une réussite ne s'affiche que si une heure a vraiment changé. Les heures d'avant sont
+// relevées à l'appel, donc avant la requête.
+function movedMsg(ok) {
+  const before = new Map(S.posts.map(p => [p.id, +new Date(p.scheduledAt)]));
+  return r => {
+    if ([r].flat().some(p => before.get(p.id) !== +new Date(p.scheduledAt))) return typeof ok === "function" ? ok(r) : ok;
+    announce("Rien n'a changé : ce post garde sa place et son heure");
+    return "";
+  };
 }
-async function moveInQueue(id, delta) {
-  const list = $("[data-dropqueue]");
-  const ids = $$(":scope > [data-drag=planned]", list || document).map(el => el.dataset.id), i = ids.indexOf(id), j = i + delta;
-  if (!list || i < 0 || j < 0 || j >= ids.length) return;
-  [ids[i], ids[j]] = [ids[j], ids[i]];
-  try { await run(null, () => api("/api/schedule/reorder", { ids }), "Nouvel ordre enregistré : les heures suivent la programmation") } catch {}
-  $(`.qrow[data-id="${id}"]`)?.focus();
+// Déplacement par bouton. Un second clic rapproché est ignoré : après le premier, la ligne a bougé, et le pointeur
+// est peut-être déjà sur un autre post.
+const MOVE_GAP = 500;
+let moving = false, movedAt = -Infinity;
+async function moveByButton(b, fn, ok) {
+  if (moving || Date.now() - movedAt < MOVE_GAP) return;
+  const { act, id, d } = b.dataset;
+  moving = true;
+  try { await run(null, fn, movedMsg(ok)) } catch {} finally { moving = false; movedAt = Date.now() }
+  // le focus suit le post : le même bouton, ou l'autre de sa ligne s'il vient de s'éteindre. Un focus parti ailleurs y reste.
+  const at = document.activeElement;
+  if (at && at !== document.body && at.id !== "view" && !(at.dataset.act === act && at.dataset.id === id)) return;
+  const btns = $$(`[data-act="${act}"][data-id="${CSS.escape(id)}"]`).filter(x => !x.disabled);
+  (btns.find(x => x.dataset.d === d) || btns[0])?.focus();
 }
 document.addEventListener("keydown", e => {
   // un appui ne ferme qu'une chose : le menu mobile d'abord (écouteur plus bas), le message à l'appui suivant
@@ -986,11 +1023,6 @@ document.addEventListener("keydown", e => {
     const last = $$("#toasts .toast").sort((a, b) => b._seq - a._seq)[0];
     if (last) { e.preventDefault(); last._dismiss(); return }
   }
-  const el = e.target.closest?.("[data-drag=planned][tabindex]");
-  if (!el || e.target !== el || e.altKey || e.ctrlKey || e.metaKey) return;
-  const k = e.key;
-  if ((k === "ArrowLeft" || k === "ArrowRight") && el.dataset.day) { e.preventDefault(); moveToDay(el.dataset.id, el.dataset.day, k === "ArrowLeft" ? -1 : 1) }
-  else if ((k === "ArrowUp" || k === "ArrowDown") && el.classList.contains("qrow")) { e.preventDefault(); moveInQueue(el.dataset.id, k === "ArrowUp" ? -1 : 1) }
 });
 
 async function dropOnQueue(list, d, before) {
@@ -1006,7 +1038,7 @@ async function dropOnQueue(list, d, before) {
   const i = before ? ids.indexOf(before.dataset.id) : -1;
   ids.splice(i < 0 ? ids.length : i, 0, d.id);
   if (ids.length < 2) return;
-  return run(null, () => api("/api/schedule/reorder", { ids }), "Nouvel ordre enregistré : les heures suivent la programmation");
+  return run(null, () => api("/api/schedule/reorder", { ids }), movedMsg(ORDER_MSG));
 }
 
 function composerBox(ctx) {
@@ -1098,17 +1130,16 @@ function vCalendar(v) {
   const evs = S.posts.filter(p => mine(p) && ["scheduled", "validated", "publishing", "manual", "published"].includes(p.status))
     .map(p => { const t = p.status === "published" ? p.publishedAt : p.scheduledAt; return { p, t: new Date(t), day: TZ.dayKeyIn(t, zone) } });
   const planned = S.posts.filter(p => mine(p) && (p.status === "scheduled" || p.status === "validated" || p.status === "manual")).sort((a, b) => new Date(a.scheduledAt) - new Date(b.scheduledAt));
-  const movable = p => p.status === "scheduled" && !p.campaignId;
-  const ev = (e, i) => `<div class="ev ${e.p.status === "published" ? "pub" : ""}" title="${esc(e.p.text)}"${movable(e.p) ? ` draggable="true" data-drag="planned" data-id="${esc(e.p.id)}" data-day="${e.day}" tabindex="0" aria-label="Post de ${TZ.timeIn(e.t, zone)} : flèches gauche et droite pour changer de jour"` : ""}><div class="t">${TZ.timeIn(e.t, zone)} · ${isLI(e.p.account) ? "" : "@"}${esc(handleOf(e.p.account))} ${linePill(e.p)}</div><div class="x">${esc(e.p.text)}</div>
-    ${movable(e.p) ? `<div class="evmv"><button class="btn sm ghost" data-act="ev-move" data-id="${esc(e.p.id)}" data-day="${e.day}" data-d="-1" aria-label="Déplacer au jour précédent" title="Jour précédent">${I.arrowL}</button><button class="btn sm ghost" data-act="ev-move" data-id="${esc(e.p.id)}" data-day="${e.day}" data-d="1" aria-label="Déplacer au jour suivant" title="Jour suivant">${I.arrowR}</button></div>` : ""}</div>`;
-  const q = (p, i) => p.status === "scheduled" && !p.campaignId
-    ? `<div draggable="true" data-drag="planned" data-id="${esc(p.id)}" tabindex="0" class="qrow" aria-label="Post planifié : flèches haut et bas pour changer l'ordre">${tweetCard(p, "planned")}<div class="qmv"><button class="btn sm ghost" data-act="q-move" data-id="${esc(p.id)}" data-d="-1" ${i === 0 ? "disabled" : ""} aria-label="Monter dans la file">↑ Monter</button><button class="btn sm ghost" data-act="q-move" data-id="${esc(p.id)}" data-d="1" ${i === planned.length - 1 ? "disabled" : ""} aria-label="Descendre dans la file">↓ Descendre</button></div></div>`
+  const ev = e => `<div class="ev ${e.p.status === "published" ? "pub" : ""}" title="${esc(e.p.text)}"${canMove(e.p) ? ` draggable="true" data-drag="planned" data-id="${esc(e.p.id)}"` : ""}><div class="t">${TZ.timeIn(e.t, zone)} · ${isLI(e.p.account) ? "" : "@"}${esc(handleOf(e.p.account))} ${linePill(e.p)}</div><div class="x">${esc(e.p.text)}</div>
+    ${canMove(e.p) ? `<div class="evmv"><button class="btn sm ghost" data-act="ev-move" data-id="${esc(e.p.id)}" data-day="${e.day}" data-d="-1" aria-label="${esc("Jour précédent : déplacer " + postName(e.p))}" title="Jour précédent">${I.arrowL}</button><button class="btn sm ghost" data-act="ev-move" data-id="${esc(e.p.id)}" data-day="${e.day}" data-d="1" aria-label="${esc("Jour suivant : déplacer " + postName(e.p))}" title="Jour suivant">${I.arrowR}</button></div>` : ""}</div>`;
+  const q = p => canMove(p)
+    ? `<div draggable="true" data-drag="planned" data-id="${esc(p.id)}" class="qrow">${tweetCard(p, "planned")}${moveButtons(planned, p)}</div>`
     : tweetCard(p, "planned");
   v.innerHTML = `<div class="head"><div><h1>Calendrier</h1><p>${planned.length} post${planned.length > 1 ? "s" : ""} planifié${planned.length > 1 ? "s" : ""} pour ${isLI(a.name) ? "" : "@"}${esc(a.handle || a.name)}. <span class="tzlabel" title="Les jours et les heures suivent le fuseau du compte, pas celui de votre navigateur">Heures : ${esc(TZ.zoneLabel(zone))}${zone !== TZ.browserZone() ? ` · votre navigateur : ${esc(TZ.zoneLabel(TZ.browserZone()))}` : ""}</span></p></div>
     <div class="row">${S.accounts.length > 1 ? ctxSelect(false, "cal-acc") : ""}${lineFilter()}<button class="btn sm" data-act="week" data-d="-1" aria-label="Semaine précédente">${I.arrowL}</button><button class="btn sm" data-act="week" data-d="0">Cette semaine</button><button class="btn sm" data-act="week" data-d="1" aria-label="Semaine suivante">${I.arrowR}</button><button class="btn sm" data-act="publish-due">${I.send} Publier ce qui est dû</button></div></div>
     <div class="week" ${scroller("Calendrier de la semaine")}>${days.map(k => `<div class="day ${k === today ? "today" : ""}" data-dropday="${k}"><div class="d">${TZ.dayLabel(k)}<b>${TZ.dayNum(k)}</b></div>
       ${evs.filter(e => e.day === k).sort((x, y) => x.t - y.t).map(ev).join("")}</div>`).join("")}</div>
-    <h2>File de publication</h2>${planned.length ? `<p class="hint mt-n6">Glissez un post sur un jour pour le caler au premier créneau libre de ce jour, ou dans la file pour changer l'ordre. Au clavier ou sur mobile : les boutons ‹ › d'un post changent son jour, ↑ ↓ changent son rang dans la file.</p>
+    <h2>File de publication</h2>${planned.length ? `<p class="hint mt-n6">Glissez un post sur un jour pour le caler au premier créneau libre de ce jour, ou dans la file pour changer l'ordre. Au clavier ou sur mobile : les boutons ← → d'un post changent son jour, Monter et Descendre changent son rang dans la file.</p>
       <div data-dropqueue>${planned.map(q).join("")}</div>` : empty(I.cal, "Rien de planifié", "Les posts validés apparaissent ici.")}`;
   bindDnD(v);
 }
@@ -1630,7 +1661,9 @@ const actions = {
   async validate(b) { await doValidate(b, {}) },
   async now(b) { if (confirm("Publier ce post sur X dans la minute ?")) await doValidate(b, { now: true }) },
   async "validate-at"(b) {
-    if (!toggleDisclosure(b)) clearFieldError($(`[data-at="${b.dataset.id}"] input`));
+    const id = b.dataset.id, el = $(`[data-at="${CSS.escape(id)}"] input`);
+    if (toggleDisclosure(b)) slotDrafts.set(id, el.value);
+    else { slotDrafts.delete(id); clearFieldError(el) }
   },
   async "validate-at-go"(b) {
     const el = b.closest("[data-at]").querySelector("input"), v = el.value;
@@ -1754,8 +1787,15 @@ const actions = {
   async "mark-published"(b) { const url = (prompt("Lien du post LinkedIn (facultatif) :") || "").trim(); await run(b, () => api(`/api/posts/${b.dataset.id}/mark-published`, { url }), "Marqué comme publié") },
   async unschedule(b) { await run(b, () => api(`/api/posts/${b.dataset.id}/unschedule`, {}), "Renvoyé en brouillon") },
   async "publish-due"(b) { await run(b, () => api("/api/publish-due", {}), r => r.length ? `${r.length} post(s) traité(s)` : "Rien n'était dû") },
-  async "ev-move"(b) { await moveToDay(b.dataset.id, b.dataset.day, +b.dataset.d) },
-  async "q-move"(b) { await moveInQueue(b.dataset.id, +b.dataset.d) },
+  // changer de jour : le serveur choisit l'heure selon la programmation du compte
+  async "ev-move"(b) {
+    const { id, day, d } = b.dataset;
+    await moveByButton(b, () => api(`/api/posts/${id}/move`, { day: TZ.addDays(day, +d) }), r => `Reprogrammé ${fmtDate(r.scheduledAt)}`);
+  },
+  async "q-move"(b) {
+    const { id, with: other, d } = b.dataset;
+    if (other) await moveByButton(b, () => api("/api/schedule/reorder", { ids: +d < 0 ? [id, other] : [other, id] }), ORDER_MSG);
+  },
   async week(b) { const d = +b.dataset.d; store.set("weekOff", d === 0 ? 0 : +store.get("weekOff", 0) + d); render() },
   async "mk-reply"(b) { await mkReply(b, false) },
   async "mk-quote"(b) { await mkReply(b, true) },
@@ -1967,7 +2007,9 @@ async function doValidate(b, extra) {
         extra = { ...extra, ackTics: true };
       }
     }
-    return api(`/api/posts/${id}/validate`, { by, ...extra });
+    const done = await api(`/api/posts/${id}/validate`, { by, ...extra });
+    slotDrafts.delete(id);
+    return done;
   }, r => r.status === "validated" ? "Validé : publication dans la minute" : `Planifié ${rel(r.scheduledAt)} (${fmtDate(r.scheduledAt)})`);
 }
 
