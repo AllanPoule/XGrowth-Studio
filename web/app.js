@@ -205,6 +205,9 @@ async function pushEdit(id) {
     throw err;
   }
 }
+// Retouche enregistrée, puis action sur le post. Toujours dans la fonction donnée à run() : bouton bloqué dès le clic,
+// conflit ou panne affichés, et rien n'est demandé après un échec.
+async function pushThen(id, path, body = {}) { await pushEdit(id); return api(`/api/posts/${id}/${path}`, body) }
 // Une retouche ne remplace le texte affiché que sur un brouillon : planifié ou publié ailleurs, le post montre son
 // vrai texte. La retouche reste dans le navigateur, et l'écran le dit.
 const isDraft = p => p.status === "draft" || p.status === "failed";
@@ -1696,6 +1699,8 @@ function readAccountForm(card, base) {
 }
 
 // ------------------------------------------------------------------ actions (délégation)
+// Zone où s'écrit le résultat d'une aide LinkedIn. À chercher après la réponse : un rendu a pu la remplacer entre-temps.
+const liOut = id => $(`[data-li-out="${id}"]`);
 const actions = {
   async theme() {
     const next = THEMES[(THEMES.indexOf(themePref()) + 1) % THEMES.length];
@@ -1758,7 +1763,7 @@ const actions = {
   async rewrite(b) {
     const id = b.dataset.id, el = $(`[data-fb="${id}"]`), fb = el.value.trim();
     if (!fb) return setFieldError(el, "Écrivez d'abord ce qu'il faut changer");
-    await run(b, async () => { await pushEdit(id); return api(`/api/posts/${id}/rewrite`, { feedback: fb }) }, "Réécrit", { wait: "Réécriture…" });
+    await run(b, () => pushThen(id, "rewrite", { feedback: fb }), "Réécrit", { wait: "Réécriture…" });
   },
   async "li-reply-draft"(b) {
     const el = $("#rp-target"), target = el.value.trim(), url = $("#rp-url").value.trim();
@@ -1771,21 +1776,20 @@ const actions = {
   },
   async "hand-done"(b) {
     const id = b.dataset.id;
-    await pushEdit(id);
-    await run(b, () => api(`/api/posts/${id}/handled`, {}), "Marqué comme traité");
+    await run(b, () => pushThen(id, "handled"), "Marqué comme traité");
   },
   async "li-hooks"(b) {
-    const id = b.dataset.id, out = $(`[data-li-out="${id}"]`);
-    await pushEdit(id);
-    const r = await run(b, () => api(`/api/posts/${id}/hooks`, {}), null, { wait: "Accroches…", noReload: true });
+    const id = b.dataset.id;
+    const r = await run(b, () => pushThen(id, "hooks"), null, { wait: "Accroches…", noReload: true }), out = liOut(id);
+    if (!out) return;
     out.innerHTML = r.hooks.length ? `<div class="small muted">Choisissez une première ligne, ou aucune (rien ne change sans « Appliquer ») :</div>${r.hooks.map(h => `<div class="row mt-4"><span class="fx-1">${esc(h)}</span><button class="btn sm" data-act="li-hook-apply" data-id="${esc(id)}" data-hook="${esc(h)}">Appliquer</button></div>`).join("")}` : `<div class="small muted">Aucune accroche proposée.</div>`;
     announce(r.hooks.length ? `${r.hooks.length} accroche(s) proposée(s) sous le brouillon` : "Aucune accroche proposée");
   },
   async "li-hook-apply"(b) { await run(b, () => api(`/api/posts/${b.dataset.id}/hooks/apply`, { hook: b.dataset.hook }), "Accroche appliquée : contrôle anti-tics à relancer") },
   async "li-humanize"(b) {
-    const id = b.dataset.id, out = $(`[data-li-out="${id}"]`);
-    await pushEdit(id);
-    const r = await run(b, () => api(`/api/posts/${id}/humanize`, {}), null, { wait: "Humanizer…", noReload: true });
+    const id = b.dataset.id;
+    const r = await run(b, () => pushThen(id, "humanize"), null, { wait: "Humanizer…", noReload: true }), out = liOut(id);
+    if (!out) return;
     out.innerHTML = `<div class="small muted">Version proposée (rien n'est appliqué sans clic) :</div><div class="sample pre-wrap">${esc(r.text)}</div>
       ${r.changes.length ? `<ul class="small tics">${r.changes.map(c => `<li>${esc(c)}</li>`).join("")}</ul>` : `<div class="small muted">Aucun changement proposé.</div>`}
       <div class="row mt-6"><span class="spacer"></span><button class="btn sm primary" data-act="li-humanize-apply" data-id="${esc(id)}">Appliquer cette version</button></div>`;
@@ -1797,17 +1801,17 @@ const actions = {
     await run(b, () => api(`/api/posts/${b.dataset.id}/humanize/apply`, { text }), "Version appliquée : contrôle anti-tics à relancer");
   },
   async "li-audit"(b) {
-    const id = b.dataset.id, out = $(`[data-li-out="${id}"]`);
-    await pushEdit(id);
-    const r = await run(b, () => api(`/api/posts/${id}/audit`, {}), null, { wait: "Audit…", noReload: true });
+    const id = b.dataset.id;
+    const r = await run(b, () => pushThen(id, "audit"), null, { wait: "Audit…", noReload: true }), out = liOut(id);
+    if (!out) return;
     out.innerHTML = `<div class="small muted">Audit (informatif, ne bloque rien) · ${r.chars} caractères, accroche de ${r.hookChars}</div>${ticsHTML(r.tics)}
       ${r.suggestions.length ? `<ul class="small tics">${r.suggestions.map(x => `<li><b>${esc(x.area)}</b> : ${esc(x.advice)}</li>`).join("")}</ul>` : `<div class="small muted">Pas de suggestion.</div>`}`;
     announce(`Audit terminé : ${r.suggestions.length} suggestion(s), ${ticsText(r.tics)}`);
   },
   async "li-tics"(b) {
-    const id = b.dataset.id, out = $(`[data-li-out="${id}"]`);
-    await pushEdit(id);
-    const r = await run(b, () => api(`/api/posts/${id}/tics`, {}), null, { noReload: true });
+    const id = b.dataset.id;
+    const r = await run(b, () => pushThen(id, "tics"), null, { noReload: true }), out = liOut(id);
+    if (!out) return;
     out.innerHTML = ticsHTML(r.tics);
     announce(`Contrôle terminé : ${ticsText(r.tics)}`);
   },
@@ -2453,7 +2457,7 @@ function vReddit(v) {
   if (sel) sel.onchange = e => { store.set("rdAcc", e.target.value); render(); }; // tout l'écran suit : listes, réglages, compteur
   bindDraftEditors(v);
   setTimeout(loadSources, 0);
-  if (!RDT) api("/api/reddit").then(r => { RDT = r; if (route() === "reddit" && !dirty && !typing()) render() }).catch(() => {});
+  if (!RDT) api("/api/reddit").then(r => { RDT = r; if (route() === "reddit" && !dirty && !typing() && !busy) render() }).catch(() => {});
 }
 
 Object.assign(actions, {
@@ -2472,8 +2476,7 @@ Object.assign(actions, {
   },
   async "reddit-published"(b) {
     const id = b.dataset.id, url = ($(`[data-rurl="${id}"]`)?.value || "").trim();
-    await pushEdit(id);
-    await run(b, () => api(`/api/posts/${id}/reddit-published`, { url }), "Marqué publié", { wait: "…" });
+    await run(b, () => pushThen(id, "reddit-published", { url }), "Marqué publié", { wait: "…" });
     RDT = null; render();
   },
   async "reddit-reject"(b) { await run(b, () => api(`/api/posts/${b.dataset.id}/reject`, { reason: "" }), "Brouillon rejeté") },
