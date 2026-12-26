@@ -354,7 +354,15 @@ function syncScrollers() {
 window.addEventListener("resize", syncScrollers);
 document.addEventListener("toggle", syncScrollers, true); // « toggle » ne remonte pas : écouté à la descente
 document.addEventListener("focusout", e => { if (e.target.dataset?.scroll !== undefined) syncScrollers() });
-const scroller = label => `data-scroll role="region" aria-label="${esc(label)}"`;
+// key : ce que la zone montre (compte, semaine). Un rendu ne repose le défilement que sur le même contenu.
+const scroller = (label, key = "") => `data-scroll="${esc(label + "|" + key)}" role="region" aria-label="${esc(label)}"`;
+const scrollSnap = () => $$("[data-scroll]").filter(el => el.scrollLeft || el.scrollTop).map(el => [el.dataset.scroll, el.scrollLeft, el.scrollTop]);
+function scrollRestore(snap) {
+  for (const [key, x, y] of snap) {
+    const el = $$("[data-scroll]").find(e => e.dataset.scroll === key);
+    if (el) { el.scrollLeft = x; el.scrollTop = y }
+  }
+}
 
 // Barre de filtres : un groupe nommé, le choix en cours porte aria-pressed. items : [libellé, choisi, attributs].
 const segGroup = (label, items, id = "", cls = "") => `<div class="seg${cls && " " + cls}"${id && ` id="${esc(id)}"`} role="group" aria-label="${esc(label)}">${items.map(([l, on, attrs]) =>
@@ -653,11 +661,13 @@ function render(fallbackSnap) {
   // sortie de l'assistant : lastRoute est encore indéfini, mais le focus doit atterrir sur le h1 de la vue d'arrivée
   const snap = focusSnap() || fallbackSnap || null, r0 = route(), routeChanged = (lastRoute !== undefined && r0 !== lastRoute) || !!$("#root .ob");
   lastRoute = r0;
+  const scrolls = scrollSnap();
   restoreEdits();
   dirty = false;
   const r = route(), c = counts();
   document.title = pageTitle(r);
   if (r !== "watch") watchBaseline = undefined;
+  if (r !== "published") statLast = null;
   const prov = S.ai?.provider, [aiLabel, aiCls] = aiState((P || []).find(p => p.id === prov));
   const shown = routesShown();
   const mPrimary = MOBILE_PRIMARY.map(k => shown.find(x => x[0] === k)).filter(Boolean);
@@ -694,6 +704,7 @@ function render(fallbackSnap) {
   $("#view").insertAdjacentHTML("afterbegin", liBanner());
   restoreFieldErrors();
   syncScrollers();
+  scrollRestore(scrolls);
   focusRestore(snap, routeChanged);
 }
 
@@ -1140,7 +1151,7 @@ function vCalendar(v) {
     : tweetCard(p, "planned");
   v.innerHTML = `<div class="head"><div><h1>Calendrier</h1><p>${planned.length} post${planned.length > 1 ? "s" : ""} planifié${planned.length > 1 ? "s" : ""} pour ${isLI(a.name) ? "" : "@"}${esc(a.handle || a.name)}. <span class="tzlabel" title="Les jours et les heures suivent le fuseau du compte, pas celui de votre navigateur">Heures : ${esc(TZ.zoneLabel(zone))}${zone !== TZ.browserZone() ? ` · votre navigateur : ${esc(TZ.zoneLabel(TZ.browserZone()))}` : ""}</span></p></div>
     <div class="row">${S.accounts.length > 1 ? ctxSelect(false, "cal-acc") : ""}${lineFilter()}<button class="btn sm" data-act="week" data-d="-1" aria-label="Semaine précédente">${I.arrowL}</button><button class="btn sm" data-act="week" data-d="0">Cette semaine</button><button class="btn sm" data-act="week" data-d="1" aria-label="Semaine suivante">${I.arrowR}</button><button class="btn sm" data-act="publish-due">${I.send} Publier ce qui est dû</button></div></div>
-    <div class="week" ${scroller("Calendrier de la semaine")}>${days.map(k => `<div class="day ${k === today ? "today" : ""}" data-dropday="${k}"><div class="d">${TZ.dayLabel(k)}<b>${TZ.dayNum(k)}</b></div>
+    <div class="week" ${scroller("Calendrier de la semaine", a.name + "|" + days[0])}>${days.map(k => `<div class="day ${k === today ? "today" : ""}" data-dropday="${k}"><div class="d">${TZ.dayLabel(k)}<b>${TZ.dayNum(k)}</b></div>
       ${evs.filter(e => e.day === k).sort((x, y) => x.t - y.t).map(ev).join("")}</div>`).join("")}</div>
     <h2>File de publication</h2>${planned.length ? `<p class="hint mt-n6">Glissez un post sur un jour pour le caler au premier créneau libre de ce jour, ou dans la file pour changer l'ordre. Au clavier ou sur mobile : les boutons ← → d'un post changent son jour, Monter et Descendre changent son rang dans la file.</p>
       <div data-dropqueue>${planned.map(q).join("")}</div>` : empty(I.cal, "Rien de planifié", "Les posts validés apparaissent ici.")}`;
@@ -1231,6 +1242,9 @@ const nOrNA = n => n == null ? NA : nf(n);
 const pctOrNA = n => n == null ? NA : n.toFixed(1) + " %";
 const STAT_DAYS = [["7", "7 derniers jours"], ["30", "30 derniers jours"], ["90", "90 derniers jours"], ["0", "Tout l'historique"]];
 let statSeq = 0;
+// Dernières statistiques reçues, tant qu'on reste sur Performances : un rendu les montre aussitôt. Sans elles, les
+// tableaux n'arriveraient qu'avec la réponse, une fois le focus et le défilement déjà reposés.
+let statLast = null; // { key, st }
 
 function statFresh(p) {
   if (!p.measured) return `<span class="muted">${esc(p.unavailable || "indisponible")}</span>`;
@@ -1253,19 +1267,38 @@ function statFollowers(list) {
 }
 
 function vPublished(v) {
-  const acc = ctxName(), days = store.get("statDays", "30"), seq = ++statSeq;
+  const acc = ctxName(), days = store.get("statDays", "30"), seq = ++statSeq, key = days + "|" + acc;
+  let shown = statLast?.key === key ? statHTML(statLast.st) : "";
   v.innerHTML = `<div class="head"><div><h1>Performances</h1><p>Les statistiques se rafraîchissent toutes les 6 h ; un post plus ancien que 14 jours sans mesure tardive est relevé une dernière fois.</p></div><button class="btn sm" data-act="metrics">${I.refresh} Rafraîchir</button></div>
     <div class="row mb-12">${S.accounts.length > 1 ? ctxSelect(true, "stats-acc") : ""}<select data-stat-days aria-label="Période">${STAT_DAYS.map(([k, l]) => `<option value="${k}" ${k === days ? "selected" : ""}>${l}</option>`).join("")}</select></div>
-    <div id="statbody"><p class="muted">Chargement…</p></div>`;
+    <div id="statbody">${shown || `<p class="muted">Chargement…</p>`}</div>`;
   api(`/api/stats?days=${encodeURIComponent(days)}${acc === ALL ? "" : "&account=" + encodeURIComponent(acc)}`).then(st => {
-    if (seq !== statSeq || !$("#statbody")) return;
-    const t = st.totals, ps = st.posts;
-    const withM = ps.filter(p => p.engagementPct != null).sort((a, b) => b.engagementPct - a.engagementPct).slice(0, 3);
-    const last = ps.filter(p => p.views != null).slice(0, 20).reverse(), maxV = Math.max(1, ...last.map(p => p.views));
-    const minV = last.length ? Math.min(...last.map(p => p.views)) : 0, topV = last.length ? Math.max(...last.map(p => p.views)) : 0;
-    const chartLabel = `Vues des ${last.length} derniers posts : de ${nf(minV)} à ${nf(topV)} vues`;
-    const byId = new Map(S.posts.map(x => [x.id, x])), post = id => byId.get(id);
-    $("#statbody").innerHTML = `
+    const box = $("#statbody");
+    if (seq !== statSeq || !box) return;
+    statLast = { key, st };
+    const html = statHTML(st);
+    if (html === shown) return;
+    shown = html;
+    const snap = document.activeElement?.closest?.("#statbody") ? focusSnap() : null, scrolls = scrollSnap();
+    box.innerHTML = html;
+    syncScrollers(); scrollRestore(scrolls); focusRestore(snap);
+  }).catch(e => {
+    const box = $("#statbody");
+    if (seq !== statSeq || !box) return;
+    // des chiffres déjà affichés restent, avec la mention qu'ils ne sont pas à jour
+    if (shown) box.insertAdjacentHTML("afterbegin", `<p class="muted">Statistiques non mises à jour : ${esc(e.message)}</p>`);
+    else box.innerHTML = `<p class="muted">Statistiques indisponibles : ${esc(e.message)}</p>`;
+  });
+}
+
+function statHTML(st) {
+  const t = st.totals, ps = st.posts;
+  const withM = ps.filter(p => p.engagementPct != null).sort((a, b) => b.engagementPct - a.engagementPct).slice(0, 3);
+  const last = ps.filter(p => p.views != null).slice(0, 20).reverse(), maxV = Math.max(1, ...last.map(p => p.views));
+  const minV = last.length ? Math.min(...last.map(p => p.views)) : 0, topV = last.length ? Math.max(...last.map(p => p.views)) : 0;
+  const chartLabel = `Vues des ${last.length} derniers posts : de ${nf(minV)} à ${nf(topV)} vues`;
+  const byId = new Map(S.posts.map(x => [x.id, x])), post = id => byId.get(id);
+  return `
     <p class="small muted">${t.posts} post${t.posts > 1 ? "s" : ""} publié${t.posts > 1 ? "s" : ""} sur la période, ${t.measured} mesuré${t.measured > 1 ? "s" : ""}${t.neverMeasured ? `, ${t.neverMeasured} jamais relevé${t.neverMeasured > 1 ? "s" : ""}` : ""}. Dernier relevé : ${st.lastMeasure ? fmtDate(st.lastMeasure, { dateStyle: "short", timeStyle: "short" }) : NA}.</p>
     <div class="kpis"><div class="kpi"><div class="k">Vues</div><div class="v">${nOrNA(t.views)}</div></div><div class="kpi"><div class="k">J'aime</div><div class="v">${nOrNA(t.likes)}</div></div>
       <div class="kpi"><div class="k">Reposts</div><div class="v">${nOrNA(t.retweets)}</div></div><div class="kpi"><div class="k">Réponses</div><div class="v">${nOrNA(t.replies)}</div></div></div>
@@ -1277,8 +1310,6 @@ function vPublished(v) {
     <h2>Abonnés</h2>${st.followers.length ? statFollowers(st.followers) : `<p>${NA}</p>`}
     <h2>Historique</h2>${ps.length ? `<div class="card tbl-wrap" ${scroller("Historique des publications")}><table><thead><tr><th scope="col">Date</th><th scope="col">Post</th><th scope="col" class="num">Vues</th><th scope="col" class="num">${metricGlyph("♥", "J'aime")}</th><th scope="col" class="num">${metricGlyph("↻", "Reposts")}</th><th scope="col" class="num">Eng.</th><th scope="col">Dernier relevé</th></tr></thead><tbody>
       ${ps.map(p => { const u = post(p.id) ? tweetURL(post(p.id)) : ""; return `<tr><td class="small muted nowrap">${fmtDate(p.publishedAt, { dateStyle: "short", timeStyle: "short" })}</td><td>${u ? `<a href="${esc(u)}" target="_blank" rel="noopener">` : ""}${esc(p.text)}${u ? "</a>" : ""}</td><td class="num">${nOrNA(p.views)}</td><td class="num">${nOrNA(p.likes)}</td><td class="num">${nOrNA(p.retweets)}</td><td class="num">${pctOrNA(p.engagementPct)}</td><td class="small nowrap">${statFresh(p)}</td></tr>` }).join("")}</tbody></table></div>` : empty(I.chart, "Aucune publication sur cette période", "Changez de période ou de compte, ou publiez : les statistiques apparaîtront ici.")}`;
-    syncScrollers();
-  }).catch(e => { if (seq === statSeq && $("#statbody")) $("#statbody").innerHTML = `<p class="muted">Statistiques indisponibles : ${esc(e.message)}</p>` });
 }
 
 // ------------------------------------------------------------------ réglages
