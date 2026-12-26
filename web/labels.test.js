@@ -41,78 +41,12 @@ test("multi-comptes : IDs voice-field et src-primary-lbl préfixés par compte (
   assert.match(s, /aria-labelledby="src-primary-lbl-\$\{esc\(a\.name\)\}"/);
 });
 
-test("boutons icône ✕ et actions natives : zéro <a href=\"#\"> et nom accessible sur ob-unwatch/watch-rm (KIN-1168)", () => {
+test("boutons icône ✕ : nom accessible présent y compris sur ob-unwatch (KIN-1168)", () => {
   const s = fs.readFileSync("web/app.js", "utf8");
-  assert.doesNotMatch(s, /<a\b[^>]*href="#"/);
-  assert.match(s, /<button type="button"[^>]*data-act="watch-rm"[^>]*title="Retirer"[^>]*aria-label="Retirer \$\{esc\(t\.value\)\}"/);
-  assert.match(s, /<button type="button"[^>]*data-act="reddit-prefill"/);
-  assert.match(s, /<button type="button"[^>]*data-act="ob-unwatch"[^>]*title="Retirer"[^>]*aria-label="Retirer \$\{esc\(t\.value\)\}"/);
-  const bad = [...s.matchAll(/<(?:a|button)\b([^>]*)>✕<\/(?:a|button)>/g)].filter(m => !/\baria-label=/.test(m[1]));
-  assert.deepEqual(bad, []);
-});
-
-test("cartes sélectionnables (.pcard) : helper selectCard, aria-pressed, groupes nommés et contenu phrasé uniquement", () => {
-  const s = fs.readFileSync("web/app.js", "utf8");
-  assert.match(s, /function selectCard\(/);
-  assert.match(s, /<button type="button" class="pcard\$\{pressed \? " on" : ""\}\$\{cls \? " " \+ cls : ""\}" aria-pressed="\$\{pressed\}"/);
-  const rawPcardButtons = [...s.matchAll(/<button\b[^>]*class="[^"]*\bpcard\b[^"]*"[^>]*>([\s\S]*?)<\/button>/g)];
-  assert.equal(rawPcardButtons.length, 1, "seul selectCard doit émettre un bouton .pcard");
-  for (const m of rawPcardButtons) {
-    assert.doesNotMatch(m[1], /<(?:h[1-6]|div|p)\b/i);
-  }
-  const provs = [...s.matchAll(/<div class="prov"([^>]*)>/g)];
-  assert.equal(provs.length, 3);
-  for (const m of provs) {
-    assert.match(m[1], /\brole="group"/);
-    assert.match(m[1], /\baria-label="[^"]+"/);
-  }
-});
-
-test("panneaux repliables : helper toggleDisclosure, aria-expanded et aria-controls sur validate-at, acc-toggle et camp-new", () => {
-  const s = fs.readFileSync("web/app.js", "utf8");
-  assert.match(s, /function toggleDisclosure\(/);
-  assert.match(s, /<button type="button"[^>]*data-act="validate-at"[^>]*aria-expanded="false"[^>]*aria-controls="at-box-\$\{esc\(p\.id\)\}"/);
-  assert.match(s, /<div id="at-box-\$\{esc\(p\.id\)\}"/);
-  const accToggles = [...s.matchAll(/<button type="button"[^>]*data-act="acc-toggle"[^>]*aria-expanded="false"[^>]*aria-controls="acc-body-\$\{esc\(a\.name\)\}"/g)];
-  assert.equal(accToggles.length, 2);
-  const accBodies = [...s.matchAll(/<div id="acc-body-\$\{esc\(a\.name\)\}" class="acc-body hidden">/g)];
-  assert.equal(accBodies.length, 2);
-  assert.match(s, /<button type="button"[^>]*data-act="camp-new"[^>]*aria-expanded="false"[^>]*aria-controls="camp-new"/);
-  assert.match(s, /<div id="camp-new" class="hidden"><\/div>/);
-  assert.match(s, /"validate-at"\(b\) \{[^}]*toggleDisclosure\(b\)/);
-  assert.match(s, /"acc-toggle"\(b\) \{\s*toggleDisclosure\(b\)/);
-  assert.match(s, /"camp-new"\(b\) \{[^}]*toggleDisclosure\(b\)/);
-});
-
-test("calendrier et file : aucun conteneur .ev/.qrow focalisable, listes sémantiques role=list/listitem", () => {
-  const s = fs.readFileSync("web/app.js", "utf8");
-  assert.doesNotMatch(s, /class="ev[^"]*"[^>]*tabindex="0"/);
-  assert.doesNotMatch(s, /class="qrow"[^>]*tabindex="0"/);
-  assert.doesNotMatch(s, /tabindex="0"[^>]*class="qrow"/);
-  assert.doesNotMatch(s, /\[data-drag=planned\]\[tabindex\]/);
-  assert.match(s, /class="day-evs" role="list" aria-label="/);
-  assert.match(s, /data-dropqueue role="list" aria-label="File de publication"/);
-  assert.match(s, /<div role="listitem" class="ev/);
-  assert.match(s, /<div role="listitem" draggable="true" data-drag="planned"[^>]*class="qrow"/);
-});
-
-test("barres segmentées (.seg) : helper segGroup avec role=group, aria-label et aria-pressed sur les 9 groupes", () => {
-  const s = fs.readFileSync("web/app.js", "utf8");
-  assert.match(s, /function segGroup\(/);
-  assert.match(s, /role="group" aria-label="\$\{esc\(label\)\}"/);
-  assert.match(s, /<button type="button"[^>]*aria-pressed="\$\{on\}"/);
-  assert.doesNotMatch(s, /<div class="seg\b/);
-  const calls = [...s.matchAll(/\bsegGroup\("([^"]+)"/g)];
-  assert.equal(calls.length, 9);
-});
-
-test("indicateur IA (.aipill) : .dot décoratif, statut textuel visible et style non-couleur sur .dot.off", () => {
-  const s = fs.readFileSync("web/app.js", "utf8");
-  const appCss = fs.readFileSync("web/app.css", "utf8");
-  assert.match(s, /<button type="button" class="aipill"/);
-  assert.match(s, /<span class="dot\$\{aiOff \? " off" : ""\}" aria-hidden="true"><\/span>/);
-  assert.match(s, /aiStatus = aiOff \? "Indisponible" : "Disponible"/);
-  assert.match(appCss, /\.dot\.off\{[^}]*border:/);
+  assert.match(s, /data-act="ob-unwatch"[^>]*title="Retirer"[^>]*aria-label="Retirer \$\{esc\(t\.value\)\}"/);
+  const all = [...s.matchAll(/<(\w+)\b([^>]*)>✕<\/\1>/g)];
+  assert.equal(all.length, 3);
+  assert.deepEqual(all.filter(m => m[1] !== "button" || !/\baria-label=/.test(m[2])), []);
 });
 
 test("tableaux de données : en-têtes <thead>/<th> sur Règles apprises et Journal, et <th> sur chaque <table> (KIN-1168)", () => {

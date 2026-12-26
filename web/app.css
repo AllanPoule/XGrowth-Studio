@@ -37,11 +37,12 @@ button,input,textarea,select{font:inherit;color:inherit}
 .side .grow{flex:1 1 auto;min-height:16px}
 .aipill{display:flex;align-items:center;gap:10px;padding:10px 12px;border:1px solid var(--line);border-radius:12px;background:var(--panel);cursor:pointer;text-align:left;width:100%}
 .aipill:hover{border-color:var(--line2)}
-.aipill-body{min-width:0}
-.aipill small{display:block;color:var(--muted);font-size:11.5px;overflow-wrap:anywhere}
-.aipill-status.off{color:var(--bad);font-weight:600}
+.aipill small{display:block;color:var(--muted);font-size:11.5px}
 .dot{width:8px;height:8px;border-radius:50%;background:var(--ok);box-shadow:0 0 0 3px var(--okbg);flex:none}
-.dot.off{background:transparent;border:2px solid var(--bad);box-shadow:0 0 0 3px var(--badbg)}
+/* l'état se lit aussi sans la couleur : pastille pleine ou anneau, et le mot à côté */
+.dot.off{background:none;border:2px solid var(--bad);box-shadow:0 0 0 3px var(--badbg)}
+.dot.unk{background:none;border:2px solid var(--muted);box-shadow:none}
+.aipill .ai-state.off{color:var(--bad)}
 .sidefoot{display:flex;gap:6px;padding-top:8px}
 .main{min-width:0;padding:28px 36px 80px}
 .wrap{max-width:960px;margin:0 auto}
@@ -174,7 +175,6 @@ label.chip input[type=checkbox]{width:auto;margin:0;padding:0;accent-color:var(-
 .day.today{border-color:var(--a1)}
 .day .d{font-size:12px;font-weight:700;color:var(--muted);text-transform:capitalize}
 .day .d b{display:block;font-size:20px;color:var(--ink)}
-.day-evs{display:flex;flex-direction:column;gap:6px}
 .ev{border-radius:8px;padding:6px 8px;font-size:12px;background:rgba(59,130,246,.14);border-left:3px solid var(--a2);cursor:default;overflow:hidden}
 .ev.pub{background:var(--okbg);border-left-color:var(--ok)}
 .ev .t{font-weight:700;font-size:11px;color:var(--muted)}
@@ -211,8 +211,7 @@ tr:last-child td{border-bottom:0}
 .pcard .check{position:absolute;top:14px;right:14px;width:22px;height:22px;border-radius:50%;background:var(--grad);display:none;place-items:center;color:#fff}
 .pcard.on .check{display:grid}
 .pcard .check svg{width:14px;height:14px}
-.pcard-title{display:block;font-size:15px;margin:0 0 4px;font-weight:740;letter-spacing:-.022em}
-.pcard-sub,.pcard-desc{display:block}
+.pcard-l{display:block}
 .sample{margin-top:12px;padding:12px 14px;border-radius:12px;background:var(--bg2);border:1px dashed var(--line2);font-size:14px}
 
 /* ---------- onboarding + auth */
@@ -357,6 +356,7 @@ mark.ph{background:var(--warnbg);color:var(--warn);border-radius:4px;padding:0 3
 .evmv{display:flex;gap:4px;justify-content:flex-end;margin-top:4px}
 .evmv .btn{padding:2px 8px;min-height:28px}
 .qmv{display:flex;gap:6px;justify-content:flex-end;margin:-4px 0 10px}
+.qtile .qmv{margin:6px 0 0}
 
 /* ---------- utilitaires partagés (lot 0 du chantier CSP, docs/CSP-STYLES.md) : remplacent les attributs style="…" en ligne ; les classes s'ajoutent ici lot par lot */
 .mt-6{margin-top:6px}
@@ -408,10 +408,11 @@ svg.ico-14-va2{width:14px;height:14px;vertical-align:-2px}
 .mt-8-b0{margin:8px 0 0}
 .card.bd-bad{border-color:var(--bad)}
 a.a-block,a.a-block:hover{display:block;color:inherit;text-decoration:none}
-/* lot 6 : vWatch + vPublished. brand.css (chargé après) pose .card{padding:22px} (0,1,0) : .card.tbl-wrap (0,2,0) l'emporte, y compris sous @media. a.rm-x:hover (0,2,1) garde color/text-decoration comme le style en ligne (brand.css a:hover vaut 0,1,1). */
+/* lot 6 : vWatch + vPublished. brand.css (chargé après) pose .card{padding:22px} (0,1,0) : .card.tbl-wrap (0,2,0) l'emporte, y compris sous @media. */
 .minw-180{min-width:180px}
-.link-btn{background:none;border:0;padding:0;margin:0;color:var(--a2);cursor:pointer;text-decoration:underline;text-underline-offset:3px;font:inherit;display:inline}
-.link-btn:hover{color:var(--ink)}
+/* bouton qui a l'allure d'un lien : il agit dans la page, il ne mène nulle part */
+.link-btn{padding:0;border:0;background:none;color:var(--a2);cursor:pointer;text-underline-offset:3px}
+.link-btn:hover{color:var(--ink);text-decoration:underline}
 .link-btn.rm-x,.link-btn.rm-x:hover{color:var(--muted);text-decoration:underline}
 .link-btn.rm-x{display:inline-flex;align-items:center;justify-content:center;min-width:24px;min-height:24px;margin:-3px -6px -3px 2px}
 .m-hint{margin:-4px 0 12px}
@@ -438,11 +439,11 @@ a.a-block,a.a-block:hover{display:block;color:inherit;text-decoration:none}
 .mt-20{margin-top:20px}
 label.l.l-m0{margin:0}
 .row.g-18{gap:18px}
-/* lot 9 : assistant de démarrage (wizard) + restitution du test d'IA. brand.css (chargé après) n'a aucune règle sur .notice/.chips/.row/.sample svg. a.x-muted(:hover) (0,2,1) garde la couleur atténuée comme le style en ligne (brand.css a:hover vaut 0,1,1) ; le soulignement au survol reste celui de a:hover (app.css). */
+/* lot 9 : assistant de démarrage (wizard) + restitution du test d'IA. brand.css (chargé après) n'a aucune règle sur .notice/.chips/.row/.sample svg. Le soulignement au survol vient de .link-btn:hover. */
 .mb-6{margin-bottom:6px}
 svg.ico-14-ok{width:14px;height:14px;color:var(--ok)}
-.link-btn.x-muted{color:var(--muted);text-decoration:none;display:inline-flex;align-items:center;justify-content:center;min-width:24px;min-height:24px;margin:-3px -6px -3px 2px}
-.link-btn.x-muted:hover{color:var(--muted);text-decoration:underline}
+.link-btn.x-muted,.link-btn.x-muted:hover{color:var(--muted)}
+.link-btn.x-muted{display:inline-flex;align-items:center;justify-content:center;min-width:24px;min-height:24px;margin:-3px -6px -3px 2px}
 /* lot 10 : vue Reddit (redditItemCard, redditDraftCard, vReddit). brand.css (chargé après) n'a aucune règle de largeur, flex, min-width ni marge sur input/select/.hint/.seg (.seg : padding/radius/fond seulement) : classes simples (0,1,0), placées après .hint (0,1,0) et input,select{width:100%} (0,0,1). */
 .mb-0{margin-bottom:0}
 .minw-160{min-width:160px}

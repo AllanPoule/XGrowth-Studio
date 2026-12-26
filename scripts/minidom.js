@@ -147,7 +147,7 @@ class El {
   removeEventListener(t, f) { this._ls[t] = (this._ls[t] || []).filter(x => x !== f) }
   // comme un navigateur : sans effet sur un élément détaché, désactivé ou non focalisable
   focus() {
-    const natif = /^(BUTTON|INPUT|SELECT|TEXTAREA)$/.test(this.tagName) || (this.tagName === "A" && this.hasAttribute("href"));
+    const natif = /^(BUTTON|INPUT|SELECT|TEXTAREA|SUMMARY)$/.test(this.tagName) || (this.tagName === "A" && this.hasAttribute("href"));
     if (!this.isConnected || this.disabled || !(natif || this.hasAttribute("tabindex"))) return;
     const prev = this._doc.activeElement;
     if (prev === this) return;

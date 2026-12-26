@@ -445,15 +445,14 @@ test("assistant : pendant l'envoi, « Passer », « Retour » et la liste des ci
 test("assistant, étape 5 : « Retirer » pendant l'envoi ne retire rien, la liste envoyée est celle qui était affichée", async () => {
   const a = wizardApp({ step: 5, watch: 2 });
   a.d.click(a.next());
-  const btn = a.d.querySelector('[data-act="ob-unwatch"][data-i="0"]');
-  a.d.click(btn);
-  assert.equal(btn.tagName, "BUTTON", "un bouton natif ne change pas l'adresse");
-  assert.equal(btn.getAttribute("type"), "button");
+  const cross = a.d.querySelector('[data-act="ob-unwatch"][data-i="0"]');
+  assert.equal(cross.tagName, "BUTTON", "un bouton : il ne change pas l'adresse");
+  a.d.click(cross);
   assert.deepEqual(a.wizard.w.watch.map(t => t.value), ["cible0", "cible1"]);
   assert.equal(a.d.querySelectorAll('[data-act="ob-unwatch"]').length, 2);
   await a.release();
   assert.deepEqual(a.calls.filter(c => c.url === "/api/watch").map(c => c.body.value), ["cible0", "cible1"]);
-  // hors envoi, le même lien retire bien la cible
+  // hors envoi, le même bouton retire bien la cible
   const b = wizardApp({ step: 5, watch: 2 });
   b.d.click(b.d.querySelector('[data-act="ob-unwatch"][data-i="0"]'));
   assert.deepEqual(b.wizard.w.watch.map(t => t.value), ["cible1"]);
