@@ -58,11 +58,11 @@ func TestNewsDraftSaveFailureDoesNotRecallAI(t *testing.T) {
 	if len(r) != 1 || r[0].Drafted != 1 || r[0].Error == "" || len(onDisk(t, e).Posts) != 0 {
 		t.Fatalf("brouillon gardé en mémoire et erreur attendus : %+v", r)
 	}
+	e.st.DraftNews(t.Context()) // à la main, pendant la panne
 	// la note attend les brouillons : un arrêt ici ne doit pas perdre l'actualité
 	if done := e.st.sourceStatesSnapshot().get("main").NewsDone; len(done) != 0 {
 		t.Fatalf("posts notés avant l'écriture des brouillons : %v", done)
 	}
-	e.st.DraftNews(t.Context()) // à la main, pendant la panne
 	newsTicks(t, e, 2)
 	restore()
 	newsTicks(t, e, 3)
@@ -127,6 +127,32 @@ func TestNewsNotDraftedWhileSourcesFileFails(t *testing.T) {
 	newsTicks(t, e, 2)
 	if *calls != 1 || lines != 1 {
 		t.Fatalf("au retour : %d appel(s) et %d ligne(s), attendu 1 et 1", *calls, lines)
+	}
+	wantNewsDone(t, e, posts)
+}
+
+// sources.json revient entre l'essai de la note due et la suite du passage : ce
+// passage est parti d'un état sans la note, il ne doit pas appeler l'IA.
+func TestNewsAccountSkippedWhenOwedMarkFails(t *testing.T) {
+	e := newEnv(t)
+	restoreData := func() {}
+	posts, calls := newsOutage(t, e, func() { restoreData = breakSave(t, e.st.store.path) })
+	e.st.DraftNews(t.Context())
+	restoreData()
+	restoreSources, failed := breakSave(t, e.st.sourcesPath()), false
+	e.st.logf = func(string, ...any) { // la note vient d'échouer
+		if !failed {
+			failed = true
+			restoreSources()
+		}
+	}
+	newsTicks(t, e, 1)
+	if !failed || *calls != 1 {
+		t.Fatalf("note en échec %v, %d appel(s) à l'IA, attendu 1", failed, *calls)
+	}
+	newsTicks(t, e, 2)
+	if *calls != 1 {
+		t.Fatalf("%d appel(s) à l'IA, attendu 1", *calls)
 	}
 	wantNewsDone(t, e, posts)
 }

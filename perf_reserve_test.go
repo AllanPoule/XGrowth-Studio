@@ -77,6 +77,9 @@ func TestPerfLostResultWaitsAfterRestart(t *testing.T) {
 		full = false
 		restart(t, e) // le résultat n'était qu'en mémoire
 		e.now = e.now.Add(wait - time.Second)
+		if perfAnalysisDue(e.st.store.Snapshot(), e.now) {
+			t.Fatalf("essai %d : analyse annoncée due pendant l'attente", i+1)
+		}
 		e.st.TickAI(t.Context())
 		if n := e.ai.count(); n != i+1 {
 			t.Fatalf("essai %d : %d appel(s) avant la fin de l'attente", i+1, n)
