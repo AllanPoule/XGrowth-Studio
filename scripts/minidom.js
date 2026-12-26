@@ -203,8 +203,9 @@ function createDocument() {
   return doc;
 }
 
-// Charge web/app.js sans son démarrage. api(url, body) répond à la place du serveur ; names : variables rendues.
-function loadStudio({ api = () => ({}), names = [], hash = "" } = {}) {
+// Charge web/app.js sans son démarrage. api(url, body) répond à la place du serveur, ou fetch(url, opt) pour décider de
+// la réponse elle-même (coupure, page d'erreur) ; names : variables rendues.
+function loadStudio({ api = () => ({}), fetch, names = [], hash = "" } = {}) {
   const document = createDocument(), noop = () => {}, calls = [], timers = [], intervals = [], windowListeners = [];
   // les zones d'annonce sont celles de la vraie page
   document.body.innerHTML = fs.readFileSync(path.join(__dirname, "../web/index.html"), "utf8").match(/<body>([\s\S]*?)<script/)[1];
@@ -218,14 +219,16 @@ function loadStudio({ api = () => ({}), names = [], hash = "" } = {}) {
     history: { replaceState: noop },
     matchMedia: () => ({ matches: false, addEventListener: noop }),
     MutationObserver: class { observe() {} },
+    // sans randomUUID, comme une page ouverte en HTTP ailleurs que sur localhost
+    crypto: { getRandomValues: a => globalThis.crypto.getRandomValues(a) }, Uint8Array,
     TZ: require("../web/tz.js"),
     Toast: require("../web/toast.js"),
-    fetch: async (url, opt = {}) => {
+    fetch: fetch || (async (url, opt = {}) => {
       const body = opt.body ? JSON.parse(opt.body) : undefined;
       calls.push({ url, body });
       try { const data = await api(url, body); return { status: 200, json: async () => ({ ok: true, data }) } }
       catch (e) { return { status: 500, json: async () => ({ ok: false, error: { message: e.message } }) } }
-    },
+    }),
     requestAnimationFrame: f => frames.push(f),
     setTimeout: noop, clearTimeout: noop, setInterval: (f, ms) => intervals.push({ f, ms }), clearInterval: noop, addEventListener: (t, f) => { windowListeners.push({ t, f }) }, scrollTo: noop, confirm: () => true,
   };
