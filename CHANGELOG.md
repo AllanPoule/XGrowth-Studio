@@ -72,6 +72,9 @@ dernière version.
   posts du même fil. Les brouillons sont gardés et écrits au retour du disque, puis tous les posts du fil sont notés comme
   traités et l'actualité compte dans la limite du jour. Tant que `sources.json` refuse l'écriture, aucune actualité n'est
   rédigée, et le journal ne le dit qu'au début et à la fin.
+- **Analyse automatique des performances** : l'essai est écrit avant l'appel à l'IA, comme pour le tri, les actualités et
+  la synthèse. Sur un disque presque plein, un redémarrage ne rappelle plus l'IA : aucun appel tant que l'essai ne
+  s'écrit pas. L'attente après une erreur de l'IA et l'analyse lancée à la main ne changent pas.
 - **Essais de l'IA** : après un échec ou une réponse incomplète, le tri, les actualités et la synthèse attendent
   1, 2, 4, 8, 16 puis 32 min (60 au plus), par file et par compte. Un contenu n'est essayé que 5 fois quand l'IA répond
   sans résultat utilisable ; une panne (réseau, délai, clé, quota, plafond de dépense, erreur serveur) ne compte pas

@@ -1709,7 +1709,7 @@ func (s *Studio) TickAI(ctx context.Context) map[string]any {
 		// seuls les comptes dus sont analysés, chacun selon son propre état
 		// (perfAccountDue). En cas d'échec de l'IA, analyzePerformance a déjà
 		// journalisé l'erreur (par catégorie fixe) et le prochain essai dans
-		// son unique écriture.
+		// l'écriture de son résultat.
 		// Si c'est cette écriture qui a échoué, le journal de data.json ne peut
 		// pas le dire : l'échec va au journal du processus, avec un message
 		// fixe qui ne recopie pas l'erreur, et Tick continue : l'analyse est
@@ -1723,6 +1723,8 @@ func (s *Studio) TickAI(ctx context.Context) map[string]any {
 			out["perf"] = r
 		case errors.Is(err, errPerfSave):
 			s.logf("analyse des performances : échec de l'enregistrement dans data.json")
+		case errors.Is(err, errPerfReserve):
+			s.logf("analyse des performances : essai non enregistré, IA non appelée")
 		}
 	}
 	return out

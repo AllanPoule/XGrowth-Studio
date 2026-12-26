@@ -739,7 +739,7 @@ func (d *Data) RemoveAccount(name string) error {
 			perfSeedState(d)
 			d.Accounts = append(d.Accounts[:i], d.Accounts[i+1:]...)
 			delete(d.Settings.PerfState, perfKey(a.Name))
-			for _, kind := range []string{aiTriage, aiNews} {
+			for _, kind := range []string{aiTriage, aiNews, aiPerf} {
 				delete(d.AITries, aiQueueKey(kind, a.Name))
 			}
 			if len(d.Settings.PerfState) == 0 {
