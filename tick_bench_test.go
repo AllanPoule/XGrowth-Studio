@@ -8,8 +8,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math/rand/v2"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -163,6 +166,46 @@ func BenchmarkTickIdleLarge(b *testing.B) {
 	b.ReportMetric(float64(st.Size())/1e6, "data-MB")
 	b.ReportMetric(float64(full)/float64(b.N), "data-writes/op")
 	b.ReportMetric(float64(written)/1e6/float64(b.N), "written-MB/op")
+}
+
+// BenchmarkStateLarge : une demande de /api/state avec 1 000 posts fictifs, sans
+// puis avec gzip. L'écart entre les deux est le coût de la compression.
+func BenchmarkStateLarge(b *testing.B) {
+	s, now := benchStudio(b)
+	r := rand.New(rand.NewPCG(1, 1))
+	text := func() string { // mots tirés au hasard : un texte répété se compresserait trop bien
+		w := make([]string, 45)
+		for i := range w {
+			w[i] = strconv.FormatUint(r.Uint64N(2000)*7919, 36)
+		}
+		return strings.Join(w, " ")
+	}
+	if err := s.store.Update(func(d *Data) error {
+		for i := range 1000 {
+			d.Posts = append(d.Posts, &Post{ID: fmt.Sprint("p", i), Account: "main", Kind: "post", Text: text(), AIText: text(),
+				Status: StatusRejected, CreatedAt: *now, UpdatedAt: *now})
+		}
+		return nil
+	}); err != nil {
+		b.Fatal(err)
+	}
+	h := buildHandler(s, ServeOptions{NoAuth: true})
+	for _, enc := range []string{"identity", "gzip"} {
+		b.Run(enc, func(b *testing.B) {
+			size := 0
+			for b.Loop() {
+				req := httptest.NewRequest("GET", "http://localhost/api/state", nil)
+				req.Header.Set("Accept-Encoding", enc)
+				w := httptest.NewRecorder()
+				h.ServeHTTP(w, req)
+				if w.Code != 200 || w.Header().Get("Content-Encoding") == "gzip" != (enc == "gzip") {
+					b.Fatalf("statut %d, en-têtes %v", w.Code, w.Header())
+				}
+				size = w.Body.Len()
+			}
+			b.ReportMetric(float64(size)/1e3, "KB")
+		})
+	}
 }
 
 const benchLargeBytes = 5_000_000
