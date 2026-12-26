@@ -233,7 +233,7 @@ function aiKept(p) {
   const id = esc(p.id), open = !!aiReady.get(p.id).open;
   return `<div class="tw-why blk"><div class="row"><span>${AI_KEPT}</span><span class="spacer"></span><button type="button" class="btn sm" data-act="ai-show" data-id="${id}" aria-expanded="${open}" aria-controls="ai-${id}">Voir la version de l'IA</button></div>
     <div id="ai-${id}"${open ? "" : ' class="hidden"'}><div class="sample pre-wrap mt-6">${esc(p.text)}</div>
-      <div class="row mt-6"><span class="spacer"></span><button type="button" class="btn sm" data-act="ai-take" data-id="${id}">Remplacer ma frappe par cette version</button></div></div></div>`;
+      <div class="row mt-6"><span class="spacer"></span><button type="button" class="btn sm" data-act="ai-take" data-id="${id}">Remplacer ma frappe</button></div></div></div>`;
 }
 // Action après laquelle le serveur garde un texte écrit par l'IA. Une frappe faite avant ou pendant reste dans le champ :
 // le message le dit, aussi quand elle arrive après la réponse, pendant le rechargement.
