@@ -64,7 +64,8 @@ test("tableaux de données : dataTable() avec <thead>, <tbody> et <th scope=\"co
 test("coquille et régions accessibles : landmarks, titres, scrollRegion, barre d'étapes", () => {
   const s = fs.readFileSync("web/app.js", "utf8");
   assert.match(s, /function scrollRegion\(label, inner, className = ""\)/);
-  assert.match(s, /role="region" aria-label="\$\{esc\(label\)\}" tabindex="0"/);
+  assert.match(s, /data-scroll role="region" aria-label="\$\{esc\(label\)\}"/);
+  assert.match(s, /\$\{scroller\(label\)\}/);
   assert.match(s, /<nav class="skip-wrap" aria-label="Accès rapide"><a class="skip"/);
   assert.match(s, /<nav class="nav" aria-label="Navigation principale">/);
   assert.match(s, /<header class="mtop">/);

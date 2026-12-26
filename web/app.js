@@ -12,7 +12,7 @@ const store = {
 };
 const len = s => [...(s || "")].length;
 
-// Relie chaque <label class="l"> à l'élément de champ qui le suit immédiatement (id + for) : un clic
+// Relie chaque libellé label.l à l'élément de champ qui le suit immédiatement (id + for) : un clic
 // sur le libellé place le curseur dans le champ. Les cas particuliers portent leur for/id en dur.
 let labelSeq = 0;
 function linkLabels(root) {
@@ -24,6 +24,56 @@ function linkLabels(root) {
     lb.htmlFor = c.id;
   }
 }
+// Champ avec son libellé visible au-dessus.
+const field = (id, label, control, cls = "") => `<div class="field-col${cls && " " + cls}"><label class="field-lbl" for="${esc(id)}">${label}</label>${control}</div>`;
+
+// Un champ peut porter plusieurs erreurs à la fois (limite de caractères, repères à compléter, saisie manquante).
+// Chacune n'ajoute et ne retire que son identifiant ; aria-invalid tombe avec la dernière.
+const idList = s => (s || "").split(/\s+/).filter(Boolean);
+function markError(el, id, on) {
+  const swap = list => { const rest = idList(list).filter(x => x !== id); return on ? [...rest, id] : rest };
+  const errs = swap(el.dataset.errs), desc = swap(el.getAttribute("aria-describedby"));
+  const put = (k, v) => v ? el.setAttribute(k, v) : el.removeAttribute(k);
+  put("data-errs", errs.join(" "));
+  put("aria-describedby", desc.join(" "));
+  put("aria-invalid", errs.length ? "true" : "");
+}
+// Saisie manquante ou refusée : le message s'écrit sous le champ, qui prend le focus. Il part dès que le champ change.
+const fieldErrors = new Map(); // identifiant du champ → message, pour le reposer après un rendu
+function clearFieldError(el) {
+  const id = "err-" + el.id;
+  if (!idList(el.dataset.errs).includes(id)) return;
+  fieldErrors.delete(el.id);
+  document.getElementById(id)?.remove();
+  markError(el, id, false);
+}
+function setFieldError(el, msg, { focus = true, alert = true } = {}) {
+  const id = "err-" + el.id;
+  let box = document.getElementById(id);
+  if (!box) {
+    box = document.createElement("div");
+    box.id = id;
+    box.className = "tw-err";
+    if (alert) box.setAttribute("role", "alert");
+    el.insertAdjacentElement("afterend", box);
+  }
+  box.textContent = msg;
+  fieldErrors.set(el.id, msg);
+  markError(el, id, true);
+  if (focus) el.focus();
+}
+// Un rendu redessine les champs : les erreurs encore ouvertes reviennent, sans être annoncées une seconde fois.
+// Celle d'un champ qui n'est plus à l'écran est oubliée.
+function restoreFieldErrors() {
+  for (const [id, msg] of [...fieldErrors]) {
+    const el = document.getElementById(id);
+    if (!el) { fieldErrors.delete(id); continue }
+    el.closest("[data-at]")?.classList.remove("hidden");
+    setFieldError(el, msg, { focus: false, alert: false });
+  }
+}
+for (const ev of ["input", "change"]) document.addEventListener(ev, e => { if (e.target?.id && e.target.dataset?.errs) clearFieldError(e.target) });
+
 // Les écrans se rendent tous dans #root : on n'observe que ce conteneur, pas le document.
 { const root = document.getElementById("root"); if (root) new MutationObserver(() => linkLabels(root)).observe(root, { childList: true, subtree: true }); }
 
@@ -123,6 +173,10 @@ async function pushEdit(id) {
   const version = id in editBases ? editBases[id] : (p?.version || 0);
   try {
     const r = await api(`/api/posts/${id}/edit`, { text: t, version, clear: t.trim() === "" });
+    // S suit la réponse, sans rendu : la relève peut être retenue (résultat d'une aide affiché), et la retouche
+    // suivante partirait d'une version périmée, refusée à tort. Un changement fait ailleurs garde un autre numéro.
+    const i = S?.posts ? S.posts.findIndex(x => x.id === id) : -1;
+    if (i >= 0 && r?.id === id && Number.isFinite(r.version)) S.posts[i] = r;
     delete edits[id];
     return r;
   } catch (err) {
@@ -142,9 +196,36 @@ async function pushEdit(id) {
     throw err;
   }
 }
+// Une retouche ne remplace le texte affiché que sur un brouillon : planifié ou publié ailleurs, le post montre son
+// vrai texte. La retouche reste dans le navigateur, et l'écran le dit.
+const isDraft = p => p.status === "draft" || p.status === "failed";
+const shownText = p => isDraft(p) ? edits[p.id] ?? p.text : p.text;
+function keptEdit(p) {
+  const t = edits[p.id];
+  if (isDraft(p) || t === undefined || t === p.text) return "";
+  return `<details class="tw-why blk kept-edit"><summary><b>Retouche non enregistrée</b> : gardée dans ce navigateur, elle n'est pas dans ce post.</summary><div class="pre-wrap mt-6">${esc(t)}</div></details>`;
+}
 let busy = false;
-let dirty = false;       // formulaire modifié et pas encore enregistré : pas de rafraîchissement automatique
-document.addEventListener("input", e => { if (e.target.closest("#view")) dirty = true });
+let dirty = false;      // formulaire modifié et pas encore enregistré : pas de rafraîchissement automatique
+// Un brouillon gardé dans `edits` ne compte pas : un rendu le réaffiche tel quel. Sauf dans « Tout juste écrits »,
+// un bloc ajouté après le rendu, qu'un nouveau rendu ferait disparaître.
+document.addEventListener("input", e => { if (e.target.closest("#view") && (!(e.target.dataset.edit in edits) || e.target.closest("[data-fresh]"))) dirty = true });
+let writes = 0;          // avance au départ et au retour de chaque écriture : une relève partie avant est périmée
+let writing = 0;         // écritures en cours
+const DOWN_MSG = "Le serveur ne répond pas. Votre texte est conservé : réessayez dans un instant.";
+// écriture sans réponse : elle a pu réussir côté serveur, on n'invite donc pas à la relancer
+const UNSURE_MSG = "Le serveur n'a pas confirmé l'action. Votre texte est conservé : vérifiez le résultat avant de recommencer.";
+const OFFLINE_NOTE = "Le serveur ne répond pas : les données affichées datent. Nouvel essai automatique.";
+let pollFailures = 0;    // relèves en échec d'affilée
+let offline = false;     // la mention OFFLINE_NOTE est affichée
+// un état reçu, par la relève ou par une action : retire la mention et le dit une seule fois
+function serverBack() {
+  pollFailures = 0;
+  if (!offline) return;
+  offline = false;
+  syncNote("");
+  toast("Le serveur répond de nouveau");
+}
 
 const PROVIDER_STYLE = {
   "claude-code": { c: "p-claude-code", l: "CC" },
@@ -154,17 +235,32 @@ const PROVIDER_STYLE = {
 };
 
 // ------------------------------------------------------------------ API
-async function api(path, body) {
-  const opt = body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json", "X-XGrowth": "1" }, body: JSON.stringify(body) };
-  const r = await fetch(path, { credentials: "same-origin", ...opt });
+// extra : options de fetch en plus ; unreadable : phrase par statut quand la réponse n'est pas du JSON
+async function api(path, body, extra, unreadable = {}) {
+  const opt = { ...(body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json", "X-XGrowth": "1" }, body: JSON.stringify(body) }), ...extra };
+  const write = opt.method === "POST";
+  // accès (connexion, installation, déconnexion) : aucun texte à vérifier
+  const down = write && !path.startsWith("/api/auth/") ? UNSURE_MSG : DOWN_MSG;
+  if (write) { writes++; writing++ }
+  let r;
+  // jamais le message du navigateur (« Failed to fetch »)
+  try { r = await fetch(path, { credentials: "same-origin", ...opt }) }
+  catch { throw new Error(down) }
+  finally { if (write) { writes++; writing-- } }
   let e;
-  try { e = await r.json() } catch { throw new Error("réponse invalide du serveur (" + r.status + ")") }
+  try { e = await r.json() } catch (x) {
+    if (unreadable[r.status]) throw new Error(unreadable[r.status]);
+    // connexion coupée en cours de réponse, ou relais qui ne joint pas le studio : même phrase
+    if (x?.name !== "SyntaxError" || [502, 503, 504].includes(r.status)) throw new Error(down);
+    throw new Error("réponse invalide du serveur (" + r.status + ")");
+  }
   if (r.status === 401 && !path.startsWith("/api/auth/")) { boot(); throw new Error("session expirée") }
   if (!e.ok) { const err = new Error(e.error?.message || "erreur"); err.data = e.data; throw err }
   if (path === "/api/state" && e.data) {
     // toujours des listes, même vides : l'interface les parcourt sans test
     for (const k of ["accounts", "posts", "items", "learnings", "rules", "log", "calendar"]) if (!Array.isArray(e.data[k])) e.data[k] = [];
     e.data.settings ||= {};
+    serverBack();
   }
   return e.data;
 }
@@ -175,14 +271,16 @@ const TOAST_MS = { ok: 6000 };
 // Trois erreurs affichées au plus : au-delà, la plus ancienne sans le focus laisse sa place.
 const TOAST_MAX_ERR = 3;
 let toastReturnFocus = null;
+let toastSeq = 0; // ordre d'arrivée, commun aux deux zones : Échap ferme le plus récent
+// Deux zones d'annonce, présentes dès le chargement : #toasts-polite attend, #toasts-assertive (erreurs) interrompt.
+// Doublons, plafond et focus portent sur les deux ensemble.
 function toast(msg, err) {
-  const box = $("#toasts");
-  if (!box) return;
+  const box = $("#toasts"), zone = $(err ? "#toasts-assertive" : "#toasts-polite");
+  if (!box || !zone) return;
   const active = document.activeElement;
   if (active && active !== document.body && !box.contains?.(active)) toastReturnFocus = active;
   const t = document.createElement("div");
   t.className = "toast" + (err ? " err" : "");
-  if (err) t.setAttribute("role", "alert");
   t.innerHTML = (err ? I.alert : I.check) + `<div class="toast-msg">${esc(msg)}</div><button type="button" class="toast-close" aria-label="Fermer la notification">${I.x}</button>`;
   let cancel = null, dismissed = false;
   const dismiss = () => {
@@ -190,7 +288,7 @@ function toast(msg, err) {
     dismissed = true;
     cancel?.();
     const hadFocus = !!t.contains?.(document.activeElement);
-    const nextToast = t.nextElementSibling || t.previousElementSibling;
+    const all = $$("#toasts .toast"), i = all.indexOf(t), nextToast = all[i + 1] || all[i - 1];
     const nextBtn = nextToast?.querySelector?.(".toast-close");
     t.remove();
     if (hadFocus) {
@@ -214,14 +312,15 @@ function toast(msg, err) {
     }
   };
   t._dismiss = dismiss;
-  t._key = (err ? "err:" : "ok:") + msg;
+  t._key = String(msg);
+  t._seq = ++toastSeq;
   t.addEventListener?.("focusin", e => {
     const prev = e.relatedTarget;
     if (prev && prev !== document.body && !box.contains?.(prev)) toastReturnFocus = prev;
   });
   t.querySelector?.(".toast-close")?.addEventListener("click", dismiss);
   const same = $$("#toasts .toast").find(x => x._key === t._key);
-  box.append(t);
+  zone.append(t);
   if (same) {
     // même message : le nouveau remplace l'ancien (il est annoncé de nouveau) et reprend son focus
     if (same.contains(active)) t.querySelector(".toast-close").focus({ preventScroll: true });
@@ -233,6 +332,28 @@ function toast(msg, err) {
   }
   if (!err) cancel = Toast.holdTimer(t, TOAST_MS.ok, dismiss);
 }
+
+// Annonce polie, sans rien afficher, du résultat d'un geste. Jamais depuis un rendu, une relève ou un chargement :
+// un écran qui se met à jour seul ne doit rien dire. Vidée puis remplie à l'image suivante, sinon un texte identique resterait muet.
+function announce(msg) {
+  const el = $("#sr-status");
+  if (!el) return;
+  el.textContent = "";
+  requestAnimationFrame(() => { el.textContent = msg });
+}
+
+// Zones qui défilent (semaine, tableaux) : au clavier, on n'y entre que si elles débordent. Mesuré après affichage,
+// puis à chaque changement de taille ; l'arrêt reste en place tant que la zone a le focus.
+function syncScrollers() {
+  for (const el of $$("[data-scroll]")) {
+    if (el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1) el.tabIndex = 0;
+    else if (el !== document.activeElement) el.removeAttribute("tabindex");
+  }
+}
+window.addEventListener("resize", syncScrollers);
+document.addEventListener("toggle", syncScrollers, true); // « toggle » ne remonte pas : écouté à la descente
+document.addEventListener("focusout", e => { if (e.target.dataset?.scroll !== undefined) syncScrollers() });
+const scroller = label => `data-scroll role="region" aria-label="${esc(label)}"`;
 
 // aria-pressed des boutons .seg, reflet de la classe « on » (tenu à jour à chaque rendu ou clic)
 function syncSeg(root = document) {
@@ -279,10 +400,14 @@ async function run(btn, fn, okMsg, opts = {}) {
   }
 }
 
-async function refresh(snap) { S = await api("/api/state"); render(snap) }
+async function refresh(snap) { S = await api("/api/state"); syncNote(""); render(snap) }
+
+// Mention hors de #root : elle survit aux rendus, et n'est réécrite (donc annoncée) que si elle change.
+function syncNote(msg) { const el = $("#sync-note"); if (el && el.textContent !== msg) el.textContent = msg }
 
 // ------------------------------------------------------------------ formats
-const fmtDate = (t, opts = { dateStyle: "medium", timeStyle: "short" }) => t ? new Intl.DateTimeFormat("fr-FR", opts).format(new Date(t)) : "";
+// formats mémorisés dans web/tz.js ; le fuseau est toujours donné, sinon un format gardé resterait sur l'ancien
+const fmtDate = (t, opts = { dateStyle: "medium", timeStyle: "short" }) => t ? TZ.format("fr-FR", { timeZone: TZ.browserZone(), ...opts }).format(new Date(t)) : "";
 const rtf = new Intl.RelativeTimeFormat("fr", { numeric: "auto" });
 function rel(t) {
   if (!t) return "";
@@ -293,7 +418,8 @@ function rel(t) {
   if (a < 86400 * 30) return rtf.format(Math.round(s / 86400), "day");
   return fmtDate(t, { dateStyle: "medium" });
 }
-const nf = n => new Intl.NumberFormat("fr-FR", { notation: n >= 10000 ? "compact" : "standard", maximumFractionDigits: 1 }).format(n || 0);
+const [nfStandard, nfCompact] = ["standard", "compact"].map(notation => new Intl.NumberFormat("fr-FR", { notation, maximumFractionDigits: 1 }));
+const nf = n => (n >= 10000 ? nfCompact : nfStandard).format(n || 0);
 const acct = n => (S.accounts || []).find(a => a.name === n);
 const handleOf = n => acct(n)?.handle || n;
 // contexte de compte, commun à tout le studio : un compte, ou « tous » ("*"), mémorisé
@@ -342,6 +468,7 @@ function ring(n, max) {
   const cls = n > max ? "over" : n > max * 0.9 ? "warn" : "";
   return `<svg class="ring ${cls}" viewBox="0 0 26 26" aria-hidden="true" focusable="false"><circle class="bgc" cx="13" cy="13" r="${r}" fill="none" stroke-width="2.5"/><circle class="fg" cx="13" cy="13" r="${r}" fill="none" stroke-width="2.5" stroke-dasharray="${c}" stroke-dashoffset="${c * (1 - pct)}" transform="rotate(-90 13 13)" stroke-linecap="round"/></svg>`;
 }
+const cntText = (n, max) => `${n} / ${max}` + (n > max ? ` · limite dépassée (+${n - max})` : "");
 
 const STATUS = { draft: ["Brouillon", ""], scheduled: ["Planifié", "accent"], validated: ["Validé", "ok"], publishing: ["Envoi…", "warn"], uncertain: ["Résultat incertain", "bad"], published: ["Publié", "ok"], failed: ["Échec", "bad"], rejected: ["Rejeté", "bad"], manual: ["À publier à la main", "warn"], handled: ["Traité à la main", "ok"] };
 const statusPill = s => { const [l, c] = STATUS[s] || [s, ""]; return `<span class="pill ${c}">${l}</span>` };
@@ -407,7 +534,7 @@ systemLight?.addEventListener?.("change", () => { if (themePref() === "auto") ap
 const setTitle = (label) => { document.title = `${label} · XGrowth Studio` };
 
 function scrollRegion(label, inner, className = "") {
-  return `<div${className ? ` class="${esc(className)}"` : ""} role="region" aria-label="${esc(label)}" tabindex="0">${inner}</div>`;
+  return `<div${className ? ` class="${esc(className)}"` : ""} ${scroller(label)}>${inner}</div>`;
 }
 
 function dataTable(headers, rowsHtml, opts = {}) {
@@ -432,13 +559,13 @@ function renderSetup() {
   authShell("Sécurisez votre studio", `<h1>Sécurisez votre studio</h1><p class="muted small">Entrez le code d'installation affiché par le serveur au démarrage (aussi dans <code>~/.xgrowth/setup-code.txt</code>), puis choisissez votre mot de passe.</p>
     <form id="f"><label class="l">Code d'installation</label><input aria-label="Code d'installation" name="code" placeholder="XXXXX-XXXXX" autocomplete="one-time-code" required>
     <label class="l">Mot de passe (10 caractères min.)</label><input aria-label="Mot de passe" name="pw" type="password" autocomplete="new-password" minlength="10" required>
-    <label class="l">Confirmez</label><input aria-label="Confirmez" name="pw2" type="password" autocomplete="new-password" required>
+    <label class="l" for="setup-pw2">Confirmez</label><input id="setup-pw2" name="pw2" type="password" autocomplete="new-password" required>
     <div class="row mt-18"><button class="btn primary w-100">Créer le mot de passe</button></div></form>`);
   $("#f").onsubmit = async e => {
     e.preventDefault();
     const f = e.target, btn = f.querySelector("button");
     if (btn?.getAttribute("aria-disabled") === "true") return;
-    if (f.pw.value !== f.pw2.value) return toast("Les deux mots de passe diffèrent", true);
+    if (f.pw.value !== f.pw2.value) return setFieldError(f.pw2, "Les deux mots de passe diffèrent");
     await run(btn, () => api("/api/auth/setup", { code: f.code.value, password: f.pw.value }), "Studio sécurisé", { noReload: true }).then(boot).catch(() => {});
   };
 }
@@ -484,7 +611,8 @@ function setMobileMenu(open, { restoreFocus = false } = {}) {
   if (bd) bd.hidden = !mobileMenuOpen;
   if (!mobileMenuOpen && restoreFocus) btn?.focus({ preventScroll: true });
 }
-window.addEventListener("hashchange", () => { mobileMenuOpen = false; if (S) render() });
+// quitter l'écran lève aussi la raison d'une mise à jour en pause : la mention ne l'attend pas pour partir
+window.addEventListener("hashchange", () => { mobileMenuOpen = false; if (S) { if (!offline) syncNote(""); render() } });
 
 function counts() {
   const q = S.posts.filter(p => inCtx(p.account) && (p.status === "draft" || p.status === "failed") && !p.campaignId && !isHand(p)).length;
@@ -566,14 +694,19 @@ function render(fallbackSnap) {
   const views = { home: vHome, queue: vQueue, compose: vCompose, calendar: vCalendar, watch: vWatch, published: vPublished, settings: vSettings, comments: vComments, inbox: vInbox, replies: vReplies, reddit: vReddit, control: vControl };
   (views[r] || vHome)($("#view"));
   $("#view").insertAdjacentHTML("afterbegin", liBanner());
+  restoreFieldErrors();
+  syncScrollers();
   focusRestore(snap, routeChanged);
 }
 
 // ------------------------------------------------------------------ composants
 function tweetCard(p, mode) {
   const a = acct(p.account), h = a?.handle || p.account, li = a?.platform === "linkedin";
-  const text = edits[p.id] ?? p.text, n = len(text), max = maxLen(p.account);
+  const text = shownText(p), n = len(text), max = maxLen(p.account), over = n > max;
   const editable = mode === "edit" || mode === "hand";
+  const errs = editable ? [over && "cnt-" + p.id, placeholders(text).length && "ph-" + p.id].filter(Boolean) : [];
+  const desc = editable ? [...errs, p.error && "perr-" + p.id].filter(Boolean) : [];
+  const aria = (errs.length ? ` data-errs="${esc(errs.join(" "))}" aria-invalid="true"` : "") + (desc.length ? ` aria-describedby="${esc(desc.join(" "))}"` : "");
   const when = p.status === "published" ? `· ${rel(p.publishedAt)}` : p.scheduledAt ? `· ${icon("clock", "ico-13-va2")} ${fmtDate(p.scheduledAt)}` : `· créé ${rel(p.createdAt)}`;
   const target = p.targetText ? `<div class="tw-target"><div class="who">${p.kind === "comment" ? "Post commenté" : p.kind === "reply" ? (isHand(p) ? "Commentaire reçu" : "En réponse à") : "Cite"}</div>${esc(p.targetText)}</div>` : "";
   const url = tweetURL(p);
@@ -582,9 +715,10 @@ function tweetCard(p, mode) {
     <div class="minw-0">
       <div class="tw-head"><b>${esc(a?.displayName || h)}</b><span class="h">${li ? esc(h) : "@" + esc(h)}</span><span class="h small">${when}</span><span class="spacer"></span>${linePill(p)}${p.postType ? `<span class="pill">${esc(typeLabel(p.account, p.postType))}</span>` : ""}${KIND[p.kind] ? `<span class="pill">${KIND[p.kind]}</span>` : ""}${statusPill(p.status)}</div>
       ${target}
-      ${editable ? `<textarea aria-label="Texte du post" class="tw-edit" data-edit="${esc(p.id)}" rows="4">${esc(text)}</textarea>` : `<div class="tw-text">${markPlaceholders(text)}</div>`}
-      ${placeholders(text).length ? `<div class="tw-err">${icon("alert", "ico-14-va2")} ${placeholders(text).length} repère(s) « À COMPLÉTER » à remplacer par du vécu réel avant de valider : ${placeholders(text).map(esc).join(" · ")}</div>` : ""}
-      <div class="tw-meta">${editable ? `${ring(n, max)}<span class="cnt ${n > max ? "over" : ""}" data-cnt="${esc(p.id)}">${n} / ${max}</span>` : ""}
+      ${editable ? `<textarea aria-label="Texte du post" class="tw-edit" data-edit="${esc(p.id)}" rows="4"${aria}>${esc(text)}</textarea>` : `<div class="tw-text">${markPlaceholders(text)}</div>`}
+      ${keptEdit(p)}
+      ${editable || placeholders(text).length ? `<div class="tw-err"${editable ? ` id="ph-${esc(p.id)}"` : ""}${placeholders(text).length ? "" : " hidden"}>${phText(text)}</div>` : ""}
+      <div class="tw-meta">${editable ? `${ring(n, max)}<span class="cnt ${over ? "over" : ""}" id="cnt-${esc(p.id)}" data-cnt="${esc(p.id)}">${cntText(n, max)}</span>` : ""}
         ${p.mediaFile ? `<span class="pill">🖼 image jointe</span>` : p.mediaPath ? `<span class="pill">🖼 ${esc(p.mediaPath.split("/").pop())}</span>` : ""}
         ${p.validatedBy ? `<span class="pill">${icon("shield", "ico-12")} ${esc(p.validatedBy)}</span>` : ""}
         ${li && p.status === "published" ? `<span class="small muted">Statistiques indisponibles</span>` : ""}
@@ -596,7 +730,7 @@ function tweetCard(p, mode) {
       ${mode === "edit" && !isHand(p) ? mediaBox(p) : ""}
       ${li && mode === "edit" ? liTools(p) : ""}
       ${editable ? historyHTML(p) : ""}
-      ${p.error ? `<div class="tw-err">${esc(p.error)}</div>` : ""}
+      ${p.error ? `<div class="tw-err"${editable ? ` id="perr-${esc(p.id)}"` : ""}>${esc(p.error)}</div>` : ""}
       ${mode === "hand" ? handActions(p) : mode === "edit" ? queueActions(p) : mode === "planned" ? `<div class="tw-actions"><span class="spacer"></span>${p.status === "manual" ? `<button class="btn sm primary" data-act="mark-published" data-id="${esc(p.id)}">Marquer comme publié</button>` : ""}${li && (p.status === "scheduled" || p.status === "validated") ? `<button class="btn sm" data-act="to-manual" data-id="${esc(p.id)}" title="Ne pas publier par l'API : vous publiez vous-même sur LinkedIn">Publier à la main</button>` : ""}<button class="btn sm ghost" data-act="unschedule" data-id="${esc(p.id)}">Repasser en brouillon</button></div>` : ""}
     </div></article>`;
 }
@@ -630,6 +764,7 @@ function historyHTML(p) {
 // modifient rien : seul « Appliquer » écrit dans le texte.
 const TIC_SEV = { haute: "bad", moyenne: "warn" };
 const ticsHTML = tics => (tics || []).length ? `<ul class="small tics">${tics.map(t => `<li><span class="pill ${TIC_SEV[t.severity] || ""}">${esc(t.severity)}</span> ${esc(t.rule)} : « ${esc(t.excerpt)} »</li>`).join("")}</ul>` : `<div class="small muted">Aucun tic repéré.</div>`;
+const ticsText = tics => (tics || []).length ? `${tics.length} tic(s) repéré(s)` : "aucun tic repéré";
 // ---- visuel : dépôt d'une image depuis le navigateur (glisser-déposer ou sélecteur, y compris sur mobile)
 const MEDIA_ACCEPT = "image/jpeg,image/png,image/gif";
 function mediaLimitsText(l) {
@@ -640,12 +775,7 @@ function mediaLimitsText(l) {
 async function uploadMedia(id, file) {
   const l = (S.mediaLimits || {})[(S.posts.find(x => x.id === id) || {}).account];
   if (l && l.maxBytes && file.size > l.maxBytes) throw new Error(`Image trop lourde : ${Math.round(l.maxBytes / 1048576)} Mo au plus`);
-  const r = await fetch(`/api/posts/${id}/media-file`, { method: "POST", credentials: "same-origin", headers: { "X-XGrowth": "1", "Content-Type": "application/octet-stream" }, body: file });
-  let e;
-  try { e = await r.json() } catch { throw new Error(r.status === 413 ? "Image trop lourde" : "réponse invalide du serveur (" + r.status + ")") }
-  if (r.status === 401) { boot(); throw new Error("session expirée") }
-  if (!e.ok) throw new Error(e.error?.message || "erreur");
-  return e.data;
+  return api(`/api/posts/${id}/media-file`, undefined, { method: "POST", headers: { "X-XGrowth": "1", "Content-Type": "application/octet-stream" }, body: file }, { 413: "Image trop lourde" });
 }
 function mediaBox(p) {
   const a = acct(p.account), l = (S.mediaLimits || {})[p.account], li = a?.platform === "linkedin";
@@ -659,7 +789,7 @@ function mediaBox(p) {
     ${can ? `<label class="media-drop small muted" data-media-drop="${esc(p.id)}">
       ${I.image} ${has ? "Remplacer l'image : glissez-la ici ou touchez pour choisir" : "Ajouter une image : glissez-la ici ou touchez pour choisir"}
       <input type="file" accept="${MEDIA_ACCEPT}" data-media-file="${esc(p.id)}" class="sr-only"></label>` : ""}
-    ${li && has ? `<div class="row mt-8"><input aria-label="Texte alternatif (120 caractères conseillés)" data-alt="${esc(p.id)}" value="${esc(p.mediaAlt || "")}" placeholder="Texte alternatif (120 caractères conseillés)" class="fx-1 w-auto"><button class="btn sm" data-act="media-alt" data-id="${esc(p.id)}">Enregistrer le texte</button></div>` : ""}
+    ${li && has ? `<div class="row row-end mt-8">${field("alt-" + p.id, "Texte alternatif", `<input id="alt-${esc(p.id)}" data-alt="${esc(p.id)}" value="${esc(p.mediaAlt || "")}" placeholder="Décrivez l'image (120 caractères conseillés)">`, "fx-1")}<button class="btn sm" data-act="media-alt" data-id="${esc(p.id)}">Enregistrer le texte</button></div>` : ""}
     ${has ? `<div class="row mt-8"><button class="btn sm ghost" data-act="media-remove" data-id="${esc(p.id)}">Retirer l'image</button></div>` : ""}
     <div class="small muted mt-6">${esc(mediaLimitsText(l))}</div>
     ${p.visualBrief && !has && can ? `<div class="small muted mt-6">Un visuel est proposé mais aucune image n'est associée : le post partira sans image si vous validez.</div>` : ""}
@@ -677,6 +807,8 @@ function liTools(p) {
     <div data-li-out="${esc(p.id)}" class="mt-8"></div></div>`;
 }
 
+const feedbackRow = (p, hint) => `<div class="feedback">${field("fb-" + p.id, "Demander une retouche", `<input id="fb-${esc(p.id)}" data-fb="${esc(p.id)}" placeholder="${hint}">`, "fx-1")}<button class="btn sm" data-act="rewrite" data-id="${esc(p.id)}">${I.spark} Réécrire</button></div>`;
+
 // Réponse ou commentaire LinkedIn : on copie le texte et on le poste à la main.
 // Pas de « Valider » : l'outil n'envoie jamais un commentaire.
 function handActions(p) {
@@ -687,7 +819,7 @@ function handActions(p) {
     <button class="btn sm ghost" data-act="save" data-id="${esc(p.id)}">Enregistrer</button>
     <button class="btn sm ghost danger" data-act="reject" data-id="${esc(p.id)}">Rejeter</button>
   </div>
-  <div class="feedback"><input aria-label="Demandez une retouche : plus court, plus direct…" data-fb="${esc(p.id)}" placeholder="Demandez une retouche : plus court, plus direct…"><button class="btn sm" data-act="rewrite" data-id="${esc(p.id)}">${I.spark} Réécrire</button></div>`;
+  ${feedbackRow(p, "Plus court, plus direct…")}`;
 }
 
 function queueActions(p) {
@@ -699,8 +831,8 @@ function queueActions(p) {
     <button class="btn sm ghost" data-act="save" data-id="${esc(p.id)}">Enregistrer</button>
     <button class="btn sm ghost danger" data-act="reject" data-id="${esc(p.id)}">Rejeter</button>
   </div>
-  <div class="feedback"><input aria-label="Demandez une retouche : plus court, plus direct, ajoute un exemple…" data-fb="${esc(p.id)}" placeholder="Demandez une retouche : plus court, plus direct, ajoute un exemple…"><button class="btn sm" data-act="rewrite" data-id="${esc(p.id)}">${I.spark} Réécrire</button></div>
-  <div class="row hidden mt-10" data-at="${esc(p.id)}"><input aria-label="Date et heure de publication" type="datetime-local" class="w-auto"><button class="btn sm primary" data-act="validate-at-go" data-id="${esc(p.id)}">Planifier</button></div>`;
+  ${feedbackRow(p, "Plus court, plus direct, ajoute un exemple…")}
+  <div class="row row-end hidden mt-10" data-at="${esc(p.id)}">${field("at-" + p.id, "Date et heure de publication", `<input id="at-${esc(p.id)}" type="datetime-local" class="w-auto">`)}<button class="btn sm primary" data-act="validate-at-go" data-id="${esc(p.id)}">Planifier</button></div>`;
 }
 
 function empty(icon, title, sub, cta) {
@@ -709,7 +841,7 @@ function empty(icon, title, sub, cta) {
 
 function accountSelect(id = "acc") {
   const cur = curAcc();
-  return `<select aria-label="Compte" id="${id}" class="w-auto">${S.accounts.map(a => `<option value="${esc(a.name)}" ${a.name === cur ? "selected" : ""}>@${esc(a.handle || a.name)}</option>`).join("")}</select>`;
+  return field(id, "Compte", `<select id="${id}" class="w-auto">${S.accounts.map(a => `<option value="${esc(a.name)}" ${a.name === cur ? "selected" : ""}>@${esc(a.handle || a.name)}</option>`).join("")}</select>`);
 }
 
 // ------------------------------------------------------------------ vues
@@ -856,9 +988,8 @@ async function moveInQueue(id, delta) {
 document.addEventListener("keydown", e => {
   // un appui ne ferme qu'une chose : le menu mobile d'abord (écouteur plus bas), le message à l'appui suivant
   if (e.key === "Escape" && !mobileMenuOpen && !e.altKey && !e.ctrlKey && !e.metaKey && !e.defaultPrevented) {
-    const toasts = $$("#toasts .toast");
-    const last = toasts[toasts.length - 1];
-    if (last && typeof last._dismiss === "function") { e.preventDefault(); last._dismiss(); return }
+    const last = $$("#toasts .toast").sort((a, b) => b._seq - a._seq)[0];
+    if (last) { e.preventDefault(); last._dismiss(); return }
   }
   const el = e.target.closest?.("[data-drag=planned][tabindex]");
   if (!el || e.target !== el || e.altKey || e.ctrlKey || e.metaKey) return;
@@ -885,9 +1016,9 @@ async function dropOnQueue(list, d, before) {
 
 function composerBox(ctx) {
   if (!S.accounts.length) return empty(I.gear, "Aucun compte", "Ajoutez un compte X dans les réglages.", `<a class="btn primary" href="#/settings">Réglages</a>`);
-  return `<div class="composer glow"><textarea aria-label="De quoi voulez-vous parler ? Un sujet, une anecdote, une idée en vrac… (vide = idées originales)" id="brief-${ctx}" placeholder="De quoi voulez-vous parler ? Un sujet, une anecdote, une idée en vrac… (vide = idées originales)">${esc(store.get("brief", ""))}</textarea>
+  return `<div class="composer glow"><label class="l l-m0" for="brief-${ctx}">Sujet ou idée de post</label><textarea id="brief-${ctx}" placeholder="De quoi voulez-vous parler ? Un sujet, une anecdote, une idée en vrac… (vide = idées originales)">${esc(store.get("brief", ""))}</textarea>
     <div class="bar">${accountSelect("acc-" + ctx)}
-      <select id="type-${ctx}" class="w-auto${typesFor(acct(curAcc())).length ? "" : " hidden"}" title="Type de post">${typeOptions(curAcc())}</select>
+      ${field("type-" + ctx, "Type de post", `<select id="type-${ctx}" class="w-auto type-sel" title="Type de post">${typeOptions(curAcc())}</select>`, typesFor(acct(curAcc())).length ? "" : "hidden")}
       <div class="seg" id="n-${ctx}">${[1, 3, 5].map(n => `<button data-n="${n}" class="${n === +store.get("n", 3) ? "on" : ""}">${n}</button>`).join("")}</div>
       <span class="small muted">brouillon(s) par ${esc(providerName(S.ai?.provider))}</span><span class="spacer"></span>
       <button class="btn primary" data-act="generate" data-ctx="${ctx}">${I.spark} Générer</button></div></div>
@@ -905,7 +1036,7 @@ function bindComposer(v, ctx) {
     $$("[data-ctx]").forEach(x => { x.value = e.target.value });
     const sel = $("#type-" + ctx, v);
     sel.innerHTML = typeOptions(e.target.value);
-    sel.classList.toggle("hidden", !typesFor(acct(e.target.value)).length);
+    sel.closest(".field-col").classList.toggle("hidden", !typesFor(acct(e.target.value)).length);
   };
 }
 
@@ -926,20 +1057,10 @@ function vQueue(v) {
   const lf = store.get("lineFilter", "");
   const ps = S.posts.filter(p => inCtx(p.account) && (p.status === "draft" || p.status === "failed") && !p.campaignId && !isHand(p) && (!lf || p.line === lf)).slice().reverse();
   v.innerHTML = `<div class="head"><div><h1>À valider</h1><p>Relisez, retouchez, validez. Rien ne part sur X ni sur LinkedIn sans votre feu vert.</p></div>
-    <div class="row">${lineFilter()}<span class="small muted">Validé par</span><input aria-label="Votre nom" id="who" value="${esc(who())}" placeholder="Votre nom" class="w-150"></div></div>
+    <div class="row">${lineFilter()}<label class="small muted" for="who">Validé par</label><input id="who" value="${esc(who())}" placeholder="Votre nom" class="w-150"></div></div>
     ${ps.length ? ps.map(p => tweetCard(p, "edit")).join("") : empty(I.check, "Tout est validé", "Aucun brouillon en attente.", `<a class="btn primary" href="#/compose">${I.spark} Créer des posts</a>`)}`;
   $("#who", v).oninput = e => store.set("who", e.target.value.trim());
-  $$("[data-edit]", v).forEach(ta => {
-    const id = ta.dataset.edit, p = S.posts.find(x => x.id === id);
-    autosize(ta);
-    ta.oninput = () => {
-      edits[id] = ta.value;
-      autosize(ta);
-      const n = len(ta.value), max = maxLen(p.account), c = $(`[data-cnt="${id}"]`, v);
-      c.textContent = `${n} / ${max}`; c.classList.toggle("over", n > max);
-      c.previousElementSibling.outerHTML = ring(n, max);
-    };
-  });
+  bindDraftEditors(v);
 }
 
 function vCompose(v) {
@@ -947,10 +1068,10 @@ function vCompose(v) {
     ${composerBox("compose")}
     ${ideaBank()}
     <h2>Répondre ou citer un post X</h2>
-    <div class="card"><div class="row"><input aria-label="Collez le lien d'un post : https://x.com/…/status/…" id="ref" placeholder="Collez le lien d'un post : https://x.com/…/status/…" class="fx-1 w-auto">
+    <div class="card"><div class="row row-end">${field("ref", "Lien du post X", `<input id="ref" placeholder="https://x.com/…/status/…">`, "fx-1")}
       <button class="btn" data-act="mk-reply">${I.reply} Réponse</button><button class="btn" data-act="mk-quote">${I.quote} Citation</button></div></div>
     <h2>Écrire soi-même</h2>
-    <div class="card"><textarea aria-label="Votre post…" id="manual" placeholder="Votre post…"></textarea>
+    <div class="card"><label class="l l-m0" for="manual">Texte du post</label><textarea id="manual" placeholder="Votre post…"></textarea>
       <div class="row mt-10"><label class="small muted fx-1">${I.image} Visuel (facultatif) <input id="media" type="file" accept="${MEDIA_ACCEPT}"></label><button class="btn" data-act="manual">Ajouter aux brouillons</button></div></div>`;
   bindComposer(v, "compose");
 }
@@ -1016,12 +1137,12 @@ function vWatch(v) {
   const lab = { pending: "À trier", kept: "Gardés", drafted: "Rédigés", ignored: "Ignorés", all: "Tout" };
   v.innerHTML = `<div class="head"><div><h1>Veille${fresh ? ` <span class="pill new" title="Récupérés depuis votre dernière visite">${fresh} nouveau${fresh > 1 ? "x" : ""}</span>` : ""}</h1><p>Les comptes et recherches que vous suivez. L'IA trie, vous choisissez quoi en faire.</p></div>
     <div class="row"><button class="btn sm" data-act="fetch">${I.refresh} Actualiser</button><button class="btn sm" data-act="bookmarks">Importer mes signets</button><button class="btn primary sm" data-act="triage">${I.spark} Trier avec l'IA</button></div></div>
-    <div class="card"><div class="row">${accountSelect("wacc")}
+    <div class="card"><div class="row row-end">${accountSelect("wacc")}
       <div class="seg" id="wk"><button data-k="user" class="on">Compte</button><button data-k="search">Recherche</button></div>
-      <input aria-label="Handle ou requête à suivre" id="wv" placeholder="@handle à suivre" class="fx-1 w-auto minw-180"><select aria-label="Fréquence de relevé" id="we" class="w-auto"><option value="30">toutes les 30 min</option><option value="60" selected>toutes les heures</option><option value="240">toutes les 4 h</option><option value="1440">une fois par jour</option></select>
+      ${field("wv", "Cible à suivre", `<input id="wv" placeholder="@handle à suivre">`, "fx-1")}${field("we", "Fréquence de relevé", `<select id="we" class="w-auto"><option value="30">toutes les 30 min</option><option value="60" selected>toutes les heures</option><option value="240">toutes les 4 h</option><option value="1440">une fois par jour</option></select>`)}
       <button class="btn primary sm" data-act="watch-add">Suivre</button></div>
       ${targets.length ? `<div class="chips mt-12">${targets.map(t => `<span class="chip">${t.kind === "user" ? "@" : "🔎 "}${esc(t.value)} <a href="#" data-act="watch-rm" data-id="${esc(t.id)}" class="rm-x" title="Retirer" aria-label="Retirer ${esc(t.value)}">✕</a></span>`).join("")}</div>` : `<p class="hint">Suivez des comptes inspirants, des concurrents ou une recherche X (ex. <code>agents IA lang:fr -is:retweet</code>).</p>`}
-      <div class="row mt-12"><input aria-label="Ou ajoutez un post précis : lien x.com" id="iref" placeholder="Ou ajoutez un post précis : lien x.com" class="fx-1 w-auto"><button class="btn sm" data-act="item-add">Ajouter</button></div></div>
+      <div class="row row-end mt-12">${field("iref", "Ajouter un post précis", `<input id="iref" placeholder="Lien x.com">`, "fx-1")}<button class="btn sm" data-act="item-add">Ajouter</button></div></div>
     <div class="row my-seg"><div class="seg">${Object.entries(lab).map(([k, l]) => `<button data-act="wf" data-f="${k}" class="${k === f ? "on" : ""}">${l}</button>`).join("")}</div></div>
     ${f === "pending" && items.some(i => i.suggestion) ? `<p class="small muted m-hint">L'IA classe les contenus et signale ceux qui méritent un post. Rien n'est ignoré sans votre clic.</p>` : ""}
     ${items.length ? `<div class="items-grid">${items.slice(0, 120).map(itemCard).join("")}</div>` : empty(I.radar, "Rien ici", f === "pending" ? "Actualisez la veille ou ajoutez des cibles." : "Aucun contenu dans cette catégorie.")}`;
@@ -1061,7 +1182,7 @@ function itemCard(i) {
     ${sugg || st ? `<div class="ic-pills">${sugg}${st}</div>` : ""}
     <div class="ic-text">${esc(i.text)}</div>
     ${stoppedNote(i)}
-    <div class="small muted">${metricGlyph("♥", "J'aime")} ${nf(i.likes)} · ${metricGlyph("👁", "Vues")} ${nf(i.views)}${url ? ` · <a href="${esc(url)}" target="_blank" rel="noopener">Ouvrir sur X</a>` : ""}</div>
+    <div class="small muted">${metricGlyph("♥", "J'aime")} ${nf(i.likes)} · ${metricGlyph("👁", "Vues")} ${hasViews(i) ? nf(i.views) : NA}${url ? ` · <a href="${esc(url)}" target="_blank" rel="noopener">Ouvrir sur X</a>` : ""}</div>
     ${i.reason ? `<div class="tw-why ic-why">${I.bulb}<span>${esc(i.reason)}${i.angle ? ` — <b>angle :</b> ${esc(i.angle)}` : ""}</span></div>` : ""}
     <div class="ic-actions">
       <button class="btn primary sm" data-act="item-draft" data-id="${esc(i.id)}" data-acc="${esc(i.account)}">${I.spark} En faire un post</button>
@@ -1075,7 +1196,7 @@ function itemCard(i) {
 }
 
 // Une donnée absente s'affiche « indisponible », jamais 0 (null côté serveur).
-const NA = `<span class="muted" title="Mesure absente, ce n'est pas un zéro">indisponible</span>`;
+const NA = `<span class="muted na" title="Mesure absente, ce n'est pas un zéro">indisponible</span>`;
 const nOrNA = n => n == null ? NA : nf(n);
 const pctOrNA = n => n == null ? NA : n.toFixed(1) + " %";
 const STAT_DAYS = [["7", "7 derniers jours"], ["30", "30 derniers jours"], ["90", "90 derniers jours"], ["0", "Tout l'historique"]];
@@ -1088,7 +1209,7 @@ function statFresh(p) {
 
 function statCompare(title, groups) {
   if (!groups?.length) return "";
-  return scrollRegion(`Performances par ${title.toLowerCase()}`, dataTable(
+  return scrollRegion("Comparaison : " + title, dataTable(
     [title, ["Posts", "num"], ["Eng. médian", "num"], ["Vues", "num"]],
     groups.map(g => `<tr><td>${esc(g.label)}</td><td class="num">${g.posts}</td><td class="num">${pctOrNA(g.medianEngagement)}${g.withEngagement && g.withEngagement < g.posts ? ` <span class="small muted">(${g.withEngagement}/${g.posts})</span>` : ""}</td><td class="num">${nOrNA(g.views)}${g.views != null && g.viewsPosts < g.posts ? ` <span class="small muted">(${g.viewsPosts}/${g.posts})</span>` : ""}</td></tr>`).join("")
   ), "card tbl-wrap");
@@ -1115,7 +1236,7 @@ function vPublished(v) {
     const last = ps.filter(p => p.views != null).slice(0, 20).reverse(), maxV = Math.max(1, ...last.map(p => p.views));
     const minV = last.length ? Math.min(...last.map(p => p.views)) : 0, topV = last.length ? Math.max(...last.map(p => p.views)) : 0;
     const chartLabel = `Vues des ${last.length} derniers posts : de ${nf(minV)} à ${nf(topV)} vues`;
-    const post = id => S.posts.find(x => x.id === id);
+    const byId = new Map(S.posts.map(x => [x.id, x])), post = id => byId.get(id);
     $("#statbody").innerHTML = `
     <p class="small muted">${t.posts} post${t.posts > 1 ? "s" : ""} publié${t.posts > 1 ? "s" : ""} sur la période, ${t.measured} mesuré${t.measured > 1 ? "s" : ""}${t.neverMeasured ? `, ${t.neverMeasured} jamais relevé${t.neverMeasured > 1 ? "s" : ""}` : ""}. Dernier relevé : ${st.lastMeasure ? fmtDate(st.lastMeasure, { dateStyle: "short", timeStyle: "short" }) : NA}.</p>
     <div class="kpis"><div class="kpi"><div class="k">Vues</div><div class="v">${nOrNA(t.views)}</div></div><div class="kpi"><div class="k">J'aime</div><div class="v">${nOrNA(t.likes)}</div></div>
@@ -1130,6 +1251,7 @@ function vPublished(v) {
       ["Date", "Post", ["Vues", "num"], [{ html: metricGlyph("♥", "J'aime") }, "num"], [{ html: metricGlyph("↻", "Reposts") }, "num"], ["Eng.", "num"], "Dernier relevé"],
       ps.map(p => { const u = post(p.id) ? tweetURL(post(p.id)) : ""; return `<tr><td class="small muted nowrap">${fmtDate(p.publishedAt, { dateStyle: "short", timeStyle: "short" })}</td><td>${u ? `<a href="${esc(u)}" target="_blank" rel="noopener">` : ""}${esc(p.text)}${u ? "</a>" : ""}</td><td class="num">${nOrNA(p.views)}</td><td class="num">${nOrNA(p.likes)}</td><td class="num">${nOrNA(p.retweets)}</td><td class="num">${pctOrNA(p.engagementPct)}</td><td class="small nowrap">${statFresh(p)}</td></tr>` }).join("")
     ), "card tbl-wrap") : empty(I.chart, "Aucune publication sur cette période", "Changez de période ou de compte, ou publiez : les statistiques apparaîtront ici.")}`;
+    syncScrollers();
   }).catch(e => { if (seq === statSeq && $("#statbody")) $("#statbody").innerHTML = `<p class="muted">Statistiques indisponibles : ${esc(e.message)}</p>` });
 }
 
@@ -1150,6 +1272,7 @@ function providerCards(selected, prefix = "", tag = "h3") {
 // repères « [À COMPLÉTER : …] » laissés par l'IA (même règle que le serveur)
 const PH_RE = /\[\s*[àa]\s+compl[ée]ter\b[^\]]*\]/gi;
 const placeholders = t => String(t || "").match(PH_RE) || [];
+const phText = t => { const l = placeholders(t); return `${icon("alert", "ico-14-va2")} ${l.length} repère(s) « À COMPLÉTER » à remplacer par du vécu réel avant de valider : ${l.map(esc).join(" · ")}` };
 const markPlaceholders = t => esc(t).replace(PH_RE, m => `<mark class="ph">${m}</mark>`);
 
 // ------------------------------------------------------------------ profil, voix
@@ -1197,7 +1320,7 @@ function typeRow(t = {}) {
       <input data-f="goal" value="${esc(t.goal || "")}" placeholder="Effet recherché (ex. confiance)" aria-label="Effet recherché">
       <label class="share"><input data-f="share" type="number" min="0" max="100" value="${t.share ?? 25}" aria-label="Part visée en pourcentage"><span>%</span></label>
       <button class="btn ghost sm" data-act="pt-del" title="Retirer ce type" aria-label="Retirer ce type">${I.x}</button></div>
-    <textarea data-f="prompt" rows="2" placeholder="Consigne d'écriture de ce type">${esc(t.prompt || "")}</textarea></div>`;
+    <label class="l l-m0">Consigne d'écriture</label><textarea data-f="prompt" rows="2" placeholder="Consigne d'écriture de ce type">${esc(t.prompt || "")}</textarea></div>`;
 }
 
 // éditeur de types de posts ; `empty` = texte affiché quand la liste est vide
@@ -1270,8 +1393,7 @@ function rulesBlock() {
     ${dueN ? `<p class="hint"><span class="pill warn">${dueN} règle${dueN > 1 ? "s" : ""} à réexaminer</span> Rien n'est désactivé automatiquement.</p>` : ""}
     ${dups || conflicts ? `<div class="card my-8">${dups}${conflicts}<p class="small muted m-6-b0">Ce sont des propositions : rien ne change sans votre clic.</p></div>` : ""}
     <p class="small muted mt-0">L'IA relit vos retours (rejets, réécritures, leçons) et les résultats de vos posts publiés, et en tire des règles d'écriture. Une règle en place guide chaque demande ; une règle refusée ou retirée n'est jamais reproposée.</p>
-    <div class="row"><label class="toggle"><input type="checkbox" data-setting="rulesAutoAccept" ${S.settings.rulesAutoAccept ? "checked" : ""}><span class="sw"></span>Appliquer d'office les règles proposées</label>
-      <label class="toggle"><input type="checkbox" data-setting="autoSynthesis" ${S.settings.autoSynthesis ? "checked" : ""}><span class="sw"></span>Synthèse chaque semaine</label>
+    <div class="row"><label class="toggle"><input type="checkbox" data-setting="autoSynthesis" ${S.settings.autoSynthesis ? "checked" : ""}><span class="sw"></span>Synthèse chaque semaine</label>
       <label class="small muted lbl-flex">Réexamen des règles (jours)<input type="number" min="1" max="730" value="${S.settings.ruleReviewDays || 90}" class="w-70" data-setting="ruleReviewDays"></label>
       <span class="spacer"></span><span class="small muted">${pending} retour${pending > 1 ? "s" : ""} à synthétiser</span>
       <button class="btn sm" data-act="synthesize" ${pending < 2 ? "disabled title=\"2 retours au moins\"" : ""}>${I.spark} Synthétiser maintenant</button></div>
@@ -1279,8 +1401,8 @@ function rulesBlock() {
     <div class="row mt-8"><label class="toggle"><input type="checkbox" data-setting="autoPerfAnalysis" ${S.settings.autoPerfAnalysis ? "checked" : ""}><span class="sw"></span>Analyse hebdomadaire des performances</label>
       <span class="spacer"></span><span class="small muted">Les règles de performance restent à valider.</span>
       <button class="btn sm" data-act="perf-analyze">${I.spark} Analyser les performances</button></div>
-    ${live.length ? dataTable(["Portée", "Règle", "Actions"], live.map(row).join(""), { className: "mt-12" }) : `<p class="hint">Aucune règle apprise pour l'instant.</p>`}
-    ${old.length ? `<details class="tune mt-10"><summary>Règles refusées ou retirées (${old.length})</summary>${dataTable(["Portée", "Règle", "Actions"], old.map(row).join(""))}</details>` : ""}`;
+    ${live.length ? scrollRegion("Règles apprises", dataTable(["Portée", "Règle", "Actions"], live.map(row).join("")), "tbl-wrap mt-12") : `<p class="hint">Aucune règle apprise pour l'instant.</p>`}
+    ${old.length ? `<details class="tune mt-10"><summary>Règles refusées ou retirées (${old.length})</summary>${scrollRegion("Règles refusées ou retirées", dataTable(["Portée", "Règle", "Actions"], old.map(row).join("")), "tbl-wrap")}</details>` : ""}`;
 }
 
 // ---- bilans:begin
@@ -1370,11 +1492,11 @@ function vSettings(v) {
       <div class="row mt-14"><span class="spacer"></span><button class="btn primary" data-act="guards-save">Enregistrer</button></div></div>
     <h2>Vos retours et règles apprises</h2>
     <div class="card"><p class="small muted mt-0">Relus par l'IA avant chaque rédaction. Vos corrections à la main, demandes de réécriture et motifs de rejet arrivent ici d'eux-mêmes ; vous pouvez aussi noter une leçon.</p>
-      <div class="row"><select id="la" class="w-auto" aria-label="Compte concerné par la leçon"><option value="">Tous les comptes</option>${S.accounts.map(a => `<option value="${esc(a.name)}">@${esc(a.handle || a.name)}</option>`).join("")}</select><input id="lt" class="fx-1 w-auto" placeholder="Ex. : jamais de question rhétorique en accroche"><button class="btn" data-act="learn">Ajouter</button></div>
+      <div class="row row-end">${field("la", "Compte concerné", `<select id="la" class="w-auto"><option value="">Tous les comptes</option>${S.accounts.map(a => `<option value="${esc(a.name)}">@${esc(a.handle || a.name)}</option>`).join("")}</select>`)}${field("lt", "Nouvelle leçon", `<input id="lt" placeholder="Ex. : jamais de question rhétorique en accroche">`, "fx-1")}<button class="btn" data-act="learn">Ajouter</button></div>
       ${feedbackList()}
       ${rulesBlock()}</div>
     <h2>Journal</h2>
-    ${scrollRegion("Journal d'activité", dataTable(
+    ${scrollRegion("Journal", dataTable(
       ["Date", "Niveau", "Message"],
       (S.log || []).slice().reverse().map(e => `<tr><td class="small muted nowrap">${fmtDate(e.at, { dateStyle: "short", timeStyle: "short" })}</td><td><span class="pill ${e.level === "error" ? "bad" : ""}">${e.level}</span></td><td class="small">${esc(e.message)}</td></tr>`).join("") || `<tr><td colspan="3" class="muted">Rien pour l'instant.</td></tr>`
     ), "card log-box")}`;
@@ -1512,14 +1634,17 @@ const actions = {
     if (route() === "queue") return render();
     render();
     const out = $("#gen-" + ctx);
-    if (out) out.innerHTML = `<h2>Tout juste écrits</h2>${ps.map(p => tweetCard(S.posts.find(x => x.id === p.id) || p, "edit")).join("")}`, vQueueBind();
+    if (out) out.innerHTML = `<div data-fresh><h2>Tout juste écrits</h2>${ps.map(p => tweetCard(S.posts.find(x => x.id === p.id) || p, "edit")).join("")}</div>`, bindDraftEditors(out);
   },
   async validate(b) { await doValidate(b, {}) },
   async now(b) { if (confirm("Publier ce post sur X dans la minute ?")) await doValidate(b, { now: true }) },
-  async "validate-at"(b) { $(`[data-at="${b.dataset.id}"]`).classList.toggle("hidden") },
+  async "validate-at"(b) {
+    const box = $(`[data-at="${b.dataset.id}"]`);
+    if (box.classList.toggle("hidden")) clearFieldError(box.querySelector("input"));
+  },
   async "validate-at-go"(b) {
-    const v = b.previousElementSibling.value;
-    if (!v) return toast("Choisissez une date et une heure", true);
+    const el = b.closest("[data-at]").querySelector("input"), v = el.value;
+    if (!v) return setFieldError(el, "Choisissez une date et une heure");
     await doValidate(b, { at: new Date(v).toISOString() });
   },
   async save(b) {
@@ -1530,20 +1655,21 @@ const actions = {
   },
   async restore(b) {
     if (!confirm("Restaurer cette version ? Elle devient la version courante ; l'actuelle reste dans l'historique.")) return;
-    await run(b, async () => { delete edits[b.dataset.id]; return api(`/api/posts/${b.dataset.id}/restore`, { index: +b.dataset.idx }) }, "Version restaurée");
+    // le texte local n'est abandonné qu'une fois la version restaurée par le serveur
+    await run(b, async () => { const r = await api(`/api/posts/${b.dataset.id}/restore`, { index: +b.dataset.idx }); delete edits[b.dataset.id]; return r }, "Version restaurée");
   },
   async reject(b) {
     const id = b.dataset.id, reason = $(`[data-fb="${id}"]`).value.trim() || prompt("Pourquoi ? (facultatif, l'IA en tiendra compte)") || "";
     await run(b, () => api(`/api/posts/${id}/reject`, { reason }), "Rejeté");
   },
   async rewrite(b) {
-    const id = b.dataset.id, fb = $(`[data-fb="${id}"]`).value.trim();
-    if (!fb) return toast("Écrivez d'abord ce qu'il faut changer", true), $(`[data-fb="${id}"]`).focus();
+    const id = b.dataset.id, el = $(`[data-fb="${id}"]`), fb = el.value.trim();
+    if (!fb) return setFieldError(el, "Écrivez d'abord ce qu'il faut changer");
     await run(b, async () => { await pushEdit(id); return api(`/api/posts/${id}/rewrite`, { feedback: fb }) }, "Réécrit", { wait: "Réécriture…" });
   },
   async "li-reply-draft"(b) {
-    const target = $("#rp-target").value.trim(), url = $("#rp-url").value.trim();
-    if (!target) return toast("Collez d'abord le texte", true);
+    const el = $("#rp-target"), target = el.value.trim(), url = $("#rp-url").value.trim();
+    if (!target) return setFieldError(el, "Collez d'abord le texte");
     await run(b, () => api("/api/reply-draft", { account: $("#rp-acc").value, target, url, comment: store.get("rmode", "reply") === "comment" }), "Brouillon ajouté : copiez-le puis postez-le vous-même", { wait: "Écriture…" });
   },
   async "hand-copy"(b) {
@@ -1560,6 +1686,7 @@ const actions = {
     await pushEdit(id);
     const r = await run(b, () => api(`/api/posts/${id}/hooks`, {}), null, { wait: "Accroches…", noReload: true });
     out.innerHTML = r.hooks.length ? `<div class="small muted">Choisissez une première ligne, ou aucune (rien ne change sans « Appliquer ») :</div>${r.hooks.map(h => `<div class="row mt-4"><span class="fx-1">${esc(h)}</span><button class="btn sm" data-act="li-hook-apply" data-id="${esc(id)}" data-hook="${esc(h)}">Appliquer</button></div>`).join("")}` : `<div class="small muted">Aucune accroche proposée.</div>`;
+    announce(r.hooks.length ? `${r.hooks.length} accroche(s) proposée(s) sous le brouillon` : "Aucune accroche proposée");
   },
   async "li-hook-apply"(b) { await run(b, () => api(`/api/posts/${b.dataset.id}/hooks/apply`, { hook: b.dataset.hook }), "Accroche appliquée : contrôle anti-tics à relancer") },
   async "li-humanize"(b) {
@@ -1570,6 +1697,7 @@ const actions = {
       ${r.changes.length ? `<ul class="small tics">${r.changes.map(c => `<li>${esc(c)}</li>`).join("")}</ul>` : `<div class="small muted">Aucun changement proposé.</div>`}
       <div class="row mt-6"><span class="spacer"></span><button class="btn sm primary" data-act="li-humanize-apply" data-id="${esc(id)}">Appliquer cette version</button></div>`;
     out.dataset.text = r.text;
+    announce("Version proposée sous le brouillon, rien n'est appliqué");
   },
   async "li-humanize-apply"(b) {
     const text = b.closest("[data-li-out]").dataset.text;
@@ -1581,12 +1709,14 @@ const actions = {
     const r = await run(b, () => api(`/api/posts/${id}/audit`, {}), null, { wait: "Audit…", noReload: true });
     out.innerHTML = `<div class="small muted">Audit (informatif, ne bloque rien) · ${r.chars} caractères, accroche de ${r.hookChars}</div>${ticsHTML(r.tics)}
       ${r.suggestions.length ? `<ul class="small tics">${r.suggestions.map(x => `<li><b>${esc(x.area)}</b> : ${esc(x.advice)}</li>`).join("")}</ul>` : `<div class="small muted">Pas de suggestion.</div>`}`;
+    announce(`Audit terminé : ${r.suggestions.length} suggestion(s), ${ticsText(r.tics)}`);
   },
   async "li-tics"(b) {
     const id = b.dataset.id, out = $(`[data-li-out="${id}"]`);
     await pushEdit(id);
     const r = await run(b, () => api(`/api/posts/${id}/tics`, {}), null, { noReload: true });
     out.innerHTML = ticsHTML(r.tics);
+    announce(`Contrôle terminé : ${ticsText(r.tics)}`);
   },
   async "media-alt"(b) {
     const id = b.dataset.id, alt = $(`[data-alt="${id}"]`).value.trim();
@@ -1644,7 +1774,7 @@ const actions = {
     await run(b, async () => {
       const p = await api("/api/write", { account: curAcc(), text: $("#manual").value });
       if (file) {
-        try { await uploadMedia(p.id, file) } catch (e) { toast("Brouillon ajouté, mais l'image est refusée : " + e.message, true) }
+        try { await uploadMedia(p.id, file) } catch (e) { toast((e.message === UNSURE_MSG ? "Brouillon ajouté, image à vérifier : " : "Brouillon ajouté, mais l'image est refusée : ") + e.message, true) }
       }
       return p;
     }, "Ajouté à la file");
@@ -1663,12 +1793,13 @@ const actions = {
   async "item-draft"(b) { await run(b, () => api("/api/draft", { account: b.dataset.acc, item: b.dataset.id, n: 2 }), "Brouillons ajoutés à « À valider »", { wait: "Écriture…" }) },
   async "item-reply"(b) { await run(b, () => api("/api/reply", { account: b.dataset.acc, ref: b.dataset.tid }), "Réponse ajoutée à « À valider »", { wait: "Écriture…" }) },
   async "item-quote"(b) { await run(b, () => api("/api/reply", { account: b.dataset.acc, ref: b.dataset.tid, quote: true }), "Citation ajoutée à « À valider »", { wait: "Écriture…" }) },
-  async metrics(b) { await run(b, () => api("/api/metrics", {}), r => `${r.updated} post(s) mis à jour`) },
+  async metrics(b) { await run(b, () => api("/api/metrics", {}), r => `${r.updated} post(s) mis à jour${r.notFound ? ` · ${r.notFound} introuvable(s) sur X` : ""}`) },
   async pick(b) { S.ai = { provider: b.dataset.p, model: "" }; render() },
   async "ai-refresh"(b) { P = await run(b, () => api("/api/providers?refresh=1"), "Détection terminée", { noReload: true }); render() },
   async "ai-test"(b) {
     const r = await run(b, () => api("/api/ai/test", { provider: S.ai.provider, model: $("#model").value }), null, { wait: "Test…", noReload: true });
     $("#ai-out").innerHTML = aiTestResult(r);
+    announceTest(r);
   },
   async "ai-save"(b) { await run(b, () => api("/api/ai/select", { provider: S.ai.provider, model: $("#model").value, effort: $("#effort")?.value || "" }), `IA : ${providerName(S.ai.provider)}`) },
   async "acc-toggle"(b) { b.closest(".card").querySelector(".acc-body").classList.toggle("hidden") },
@@ -1805,7 +1936,31 @@ Object.assign(actions, {
 
 function autosize(ta) { ta.style.height = "auto"; ta.style.height = ta.scrollHeight + 4 + "px" }
 
-function vQueueBind() { if (route() !== "queue") { const v = $("#view"); $$("[data-edit]", v).forEach(ta => { autosize(ta); ta.oninput = () => { edits[ta.dataset.edit] = ta.value; autosize(ta) } }) } }
+// Champs de brouillon d'un écran : garde la frappe, tient à jour le compteur et les repères à compléter.
+// Un brouillon Reddit n'a ni l'un ni l'autre : seule sa frappe est gardée.
+function bindDraftEditors(root) {
+  $$("[data-edit]", root).forEach(ta => {
+    const id = ta.dataset.edit, cnt = document.getElementById("cnt-" + id), ph = document.getElementById("ph-" + id);
+    const max = cnt && maxLen(S.posts.find(x => x.id === id)?.account);
+    let wasOver = !!cnt && len(ta.value) > max;
+    autosize(ta);
+    ta.oninput = () => {
+      edits[id] = ta.value;
+      autosize(ta);
+      if (!cnt) return;
+      const n = len(ta.value), over = n > max, holes = placeholders(ta.value).length > 0;
+      cnt.textContent = cntText(n, max);
+      cnt.classList.toggle("over", over);
+      cnt.previousElementSibling.outerHTML = ring(n, max);
+      markError(ta, cnt.id, over);
+      ph.hidden = !holes;
+      ph.innerHTML = phText(ta.value);
+      markError(ta, ph.id, holes);
+      if (over !== wasOver) announce(over ? `Limite dépassée : ${n} caractères sur ${max}` : `Limite respectée : ${n} caractères sur ${max}`);
+      wasOver = over;
+    };
+  });
+}
 
 async function doValidate(b, extra) {
   let by = who() || $("#who")?.value.trim();
@@ -1828,8 +1983,8 @@ async function doValidate(b, extra) {
 }
 
 async function mkReply(b, quote) {
-  const ref = $("#ref").value.trim();
-  if (!ref) return toast("Collez d'abord le lien du post", true);
+  const el = $("#ref"), ref = el.value.trim();
+  if (!ref) return setFieldError(el, "Collez d'abord le lien du post");
   await run(b, () => api("/api/reply", { account: curAcc(), ref, quote }), quote ? "Citation ajoutée à « À valider »" : "Réponse ajoutée à « À valider »", { wait: "Écriture…" });
 }
 
@@ -1837,6 +1992,9 @@ function aiTestResult(r) {
   return r.ok ? `<div class="sample"><div class="row small muted mb-6">${icon("check", "ico-14-ok")} ${esc(providerName(r.provider))} répond en ${(r.ms / 1000).toFixed(1)} s</div>« ${esc(r.sample)} »</div>`
     : `<div class="tw-err mt-12" role="alert">${esc(r.error)}</div>`;
 }
+
+// un échec s'annonce déjà par le role=alert de son message
+const announceTest = r => { if (r.ok) announce(`${providerName(r.provider)} répond en ${(r.ms / 1000).toFixed(1)} s`) };
 
 async function dropMedia(id, file) {
   if (!file) return;
@@ -1954,7 +2112,7 @@ const wizard = {
     v.innerHTML = `<h1>Quelle IA écrit pour vous ?</h1>
       <p class="lead">XGrowth a détecté les IA disponibles sur ce serveur. Les CLI utilisent vos abonnements existants (Claude, ChatGPT) : rien à payer en plus.</p>
       ${providerCards(w.provider, "ob-", "h2")}
-      <div class="row mt-16"><input aria-label="Modèle" id="obm" value="${esc(w.model)}" placeholder="Modèle (facultatif) — ${esc((P || []).find(p => p.id === w.provider)?.defaultModel || "")}" class="fx-1 w-auto">
+      <div class="row row-end mt-16">${field("obm", "Modèle (facultatif)", `<input id="obm" value="${esc(w.model)}" placeholder="${esc((P || []).find(p => p.id === w.provider)?.defaultModel || "Celui du fournisseur")}">`, "fx-1")}
         <button class="btn" data-act="ob-test">${I.spark} Tester cette IA</button><button class="btn ghost sm" data-act="ob-redetect" aria-label="Relancer la détection de l'IA" title="Relancer la détection de l'IA">${icon("refresh")}</button></div>
       <div id="obt">${w.test && w.test.provider === w.provider ? aiTestResult(w.test) : ""}</div>
       ${this.nav("Continuer", { skip: w.test?.ok ? "" : "Continuer sans tester" })}`;
@@ -2007,8 +2165,8 @@ const wizard = {
   s5(v) {
     const w = this.w;
     v.innerHTML = `<h1>Que voulez-vous surveiller ?</h1><p class="lead">Des comptes qui vous inspirent, des concurrents, une recherche. L'IA vous signale ce qui mérite un post. Facultatif.</p>
-      <div class="card"><div class="row"><div class="seg" id="owk"><button data-k="user" class="on">Compte</button><button data-k="search">Recherche</button></div>
-        <input aria-label="Handle ou requête à suivre" id="owv" placeholder="@handle" class="fx-1 w-auto"><button class="btn" data-act="ob-watch">Ajouter</button></div>
+      <div class="card"><div class="row row-end"><div class="seg" id="owk"><button data-k="user" class="on">Compte</button><button data-k="search">Recherche</button></div>
+        ${field("owv", "Cible à suivre", `<input id="owv" placeholder="@handle">`, "fx-1")}<button class="btn" data-act="ob-watch">Ajouter</button></div>
         <div class="chips mt-12">${w.watch.map((t, i) => `<span class="chip on">${t.kind === "user" ? "@" : "🔎 "}${esc(t.value)} <a href="#" data-act="ob-unwatch" data-i="${i}" class="x-muted" title="Retirer" aria-label="Retirer ${esc(t.value)}">✕</a></span>`).join("") || `<span class="small muted">Aucune cible pour l'instant.</span>`}</div></div>
       ${this.nav(w.addOnly ? "Créer le compte" : "Continuer", { skip: w.watch.length ? "" : "Passer" })}`;
     $$("#owk button").forEach(b => b.onclick = () => { $$("#owk button").forEach(x => x.classList.toggle("on", x === b)); $("#owv").placeholder = b.dataset.k === "user" ? "@handle" : "agents IA lang:fr -is:retweet" });
@@ -2017,7 +2175,7 @@ const wizard = {
     const w = this.w;
     v.innerHTML = `<h1>Votre premier post <span class="gradtext">en direct</span></h1>
       <p class="lead">${esc(providerName(w.provider))} écrit trois propositions pour @${esc(w.saved?.handle || "")}. Elles arrivent dans « À valider ».</p>
-      <div class="composer glow"><textarea aria-label="Un sujet ? (vide = idées tirées de vos thèmes)" id="obb" placeholder="Un sujet ? (vide = idées tirées de vos thèmes)"></textarea><div class="bar"><span class="spacer"></span><button class="btn primary" data-act="ob-gen">${I.spark} Écrire 3 propositions</button></div></div>
+      <div class="composer glow"><label class="l l-m0" for="obb">Sujet du premier post (facultatif)</label><textarea id="obb" placeholder="Vide = idées tirées de vos thèmes"></textarea><div class="bar"><span class="spacer"></span><button class="btn primary" data-act="ob-gen">${I.spark} Écrire 3 propositions</button></div></div>
       <div id="obd" class="mt-16">${w.drafts ? w.drafts.map(p => tweetCard(p, "view")).join("") : ""}</div>
       ${this.nav("Ouvrir mon studio", { skip: "" })}`;
   },
@@ -2039,11 +2197,11 @@ const wizard = {
     this.readStep();
     if (w.step === 1) await run(b, () => api("/api/ai/select", { provider: w.provider, model: w.model }), null, { noReload: true });
     if (w.step === 2) {
-      if (w.method !== "agentx" && !w.handle) return toast("Indiquez votre handle X", true);
+      if (w.method !== "agentx" && !w.handle) return setFieldError($("#oh"), "Indiquez votre handle X");
       if (w.method === "agentx") w.handle = w.profile.screenName;
     }
     if (w.step === 4) {
-      if (!w.validator) return toast("Indiquez votre nom : il signe chaque validation", true);
+      if (!w.validator) return setFieldError($("#owho"), "Indiquez votre nom : il signe chaque validation");
       store.set("who", w.validator);
       const comps = w.competitors.split(",").map(x => x.trim()).filter(Boolean);
       await api("/api/settings", { competitors: comps });
@@ -2084,11 +2242,14 @@ const wizard = {
       const w = wizard.w;
       w.test = await run(b, () => api("/api/ai/test", { provider: w.provider, model: w.model }), null, { wait: "L'IA écrit…", noReload: true });
       wizard.render();
+      announceTest(w.test);
     },
     "ob-method": b => { wizard.readStep(); wizard.w.method = b.dataset.m; wizard.render() },
     "ob-connect": async b => {
-      const w = wizard.w, at = $("#oat").value.trim(), ct = $("#oct").value.trim();
-      if (!at || !ct) return toast("Collez les deux cookies", true);
+      const w = wizard.w, atEl = $("#oat"), ctEl = $("#oct"), at = atEl.value.trim(), ct = ctEl.value.trim();
+      if (!ct) setFieldError(ctEl, "Collez la valeur du cookie ct0");
+      if (!at) setFieldError(atEl, "Collez la valeur du cookie auth_token"); // en dernier : le focus va au premier champ vide
+      if (!at || !ct) return;
       w.session = w.session || "x" + Math.random().toString(36).slice(2, 8);
       w.profile = await run(b, () => api("/api/x/agentx", { name: w.session, authToken: at, ct0: ct }), p => `Connecté en tant que @${p.screenName}`, { wait: "Connexion à X…", noReload: true });
       w.handle = w.profile.screenName;
@@ -2141,7 +2302,7 @@ function redditItemCard(i) {
 }
 
 function redditDraftCard(p) {
-  const g = p.reddit || {}, done = p.status === "handled", text = edits[p.id] ?? p.text, daddit = String(g.sub || "").toLowerCase() === "daddit";
+  const g = p.reddit || {}, done = p.status === "handled", text = shownText(p), daddit = String(g.sub || "").toLowerCase() === "daddit";
   const alertIc = icon("alert", "ico-14-va2");
   const targetUrl = safeURL(p.targetUrl), postUrl = safeURL(p.postUrn);
   const links = [
@@ -2154,12 +2315,13 @@ function redditDraftCard(p) {
       <span class="spacer"></span><span class="small muted">${done ? `publiée ${rel(p.handledAt)}` : `créé ${rel(p.createdAt)}`}</span>${statusPill(p.status)}</div>
     ${p.targetText ? `<div class="tw-target"><div class="who">Fil</div>${esc(p.targetText)}</div>` : ""}
     ${done ? `<div class="tw-text pre-wrap">${esc(p.text)}</div>` : `<textarea aria-label="Texte de la réponse" class="tw-edit" data-edit="${esc(p.id)}" rows="8">${esc(text)}</textarea>`}
+    ${keptEdit(p)}
     ${(p.warnings || []).map(w => `<div class="tw-why">${alertIc}<span>${esc(w)}</span></div>`).join("")}
     ${p.rationale && !done ? `<div class="tw-why">${I.bulb}<span>${esc(p.rationale)}</span></div>` : ""}
     ${links ? `<div class="small muted mt-6">${links}</div>` : ""}
-    ${done ? "" : `<div class="tw-actions">
+    ${done ? "" : `<div class="tw-actions row-end">
       <button class="btn primary sm" data-act="hand-copy" data-id="${esc(p.id)}">Copier</button>
-      <input aria-label="Lien de votre réponse (facultatif)" data-rurl="${esc(p.id)}" placeholder="Lien de votre réponse (facultatif)" class="fx-1 w-auto minw-160">
+      ${field("rurl-" + p.id, "Lien de votre réponse (facultatif)", `<input id="rurl-${esc(p.id)}" data-rurl="${esc(p.id)}" placeholder="Collez le lien après publication">`, "fx-1")}
       <button class="btn sm" data-act="reddit-published" data-id="${esc(p.id)}">${I.check} Marquer publié</button>
       <button class="btn sm ghost" data-act="save" data-id="${esc(p.id)}">Enregistrer</button>
       <button class="btn sm ghost danger" data-act="reddit-reject" data-id="${esc(p.id)}">Rejeter</button></div>`}
@@ -2178,8 +2340,8 @@ function vReddit(v) {
   const tabs = [["items", "Fils à traiter", items.length], ["drafts", "Brouillons", drafts.length], ["done", "Publiées", done.length]];
   const a = acct(cur), stats = (RDT?.accounts || []).find(x => x.account === cur)?.stats;
   v.innerHTML = `<div class="head"><div><h1>Reddit</h1><p>Les fils de vos subs arrivent dans la veille, lus via l'archive publique Arctic Shift : le studio n'appelle jamais Reddit et ne publie rien. L'IA rédige un brouillon ; vous le copiez, le publiez vous-même sur Reddit, puis vous cliquez « Marquer publié ».</p></div></div>
-    <div class="card"><div class="row"><select aria-label="Compte" id="rd-acc" class="w-auto">${accs.map(x => `<option value="${esc(x.name)}" ${x.name === cur ? "selected" : ""}>${esc(x.displayName || x.name)}</option>`).join("")}</select>
-      <input aria-label="Ajouter un fil par son lien (secours si le relevé l'a raté)" id="rd-url" placeholder="Ajouter un fil par son lien (secours si le relevé l'a raté)" class="fx-1 w-auto minw-200"><button class="btn primary sm" data-act="reddit-add-url">${I.spark} Ajouter et rédiger</button></div>
+    <div class="card"><div class="row row-end">${field("rd-acc", "Compte", `<select id="rd-acc" class="w-auto">${accs.map(x => `<option value="${esc(x.name)}" ${x.name === cur ? "selected" : ""}>${esc(x.displayName || x.name)}</option>`).join("")}</select>`)}
+      ${field("rd-url", "Lien du fil Reddit", `<input id="rd-url" placeholder="Secours si le relevé l'a raté">`, "fx-1")}<button class="btn primary sm" data-act="reddit-add-url">${I.spark} Ajouter et rédiger</button></div>
       <p class="hint mb-0">Le lien n'est jamais ouvert par le studio : le fil est lu dans Arctic Shift par son identifiant.
         ${stats ? ` Réponses publiées : ${stats.published} · mentions de KinFlux : ${stats.mentions} · ${a?.sources?.reddit?.warmup === false ? (stats.mentionOk ? "une mention est permise" : `prochaine mention possible dans ${stats.nextMentionIn} réponse(s)`) : "réchauffement actif : aucune mention"}.` : ""}
         <span data-src-status="${esc(cur || "")}"></span></p></div>
@@ -2188,9 +2350,9 @@ function vReddit(v) {
     ${a ? `<h2>Réglages Reddit</h2>${sourcesBox(a)}` : ""}`;
   const sel = $("#rd-acc", v);
   if (sel) sel.onchange = e => { store.set("rdAcc", e.target.value); render(); }; // tout l'écran suit : listes, réglages, compteur
-  vQueueBind();
+  bindDraftEditors(v);
   setTimeout(loadSources, 0);
-  if (!RDT) api("/api/reddit").then(r => { RDT = r; if (route() === "reddit" && !dirty) render() }).catch(() => {});
+  if (!RDT) api("/api/reddit").then(r => { RDT = r; if (route() === "reddit" && !dirty && !typing()) render() }).catch(() => {});
 }
 
 Object.assign(actions, {
@@ -2200,8 +2362,8 @@ Object.assign(actions, {
     store.set("rdf", "drafts"); render();
   },
   async "reddit-add-url"(b) {
-    const url = $("#rd-url").value.trim();
-    if (!url) return toast("Collez d'abord le lien du fil", true);
+    const el = $("#rd-url"), url = el.value.trim();
+    if (!url) return setFieldError(el, "Collez d'abord le lien du fil");
     const r = await run(b, () => api("/api/reddit/add-url", { account: $("#rd-acc").value, url, draft: true }), null, { wait: "Lecture et écriture…" });
     if (r.draftError) { toast("Fil ajouté, mais pas de brouillon : " + r.draftError, true); store.set("rdf", "items") }
     else { toast(r.existing ? "Fil déjà présent : son brouillon est affiché" : "Fil ajouté et brouillon prêt"); store.set("rdf", "drafts") }
@@ -2227,10 +2389,12 @@ function vReplies(v) {
   const lists = { todo: all.filter(p => p.status === "draft"), done: all.filter(p => p.status === "handled"), out: all.filter(p => p.status === "rejected") };
   v.innerHTML = `<div class="head"><div><h1>Réponses LinkedIn</h1><p>Collez un commentaire reçu ou le post d'un autre : l'IA rédige un brouillon dans votre voix. Rien n'est lu ni envoyé sur LinkedIn : vous copiez le texte et le postez vous-même.</p></div></div>
     <div class="card">
-      <div class="row"><select aria-label="Compte" id="rp-acc" class="w-auto">${lis.map(a => `<option value="${esc(a.name)}" ${a.name === cur ? "selected" : ""}>${esc(a.displayName || a.name)} · ${esc(a.line || "")}</option>`).join("")}</select>
+      <div class="row row-end">${field("rp-acc", "Compte", `<select id="rp-acc" class="w-auto">${lis.map(a => `<option value="${esc(a.name)}" ${a.name === cur ? "selected" : ""}>${esc(a.displayName || a.name)} · ${esc(a.line || "")}</option>`).join("")}</select>`)}
         <div class="seg" id="rp-mode">${[["reply", "Répondre à un commentaire"], ["comment", "Commenter le post d'un autre"]].map(([k, l]) => `<button data-m="${k}" class="${k === mode ? "on" : ""}">${l}</button>`).join("")}</div></div>
-      <textarea aria-label="Texte à commenter ou commentaire ciblé" id="rp-target" rows="5" class="mt-10" placeholder="${mode === "comment" ? "Collez ici le texte du post à commenter" : "Collez ici le commentaire auquel répondre"}"></textarea>
-      <input aria-label="Lien (facultatif, gardé tel quel, jamais ouvert par l'outil)" id="rp-url" class="mt-8" placeholder="Lien (facultatif, gardé tel quel, jamais ouvert par l'outil)">
+      <label class="l" for="rp-target">${mode === "comment" ? "Post à commenter" : "Commentaire reçu"}</label>
+      <textarea id="rp-target" rows="5" placeholder="${mode === "comment" ? "Collez ici le texte du post à commenter" : "Collez ici le commentaire auquel répondre"}"></textarea>
+      <label class="l" for="rp-url">Lien (facultatif)</label>
+      <input id="rp-url" placeholder="Gardé tel quel, jamais ouvert par l'outil">
       <div class="row mt-10"><span class="spacer"></span><button class="btn primary" data-act="li-reply-draft">${I.spark} Rédiger le brouillon</button></div>
     </div>
     <div class="seg my-seg" id="rf">${[["todo", "À traiter", lists.todo.length], ["done", "Traités", lists.done.length], ["out", "Rejetés", lists.out.length]].map(([k, l, n]) => `<button data-f="${k}" class="${k === f ? "on" : ""}">${l} (${n})</button>`).join("")}</div>
@@ -2238,7 +2402,7 @@ function vReplies(v) {
   $("#rp-acc", v).onchange = e => store.set("liReplyAcc", e.target.value);
   $$("#rp-mode button", v).forEach(b => b.onclick = () => { store.set("rmode", b.dataset.m); render() });
   $$("#rf button", v).forEach(b => b.onclick = () => { store.set("rf", b.dataset.f); render() });
-  vQueueBind();
+  bindDraftEditors(v);
 }
 
 function vInbox(v) {
@@ -2287,7 +2451,7 @@ function vComments(v) {
       : f === "todo" ? empty(I.reply, "Aucune réponse à valider", camps.length ? "Les campagnes actives cherchent des posts dans leur fenêtre horaire, au plus une fois par heure." : "Créez une campagne ci-dessous pour trouver des posts qui expriment une douleur que vous savez résoudre.")
         : empty(I.send, "Rien d'envoyé", "Les réponses validées et envoyées apparaîtront ici.");
   v.innerHTML = `<div class="head"><div><h1>Commentaires</h1><p>Des réponses utiles aux posts qui expriment une douleur que vous savez résoudre. Rien ne part sans votre validation.</p></div>
-    <div class="row"><span class="small muted">Validé par</span><input aria-label="Votre nom" id="who" class="w-150" value="${esc(who())}" placeholder="Votre nom"></div></div>
+    <div class="row"><label class="small muted" for="who">Validé par</label><input id="who" class="w-150" value="${esc(who())}" placeholder="Votre nom"></div></div>
     ${camps.length ? `<div class="camp-sum">${camps.map(c => { const st = stats[c.id] || {}; return `<div class="card"><div class="row"><b>${esc(c.name)}</b><span class="pill ${c.active ? "ok" : ""}">${c.active ? "Active" : "En pause"}</span></div>
       <div class="small muted">@${esc(handleOf(c.account))} · ${st.sentToday || 0} / ${c.repliesPerDay} envoyée(s) aujourd'hui · ${st.toValidate || 0} à valider</div>
       <div class="small faint">${c.lastRunAt ? `Dernier passage ${rel(c.lastRunAt)} · ${c.searchesDone || 0} / ${c.searchesPerDay} recherche(s) aujourd'hui` : "Pas encore lancée"}${c.lastRunError ? ` · <span class="txt-bad">${esc(c.lastRunError)}</span>` : ""}</div>
@@ -2303,14 +2467,14 @@ function vComments(v) {
       <div class="row mt-12"><span class="spacer"></span><button class="btn primary" data-act="cprompt-save">Enregistrer</button></div></div>`;
   $("#who", v).oninput = e => store.set("who", e.target.value.trim());
   $$("#cf button", v).forEach(b => b.onclick = () => { store.set("cf", b.dataset.f); render() });
-  vQueueBind();
+  bindDraftEditors(v);
 }
 
 function painRow(p = {}) {
   const lines = a => esc((a || []).join("\n"));
   return `<div class="pain" data-pain="${esc(p.id || "")}">
     <div class="row"><b class="small">Douleur</b><span class="spacer"></span><label class="toggle small"><input type="checkbox" data-pf="active" ${p.active ? "checked" : ""}><span class="sw"></span>Active</label><button class="btn ghost sm" data-act="pain-del" aria-label="Retirer cette douleur">${I.x}</button></div>
-    <textarea aria-label="La douleur, avec les mots du lecteur : « je ne sais jamais ce que mon agent a modifié »" data-pf="text" rows="2" placeholder="La douleur, avec les mots du lecteur : « je ne sais jamais ce que mon agent a modifié »">${esc(p.text || "")}</textarea>
+    <label class="l">Description de la douleur</label><textarea data-pf="text" rows="2" placeholder="Avec les mots du lecteur : « je ne sais jamais ce que mon agent a modifié »">${esc(p.text || "")}</textarea>
     <div class="grid2"><div><label class="l">Recherches</label><textarea aria-label="Recherches" data-pf="searches" rows="3" placeholder="Une recherche X par ligne : agent IA logs lang:fr -is:retweet">${lines(p.searches)}</textarea></div>
       <div><label class="l">Solution (obligatoire si active)</label><textarea aria-label="Solution" data-pf="solution" rows="3" placeholder="L'issue concrète que donne la réponse">${esc(p.solution || "")}</textarea></div>
       <div><label class="l">Correspond (exemples)</label><textarea aria-label="Correspond" data-pf="matches" rows="3" placeholder="Un exemple par ligne">${lines(p.matches)}</textarea></div>
@@ -2369,11 +2533,38 @@ Object.assign(actions, {
 });
 
 // ------------------------------------------------------------------ rafraîchissement
-setInterval(async () => {
-  if (!S || busy || document.hidden || $(".overlay")) return;
-  if (document.activeElement && /TEXTAREA|INPUT|SELECT/.test(document.activeElement.tagName)) return;
-  if (Object.keys(edits).length || dirty) return;
-  try { S = await api("/api/state"); render() } catch {}
-}, 25000);
+const typing = () => !!document.activeElement && /TEXTAREA|INPUT|SELECT/.test(document.activeElement.tagName);
+const PAUSE_NOTE = "Mise à jour en pause : saisie en cours ou non enregistrée.";
+const AID_NOTE = "Mise à jour en pause : le résultat d'une aide LinkedIn est affiché.";
+// Raison de retenir la relève, ou "". Un rendu viderait aussi [data-li-out], rempli après coup par une aide
+// (Accroches, Humanizer, Audit, anti-tics) : il reste jusqu'à ce que la proposition soit appliquée ou l'écran quitté.
+const holdNote = () => typing() || dirty ? PAUSE_NOTE : $$("[data-li-out]").some(x => x.innerHTML) ? AID_NOTE : "";
+let polling = false; // une seule relève à la fois
+// Un brouillon non enregistré ne retient pas la relève : son texte et sa version de base restent dans `edits`.
+async function poll() {
+  if (polling || !S || busy || document.hidden || $(".overlay")) return;
+  // serveur muet : la relève interroge quand même, pour voir son retour ; S reste protégé au retour
+  const hold = holdNote();
+  if (hold && !offline) return syncNote(hold);
+  polling = true;
+  const seen = writes;
+  try {
+    let next;
+    try {
+      // sans échéance, une requête restée sans réponse arrêterait toutes les relèves suivantes
+      next = await api("/api/state", undefined, { signal: globalThis.AbortSignal?.timeout(20000) });
+    } catch (e) {
+      // un seul échec peut être un aléa : la mention vient au deuxième. Une session expirée n'en est pas un.
+      if (e.message !== "session expirée" && ++pollFailures >= 2) { offline = true; syncNote(OFFLINE_NOTE) }
+      return;
+    }
+    // tout est revérifié au retour, avant de toucher à S : une action ou une saisie a pu commencer entre-temps
+    if (writes !== seen || writing || busy || $(".overlay")) return;
+    const late = holdNote();
+    if (late) return syncNote(late);
+    S = next; syncNote(""); render();
+  } catch {} finally { polling = false }
+}
+setInterval(poll, 25000);
 
 boot();

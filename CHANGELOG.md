@@ -6,6 +6,32 @@ dernière version.
 
 ## Non publié
 
+### Mise à jour automatique
+- **Un brouillon non enregistré ne fige plus l'écran** : les compteurs et les autres posts continuent de se mettre à
+  jour, le texte saisi reste affiché et garde sa version d'origine. Rien n'est redessiné pendant la saisie ni pendant
+  une action, et une réponse partie avant une action (envoi d'image compris) est ignorée. Quand la mise à jour est
+  retenue, l'écran le dit.
+- **Aides LinkedIn** : le résultat des Accroches, du Humanizer, de l'Audit ou du Contrôle anti-tics reste affiché. La
+  mise à jour automatique attend que la proposition soit appliquée ou l'écran quitté, et l'écran le dit.
+- **Serveur injoignable** : un message en français remplace celui du navigateur, aussi pour l'envoi d'une image. Quand
+  une action reste sans réponse, elle a pu réussir : le message demande de vérifier le résultat avant de recommencer.
+  Après deux mises à jour en échec, l'écran dit que les données datent, puis retire la mention quand le serveur répond.
+  « Restaurer » ne jette plus le texte non enregistré quand la demande échoue.
+- **Champs sur mobile** : sous 900 px, les champs, listes et zones de texte sont en 16 px, taille sous laquelle Safari
+  sur iPhone zoome à la prise de focus. Le zoom manuel reste permis. Non essayé sur un iPhone réel. La liste « Type »
+  (Accueil et Créer) n'élargit plus la page quand des types de post sont réglés.
+
+- **Retouche d'un post déjà planifié ou publié** : la carte montre le texte du serveur, celui qui part ou qui est parti.
+  La retouche non enregistrée est gardée et signalée, au lieu de prendre sa place.
+- **Aide LinkedIn puis nouvelle retouche** : enregistrer n'affiche plus un conflit alors que personne d'autre n'a touché
+  au brouillon. Un vrai changement fait ailleurs est toujours refusé.
+
+### Règles apprises
+- **Plus d'acceptation d'office** : l'interrupteur « Appliquer d'office les règles proposées » et l'option
+  `settings --rules-auto-accept` sont retirés. Toute règle proposée par l'IA attend que vous l'acceptiez. Un réglage
+  déjà activé est ignoré, et les règles déjà en place ne changent pas. L'ancienne option en ligne de commande est
+  acceptée sans erreur et n'a plus d'effet.
+
 ### Accessibilité
 - **Messages** : chaque message a un bouton Fermer, et Échap ferme le dernier (le menu mobile d'abord, s'il est ouvert).
   Les erreurs restent affichées jusqu'à leur fermeture, trois au plus, et un message identique n'est plus empilé.
@@ -19,8 +45,42 @@ dernière version.
   « indisponible » au lieu de 0. La courbe compare le dernier post au précédent, sans annoncer de tendance.
 - **Contrastes** : bords des champs et des boutons, interrupteurs, courbes et zone de dépôt d'image à 3:1 au moins, en
   clair et en sombre (`node scripts/contrast.js`).
+- **Erreurs de saisie** : une saisie manquante s'écrit sous le champ, relié à son message, au lieu d'un message volant.
+  Elle part à la frappe et survit à la mise à jour automatique. Un repère « À COMPLÉTER » remplacé n'est plus signalé.
+- **Libellés visibles** : les champs qui n'avaient qu'un texte d'exemple ou un nom invisible ont un libellé au-dessus.
+  Sur téléphone, un champ passe à la ligne plutôt que d'être écrasé.
+- **Compteur de caractères** : « limite dépassée (+N) » en toutes lettres, relié au champ et annoncé au passage de la
+  limite, sur tous les écrans qui montrent un brouillon avec compteur.
+- **Annonces** : les erreurs interrompent le lecteur d'écran, les autres messages attendent. Le résultat d'une aide
+  LinkedIn ou d'un test de l'IA est annoncé. Une mise à jour automatique n'annonce ni statistiques ni sources.
+- **Zones qui défilent** : la semaine du Calendrier, les tableaux de Performances, les règles apprises et le journal ont
+  un nom, et le clavier ne s'y arrête que s'ils débordent. Dans Réglages, le tableau des règles défile dans son cadre.
+- **« Indisponible »** tient entier dans les cartes de Performances, et remplace 0 dans la Veille quand les vues d'un post
+  sont inconnues.
 
 ### Fiabilité
+- **Écrans plus rapides avec beaucoup de posts** : les formats de date et de nombre sont réutilisés, sans changer un seul
+  texte affiché.
+- **« Rafraîchir » les mesures** dit aussi combien de posts sont introuvables sur X.
+- **Post supprimé sur X** : il garde sa dernière mesure et sa date, au lieu de passer à 0 avec l'API officielle. S'il n'a
+  jamais été mesuré, il reste « pas encore relevé ». « Rafraîchir » ne se met plus en échec pour lui, aussi avec AgentX :
+  `POST /api/metrics` et `xgrowth metrics` le comptent dans `notFound`, et une vraie panne reste une erreur. Le relevé
+  automatique ne le redemande que toutes les 6 h. L'ajouter à la main par son lien donne un message clair, sans créer de
+  contenu vide. Seule une réponse où X dit le post introuvable ou non autorisé compte : une réponse vide, ou une limite
+  d'usage, est une erreur.
+- **Mesures d'un autre post** : si X ou AgentX répond avec un autre post que celui demandé, rien n'est enregistré et une
+  erreur le dit.
+- **Relevé des mesures après un échec** : le relevé automatique attend 1 h avant de redemander un post après une panne,
+  une limite ou une réponse vide, et 6 h si X ou AgentX répond avec un autre post. Pendant une panne, il le redemandait
+  chaque minute. « Rafraîchir » redemande toujours tout de suite.
+- **Compte en simulation** : les mesures de ses vrais posts déjà publiés et leurs dates ne bougent plus. Elles passaient
+  à 0.
+- **Campagnes, changement d'heure** : la fenêtre des réponses suit l'heure affichée. Ce jour-là, une fenêtre 09-18
+  s'ouvrait à 08:00 (heure d'hiver) ou à 10:00 (heure d'été, et encore le lendemain).
+- **Actualiser sans compte suivi** : l'écran affiche « Aucune cible suivie » au lieu d'une erreur technique, et
+  `xgrowth fetch` rend une liste vide au lieu de `null`.
+- **Détection des IA** : une CLI dont un sous-processus garde la sortie ouverte ne retient plus la détection, ni l'écran
+  principal, au-delà du délai prévu (10 s, plus 1 s pour fermer la sortie).
 - **Échecs de l'IA à l'écran** : un tri, une actualité, une analyse, une campagne ou une idée qui échoue s'affiche en
   erreur, sans coche verte, et un résultat partiel dit ce qui a réussi et ce qui a échoué. Le texte du fournisseur
   d'IA est remplacé partout (écran, API, CLI, journal) par une phrase fixe, qui dit la cause quand elle est reconnue
@@ -36,10 +96,43 @@ dernière version.
   post. Un fil ainsi découpé peut donner plusieurs brouillons, dans la limite du
   jour. Après un tri, la rédaction automatique s'arrête au bout de deux échecs d'affilée, au lieu d'un appel par
   contenu gardé.
-- **Panne d'écriture** : chaque passage du planificateur commence par une écriture à vide ; tant qu'elle échoue, ni
+- **Moins d'écritures sur le disque** : `data.json` n'est réécrit que si son contenu change ou si une écriture ratée est
+  à refaire. Au repos, le planificateur le réécrivait en entier trois fois par minute ; il écrit maintenant un petit
+  fichier d'essai, aussitôt retiré. La sauvegarde du jour est toujours faite, même sans changement.
+- **Veille enregistrée en une fois** : un relevé écrit `data.json` une seule fois, à la fin, au lieu d'une ou deux fois par
+  source. Ce que vous changez pendant le relevé est gardé, et une source retirée entre-temps n'ajoute plus de contenu. Un
+  arrêt normal pendant un passage automatique ou `xgrowth fetch` enregistre ce qui a été lu. Pendant un relevé demandé par
+  le bouton, ou si le studio s'arrête brutalement, ce qui a été lu est perdu : ses sources sont relues après le
+  redémarrage, sans doublon.
+- **Un seul relevé de veille à la fois** : un passage automatique saute la veille si un relevé est déjà en cours, au lieu
+  de relire les mêmes sources sur X. Un relevé demandé par le bouton attend la fin de celui en cours.
+- **Vues d'un contenu de veille** : le studio retient si X a donné un nombre de vues (`viewsKnown`). Sans lui, 0 veut dire
+  « inconnu ». L'écran ne change pas encore. Les contenus déjà enregistrés se lisent comme avant.
+- **Copie des données plus rapide** : chaque lecture et chaque changement copie les données en mémoire champ par champ,
+  au lieu de les écrire en JSON puis de les relire. Avec beaucoup de contenus, un passage du planificateur et
+  l'affichage de l'écran demandent moins de calcul.
+- **Réponses de l'API compressées** : les réponses JSON partent en gzip quand le navigateur l'accepte, comme déjà les
+  fichiers du studio. Elles restent en `no-store` : rien n'est gardé dans le navigateur.
+- **Images non renvoyées** : une image déjà affichée est revérifiée auprès du studio, qui répond « inchangée » sans la
+  renvoyer. L'accès est contrôlé à chaque fois : après la déconnexion, la demande est refusée.
+- **Panne d'écriture** : chaque passage du planificateur commence par un essai d'écriture ; tant qu'il échoue, ni
   publication ni appel IA, et un post programmé reste programmé puis part une seule fois au retour du disque. La
   réservation d'un envoi n'est gardée que si elle est écrite, ce qui n'a pas pu être enregistré est réécrit sans
   rejouer l'opération, et la panne n'est signalée qu'à son début et à sa fin.
+- **Actualités et panne d'écriture** : si l'enregistrement des brouillons échoue, l'IA n'est plus rappelée pour les autres
+  posts du même fil. Les brouillons sont gardés et écrits au retour du disque, puis tous les posts du fil sont notés comme
+  traités et l'actualité compte dans la limite du jour. Tant que `sources.json` refuse l'écriture, aucune actualité n'est
+  rédigée, et le journal ne le dit qu'au début et à la fin. Si une commande `xgrowth` écrit `data.json` avant que les
+  brouillons gardés en mémoire soient enregistrés, ils sont perdus : le journal le dit, l'actualité n'est pas notée comme
+  rédigée et elle est essayée de nouveau après l'attente habituelle. Un brouillon supprimé après son enregistrement ne
+  fait pas rappeler l'IA. Pendant l'attente qui suit un essai sans résultat, `sources.json` n'est plus réécrit.
+- **Analyse automatique des performances** : l'essai est écrit avant l'appel à l'IA, comme pour le tri, les actualités et
+  la synthèse. Sur un disque presque plein, un redémarrage ne rappelle plus l'IA : aucun appel tant que l'essai ne
+  s'écrit pas. L'attente après une erreur de l'IA et l'analyse lancée à la main ne changent pas.
+- **Sauvegarde du jour en échec** : une ligne au journal du processus au début de la panne et une à son retour, au lieu de
+  plusieurs par passage. La sauvegarde est toujours réessayée à chaque passage.
+- **Passage arrêté par une panne d'écriture** : il n'est plus noté comme un passage normal. Si la panne dure, le centre de
+  contrôle signale les boucles comme trop anciennes, et `GET /api/state` donne l'heure de l'arrêt (`stoppedAt`).
 - **Essais de l'IA** : après un échec ou une réponse incomplète, le tri, les actualités et la synthèse attendent
   1, 2, 4, 8, 16 puis 32 min (60 au plus), par file et par compte. Un contenu n'est essayé que 5 fois quand l'IA répond
   sans résultat utilisable ; une panne (réseau, délai, clé, quota, plafond de dépense, erreur serveur) ne compte pas
@@ -52,6 +145,9 @@ dernière version.
   « Ne pas apprendre ».
 
 ### Sécurité
+- **Images et déconnexion** : se déconnecter demande au navigateur d'effacer son cache pour ce site (en-tête
+  `Clear-Site-Data`), dont les images déjà vues. Le thème et les préférences restent. Le navigateur doit connaître cet
+  en-tête et le studio être ouvert en HTTPS ou sur `localhost` ; sinon rien ne change.
 - **Source « Changelog du produit »** : une URL doit mener à une adresse publique, redirections comprises, et un fichier
   local n'est lu que dans le dossier donné par `--changelog-dir` ou `XGROWTH_CHANGELOG_DIR` (aucun par défaut). La source
   est contrôlée quand elle change et à chaque relevé ; une ancienne source refusée n'empêche pas d'enregistrer les autres
