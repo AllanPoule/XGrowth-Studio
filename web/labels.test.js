@@ -41,11 +41,12 @@ test("multi-comptes : IDs voice-field et src-primary-lbl préfixés par compte (
   assert.match(s, /aria-labelledby="src-primary-lbl-\$\{esc\(a\.name\)\}"/);
 });
 
-test("liens icône ✕ : nom accessible présent y compris sur ob-unwatch (KIN-1168)", () => {
+test("boutons icône ✕ : nom accessible présent y compris sur ob-unwatch (KIN-1168)", () => {
   const s = fs.readFileSync("web/app.js", "utf8");
   assert.match(s, /data-act="ob-unwatch"[^>]*title="Retirer"[^>]*aria-label="Retirer \$\{esc\(t\.value\)\}"/);
-  const bad = [...s.matchAll(/<a\b([^>]*)>✕<\/a>/g)].filter(m => !/\baria-label=/.test(m[1]));
-  assert.deepEqual(bad, []);
+  const all = [...s.matchAll(/<(\w+)\b([^>]*)>✕<\/\1>/g)];
+  assert.equal(all.length, 3);
+  assert.deepEqual(all.filter(m => m[1] !== "button" || !/\baria-label=/.test(m[2])), []);
 });
 
 test("tableaux de données : en-têtes <thead>/<th> sur Règles apprises et Journal, et <th> sur chaque <table> (KIN-1168)", () => {
@@ -79,10 +80,12 @@ test("CSP : aucun attribut style= en ligne dans web/app.js ni web/index.html (KI
 test("Accueil : tuiles .qtile focalisables avec boutons q-move et contrôles de créneau brouillon accessibles (H-1)", () => {
   const js = fs.readFileSync("web/app.js", "utf8");
   const css = fs.readFileSync("web/app.css", "utf8");
-  const tileFn = js.slice(js.indexOf("function queueTile("), js.indexOf("let DRAG = null;"));
-  assert.match(tileFn, /class="qtile \$\{drag \? "" : "fixed"\}"\$\{drag \? ` draggable="true" data-drag="planned" data-id="\$\{esc\(p\.id\)\}" tabindex="0" aria-label="/);
-  assert.match(tileFn, /<div class="qmv">[\s\S]*data-act="q-move"[\s\S]*data-d="-1"[\s\S]*↑ Monter[\s\S]*data-act="q-move"[\s\S]*data-d="1"[\s\S]*↓ Descendre/);
-  assert.match(js, /el\.classList\.contains\("qrow"\) \|\| el\.classList\.contains\("qtile"\)/);
+  const moveFn = js.slice(js.indexOf("function moveButtons("), js.indexOf("let DRAG = null;"));
+  assert.match(moveFn, /class="qtile \$\{drag \? "" : "fixed"\}"\$\{drag \? ` draggable="true" data-drag="planned" data-id="\$\{esc\(p\.id\)\}" tabindex="0" aria-label="/);
+  assert.match(moveFn, /<div class="qmv">\$\{btn\(-1, "↑", "Monter"\)\}\$\{btn\(1, "↓", "Descendre"\)\}<\/div>/);
+  assert.match(moveFn, /data-act="q-move"/);
+  assert.match(moveFn, /\$\{drag \? moveButtons\(list, p\) : ""\}/);
+  assert.match(js, /el\.classList\.contains\("qtile"\)/);
   assert.match(js, /for="draft-slot-\$\{esc\(p\.id\)\}"/);
   assert.match(js, /<select id="draft-slot-\$\{esc\(p\.id\)\}"/);
   assert.match(js, /<button [^>]*data-act="draft-schedule"[^>]*data-id="\$\{esc\(p\.id\)\}"/);
@@ -93,12 +96,37 @@ test("Accueil : tuiles .qtile focalisables avec boutons q-move et contrôles de 
 test("WCAG 2.5.8 : cibles tactiles minimales de 24x24px dans web/app.css", () => {
   const appCss = fs.readFileSync("web/app.css", "utf8");
   assert.match(appCss, /\.chip\{[^}]*display:inline-flex[^}]*align-items:center/);
-  assert.match(appCss, /a\.rm-x\{[^}]*min-width:24px[^}]*min-height:24px/);
-  assert.match(appCss, /a\.x-muted\{[^}]*min-width:24px[^}]*min-height:24px/);
+  assert.match(appCss, /\.link-btn\.rm-x\{[^}]*min-width:24px[^}]*min-height:24px/);
+  assert.match(appCss, /\.link-btn\.x-muted\{[^}]*min-width:24px[^}]*min-height:24px/);
   assert.match(appCss, /\.toggle\{[^}]*min-height:24px/);
   assert.match(appCss, /\.toggle input\{[^}]*height:24px[^}]*min-height:24px|\.toggle input\{[^}]*min-height:24px[^}]*height:24px/);
   assert.match(appCss, /\.toggle \.sw\{[^}]*height:24px/);
   assert.match(appCss, /\.head\s*>\s*a\{[^}]*min-width:24px[^}]*min-height:24px/);
+});
+
+test("a11y SVG : aucun .replace(\"<svg\" et chaque <svg> est soit décoratif (aria-hidden + focusable=false), soit graphique nommé (role=img + aria-label)", () => {
+  const s = fs.readFileSync("web/app.js", "utf8");
+  assert.doesNotMatch(s, /\.replace\(\s*["']<svg/);
+  const svgs = [...s.matchAll(/<svg\b[^>]*>/g)].map(m => m[0]);
+  assert.ok(svgs.length >= 30, `attendu au moins 30 balises <svg>, trouvé ${svgs.length}`);
+  for (const tag of svgs) {
+    if (/\brole="img"/.test(tag)) {
+      assert.match(tag, /\baria-label="/, `SVG informatif sans aria-label : ${tag}`);
+    } else if (tag.includes('${esc(cls)}')) {
+      // helper icon() qui préfixe un SVG déjà issu de I
+      continue;
+    } else {
+      assert.match(tag, /\baria-hidden="true"/, `SVG décoratif sans aria-hidden : ${tag}`);
+      assert.match(tag, /\bfocusable="false"/, `SVG décoratif sans focusable="false" : ${tag}`);
+    }
+  }
+});
+
+test("a11y symboles & tableaux vPublished : metricGlyph() utilisé et scope=col sur les en-têtes", () => {
+  const s = fs.readFileSync("web/app.js", "utf8");
+  const stripped = s.replace(/metricGlyph\([^)]*\)/g, "");
+  assert.doesNotMatch(stripped, /[♥↻👁]/u, "aucun symbole ♥, ↻ ou 👁 nu ne doit subsister hors metricGlyph()");
+  assert.match(s, /<th scope="col">Date<\/th><th scope="col">Post<\/th><th scope="col" class="num">Vues<\/th>/);
 });
 
 test("WCAG 2.2 mobile nav, scroll-padding et défilement de .side", () => {

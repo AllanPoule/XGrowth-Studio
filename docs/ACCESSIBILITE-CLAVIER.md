@@ -18,7 +18,7 @@ Balayage à la touche Tab (puis Maj+Tab) des 12 vues de l'application et de l'as
 | Pièges au clavier | aucun (Tab et Maj+Tab font le tour de chaque vue puis sortent vers le navigateur) |
 | Élément focalisé sans indicateur visible | aucun sur les 410 arrêts mesurés par thème (bureau) |
 | Contraste de l'indicateur de focus | 5,66 : 1 minimum en clair, 10,73 : 1 en sombre (seuil 3 : 1) |
-| Constats | 3 transversaux (KB-1 à KB-3, KB-1 et KB-2 corrigés le 11/12/2026), 8 propres à une vue, 1 hors périmètre clavier mais bloquant pour l'interface (HP-1) |
+| Constats | 3 transversaux (KB-1 à KB-3, KB-1 et KB-2 corrigés le 11/12/2026, KB-3 le 24/12/2026), 8 propres à une vue, 1 hors périmètre clavier mais bloquant pour l'interface (HP-1) |
 | Bloquant | 1 (Q-1 : ajout d'image impossible au clavier) — **corrigé le 10/12/2026**, voir « Q-1 corrigé » |
 
 ## Méthode
@@ -47,13 +47,13 @@ Limites de la méthode : un seul navigateur (Chromium) ; aucun lecteur d'écran 
 | Réglages (`#/settings`) | 64 | 60 | 5,66–6,47 | 13,64–15,31 | aucun (voir note ci-dessous) |
 | Assistant de bienvenue | 1, 10, 8, 6, 10, 8, 7, 4 (étapes 1 à 8) | non mesuré | « outline 2 px » à chaque arrêt | idem | aucun |
 
-Note : le détecteur signale aussi des `label.toggle` / `span.sw` (Reddit, Réglages, Commentaires). Ce sont de **faux positifs** : le `<input type="checkbox">` est dans le libellé, positionné en `opacity: 0` sur l'interrupteur, donc focalisable ; il a été vérifié au clavier (T6 ci-dessous : Espace bascule « Appliquer d'office les règles proposées », l'élément garde le focus, l'anneau de focus s'affiche sur `.sw`).
+Note : le détecteur signale aussi des `label.toggle` / `span.sw` (Reddit, Réglages, Commentaires). Ce sont de **faux positifs** : le `<input type="checkbox">` est dans le libellé, positionné en `opacity: 0` sur l'interrupteur, donc focalisable ; il a été vérifié au clavier (T6 ci-dessous : Espace bascule « Appliquer d'office les règles proposées », interrupteur retiré depuis, l'élément garde le focus, l'anneau de focus s'affiche sur `.sw`).
 
 Les valeurs de « ratio » sont les rapports de contraste mesurés entre la couleur calculée de l'`outline` au moment du focus et le fond réellement derrière lui (fond du parent, composé couche par couche). Voir « Contraste du focus ».
 
 ## Contraste du focus (thème clair et sombre)
 
-Indicateur général : `:focus-visible { outline: 2px solid var(--a1); outline-offset: 3px }` (`web/brand.css:41`). Les champs (`input`, `select`, `textarea`) ajoutent en plus une bordure `--a2` et un halo `box-shadow: 0 0 0 3px var(--focus)` (`web/brand.css:163`) ; les interrupteurs affichent l'anneau sur `.sw` (`web/app.css:97`) ; `.ev` / `.qrow` ont leur propre anneau (`web/app.css:294`).
+Indicateur général : `:focus-visible { outline: 2px solid var(--a1); outline-offset: 3px }` (`web/brand.css:41`). Les champs (`input`, `select`, `textarea`) ajoutent en plus une bordure `--a2` et un halo `box-shadow: 0 0 0 3px var(--focus)` (`web/brand.css:163`) ; les interrupteurs affichent l'anneau sur `.sw` (`web/app.css:97`) ; `.ev` / `.qrow` avaient leur propre anneau, retiré avec leur arrêt de tabulation (voir la section du 26/12/2026, « Ordre des posts »).
 
 Rapport de contraste WCAG 2.x : `(L1 + 0,05) / (L2 + 0,05)` avec `L = 0,2126 R + 0,7152 G + 0,0722 B` (composantes linéarisées). Critère : 3 : 1 minimum pour un composant d'interface (WCAG 1.4.11).
 
@@ -78,9 +78,9 @@ Lecture : l'anneau `outline` dépasse 3 : 1 sur les quatre fonds dans les deux t
 - **Boutons** : ce sont des `<button>` natifs ; Entrée et Espace les activent. Vérifié sur les segments, le bouton de thème, les boutons de l'assistant.
 - **Segments `.seg`** (6 vues : Créer, Veille, Commentaires, Réponses reçues, Réponses LinkedIn, Reddit ; aucun dans File, Calendrier, Accueil, Performances, Contrôle, Réglages) : Entrée **et** Espace changent le segment actif, `aria-pressed` suit la classe `on` dans tous les cas. **Mais** le focus est perdu (retour sur `<body>`) dans Commentaires, Réponses reçues, Réponses LinkedIn et Reddit ; il est conservé dans Créer et Veille (voir KB-2).
 - **`<details>` / `<summary>`** (File, Commentaires, Reddit) : Entrée ouvre, Espace referme, Échap ne fait rien (comportement natif, pas une fenêtre). Aucun `<summary>` visible dans Réglages ni Veille sur les données fictives.
-- **Échap** : aucune fenêtre modale (`dialog`, `role=dialog`, `aria-modal`, `popover`) n'existe dans aucune des 12 vues (comptage = 0 partout). Échap dans un champ ne l'efface pas et ne change pas le focus. Les toasts ne se ferment pas à Échap (ils ne sont pas focalisables, voir KB-3). **Pas de constat** sur Échap.
+- **Échap** : aucune fenêtre modale (`dialog`, `role=dialog`, `aria-modal`, `popover`) n'existe dans aucune des 12 vues (comptage = 0 partout). Échap dans un champ ne l'efface pas et ne change pas le focus. Depuis le 24/12/2026, Échap ferme le menu mobile s'il est ouvert, sinon le dernier message (avant : les toasts ne se fermaient pas, voir KB-3). **Pas de constat** sur Échap.
 - **Sélecteur de compte** : les flèches changent de compte, mais le focus est perdu au re-rendu (KB-2).
-- **Calendrier** : un `.ev` focalisé répond à Flèche droite (le toast « Reprogrammé 12 déc. 2026, 09:00 » est apparu, jour de départ 2026-12-11). L'étiquette annonce « flèches gauche et droite pour changer de jour ». Le réordonnancement par Flèche bas sur `.qrow` n'a pas pu être jugé (une seule ligne dans le jeu fictif) : **non mesuré**. Le maintien du focus après l'action n'est pas concluant, car HP-1 empêche le rafraîchissement normal.
+- **Calendrier** (avant le 26/12/2026 ; les flèches sont remplacées par des boutons, voir plus bas) : un `.ev` focalisé répond à Flèche droite (le toast « Reprogrammé 12 déc. 2026, 09:00 » est apparu, jour de départ 2026-12-11). L'étiquette annonce « flèches gauche et droite pour changer de jour ». Le réordonnancement par Flèche bas sur `.qrow` n'a pas pu être jugé (une seule ligne dans le jeu fictif) : **non mesuré**. Le maintien du focus après l'action n'est pas concluant, car HP-1 empêche le rafraîchissement normal.
 
 ## Constats transversaux
 
@@ -88,7 +88,7 @@ Lecture : l'anneau `outline` dépasse 3 : 1 sur les quatre fonds dans les deux t
 |---|---|---|---|---|
 | KB-1 | **Corrigé le 11/12/2026** (voir « KB-1 corrigé »). Pas de lien d'évitement : 17 arrêts Tab (bureau) avant le contenu de chaque vue | Charger `#/queue`, appuyer 18 fois sur Tab : le 18ᵉ arrêt est le premier élément de la vue (mesuré : « 1er arrêt dans la vue : #18 » sur les 12 vues). `document.querySelector("a[href^='#main'],.skip")` → `null`. | gênant (WCAG 2.4.1) | Ajouter en première position un lien « Aller au contenu » vers `#view` (avec `tabindex="-1"` sur la cible), visible au focus. |
 | KB-2 | **Corrigé le 11/12/2026** (voir « KB-2 corrigé »). Le focus est perdu (retombe sur `<body>`) après chaque re-rendu complet : Entrée sur un lien de navigation, changement de compte, segments de Commentaires / Réponses reçues / Réponses LinkedIn / Reddit, chaque étape de l'assistant (les cinq actions de l'assistant passant par `run()` ont été corrigées dans un second temps, voir « KB-2 corrigé ») | Accueil : Tab jusqu'à « À valider », Entrée → `location.hash = "#/queue"`, `document.activeElement` = `body` (le titre d'onglet change bien en « À valider · XGrowth Studio »). Reddit : focaliser « Brouillons (1) », Entrée → l'onglet bascule, `activeElement` = `body`. Assistant : Entrée sur « Commencer » → étape 2, `activeElement` = `body` (même retour à `<body>` constaté à chaque transition suivante, jusqu'à l'étape 8). `render()` remplace tout `#root` (`web/app.js`, fonction `render`). Conservé en revanche dans Créer et Veille (segments qui ne re-rendent pas). | gênant (WCAG 2.4.3) | Après `render()`, restaurer le focus sur l'élément équivalent (même `id` / `data-act` + `data-f`), et, sur changement de route, placer le focus sur le `<h1>` (`tabindex="-1"`). |
-| KB-3 | Les toasts ne sont pas atteignables au clavier : `tabIndex = -1`, donc hors de l'ordre de tabulation ; la pause du minuteur « au focus » (`web/toast.js`) ne peut jamais être déclenchée au clavier ; un message d'erreur de 12 s ne peut être ni relu ni fermé au clavier | Dans la console : `toast("Test", true)`, puis Tab depuis le début : 60 Tab sans jamais atteindre `#toasts` (« atteint par Tab = false »). | mineur (le message est annoncé par `role="alert"` / `role="status"`) | Rendre le toast focalisable (`tabindex="0"`) ou ajouter un bouton de fermeture, et fermer à Échap. À traiter après HP-1. |
+| KB-3 | **[Corrigé le 24/12/2026, voir plus bas]** Les toasts ne sont pas atteignables au clavier : `tabIndex = -1`, donc hors de l'ordre de tabulation ; la pause du minuteur « au focus » (`web/toast.js`) ne peut jamais être déclenchée au clavier ; un message d'erreur de 12 s ne peut être ni relu ni fermé au clavier | Dans la console : `toast("Test", true)`, puis Tab depuis le début : 60 Tab sans jamais atteindre `#toasts` (« atteint par Tab = false »). | mineur (le message est annoncé par `role="alert"` / `role="status"`) | Rendre le toast focalisable (`tabindex="0"`) ou ajouter un bouton de fermeture, et fermer à Échap. À traiter après HP-1. |
 
 ## Constats par vue
 
@@ -96,7 +96,7 @@ Lecture : l'anneau `outline` dépasse 3 : 1 sur les quatre fonds dans les deux t
 
 | N° | Constat | Preuve / étapes | Gravité | Correctif minimal |
 |---|---|---|---|---|
-| H-1 | Les tuiles « Prochains posts » ne se réordonnent qu'à la souris (glisser-déposer, `div.qtile[draggable]`, curseur `grab`, sans `tabindex`) ; l'aide affichée dit seulement « Glissez une tuile pour changer l'ordre ». L'équivalent au clavier existe dans le Calendrier (`.qrow`, flèches haut / bas) | Accueil : Tab sur toute la vue (27 arrêts) : aucune tuile n'est atteinte ; détecteur : `div.qtile « 11 déc. 2026, 01:00 … » cursor=grab`. | mineur (une alternative clavier existe ailleurs) | Ajouter à l'aide « Au clavier : Calendrier, flèches haut et bas sur la ligne », ou donner aux tuiles `tabindex="0"` et le même gestionnaire de flèches que `.qrow`. |
+| H-1 (corrigé le 26/12/2026) | Les tuiles « Prochains posts » ne se réordonnent qu'à la souris (glisser-déposer, `div.qtile[draggable]`, curseur `grab`, sans `tabindex`) ; l'aide affichée dit seulement « Glissez une tuile pour changer l'ordre ». L'équivalent au clavier existe dans le Calendrier (`.qrow`, flèches haut / bas) | Accueil : Tab sur toute la vue (27 arrêts) : aucune tuile n'est atteinte ; détecteur : `div.qtile « 11 déc. 2026, 01:00 … » cursor=grab`. | mineur (une alternative clavier existe ailleurs) | Ajouter à l'aide « Au clavier : Calendrier, flèches haut et bas sur la ligne », ou donner aux tuiles `tabindex="0"` et le même gestionnaire de flèches que `.qrow`. |
 
 Autre : liens « Derniers brouillons » (`a.a-block[draggable]`) atteints et activables normalement (vers `#/queue`).
 
@@ -120,7 +120,7 @@ Sinon : 29 arrêts, segment « 1 / 3 / 5 » : Entrée et Espace changent la vale
 
 | N° | Constat | Preuve / étapes | Gravité | Correctif minimal |
 |---|---|---|---|---|
-| K-1 | `.ev` est un `<div tabindex="0">` sans rôle : seul son `aria-label` explique l'usage, et le code ne gère que les flèches (`keydown`, `web/app.js`) : Entrée / Espace n'ont pas été testés sur cet élément | Calendrier : focaliser `.ev` (un seul dans le jeu fictif). Étiquette lue : « Post de 01:00 : flèches gauche et droite pour changer de jour ». | mineur | Ajouter `role="group"` (ou `button`) et décrire l'usage via `aria-describedby`. |
+| K-1 (corrigé le 26/12/2026) | `.ev` est un `<div tabindex="0">` sans rôle : seul son `aria-label` explique l'usage, et le code ne gère que les flèches (`keydown`, `web/app.js`) : Entrée / Espace n'ont pas été testés sur cet élément | Calendrier : focaliser `.ev` (un seul dans le jeu fictif). Étiquette lue : « Post de 01:00 : flèches gauche et droite pour changer de jour ». | mineur | Ajouter `role="group"` (ou `button`) et décrire l'usage via `aria-describedby`. |
 
 Sinon : 28 arrêts, aucun piège ; le défaut Lighthouse (98) suivi par un autre ticket n'est pas un défaut clavier et n'a pas été retraité ici.
 
@@ -152,7 +152,7 @@ Aucun constat propre à la vue : 33 arrêts, ordre cohérent, aucun piège. Segm
 
 | N° | Constat | Preuve / étapes | Gravité | Correctif minimal |
 |---|---|---|---|---|
-| P-1 | Sur mobile (390 px), deux conteneurs de tableaux (`div.card`) deviennent défilants et Chrome les met dans l'ordre de tabulation (2 arrêts de plus que les éléments interactifs : 21 atteints pour 19 focalisables) ; ils n'ont ni rôle ni nom | `#/published` à 390 px : arrêts 7 et 8 = `div.card « Type de post … »` et `div.card « Origine … »`. L'indicateur de focus est présent. À 1280 px : pas de tel arrêt. | mineur | Donner à ces conteneurs `role="region"` et un `aria-label` (« Performances par type de post », etc.). |
+| P-1 | **[Corrigé le 26/12/2026, voir plus bas]** Sur mobile (390 px), deux conteneurs de tableaux (`div.card`) deviennent défilants et Chrome les met dans l'ordre de tabulation (2 arrêts de plus que les éléments interactifs : 21 atteints pour 19 focalisables) ; ils n'ont ni rôle ni nom | `#/published` à 390 px : arrêts 7 et 8 = `div.card « Type de post … »` et `div.card « Origine … »`. L'indicateur de focus est présent. À 1280 px : pas de tel arrêt. | mineur | Donner à ces conteneurs `role="region"` et un `aria-label` (« Performances par type de post », etc.). |
 
 ### Contrôle
 
@@ -162,9 +162,9 @@ Aucun constat : 19 arrêts, ordre cohérent, aucun piège. Le titre `<h1>` est d
 
 | N° | Constat | Preuve / étapes | Gravité | Correctif minimal |
 |---|---|---|---|---|
-| S-1 | Le champ `#lt` (règle de voix « Ex. : jamais de question rhétorique en accroche ») n'a pour nom accessible que son `placeholder` (aucun `aria-label` ni `<label>`) | Réglages : contrôle des noms sur les 64 éléments : un seul sans nom hors `placeholder`, `<input id="lt" placeholder="Ex. : jamais de question rhétorique en accroche">`. | mineur | Ajouter `aria-label="Nouvelle règle de voix"`. |
+| S-1 | **[Corrigé le 26/12/2026, voir plus bas]** Le champ `#lt` (règle de voix « Ex. : jamais de question rhétorique en accroche ») n'a pour nom accessible que son `placeholder` (aucun `aria-label` ni `<label>`) | Réglages : contrôle des noms sur les 64 éléments : un seul sans nom hors `placeholder`, `<input id="lt" placeholder="Ex. : jamais de question rhétorique en accroche">`. | mineur | Ajouter `aria-label="Nouvelle règle de voix"`. |
 
-Sinon : 64 arrêts, aucun piège ; les interrupteurs répondent à Espace (vérifié sur « Appliquer d'office les règles proposées » : coché → décoché, focus conservé).
+Sinon : 64 arrêts, aucun piège ; les interrupteurs répondent à Espace (vérifié sur « Appliquer d'office les règles proposées », retiré depuis : coché → décoché, focus conservé).
 
 ### Assistant de bienvenue
 
@@ -212,7 +212,7 @@ Preuve, parcours Tab dans Chrome headless (script indépendant hors dépôt, don
 
 ## Ce qui n'a pas été mesuré
 
-Lecteur d'écran (annonces, ordre de lecture, noms des liens de navigation) ; Firefox et Safari ; zoom 200 % et texte agrandi ; mode contraste forcé ; clavier virtuel mobile ; états d'erreur et listes longues ; les autres filtres des segments (Envoyés, Écartés, Traités, Rejetés, etc.) à la touche Tab ; réordonnancement par flèches de `.qrow` sur plusieurs lignes ; nom des deux `<nav>` (aucun `aria-label` ; une seule est affichée à la fois sur bureau, le comportement à 900 px et en dessous n'a pas été examiné) .
+Lecteur d'écran (annonces, ordre de lecture, noms des liens de navigation) ; Firefox et Safari ; zoom 200 % et texte agrandi ; mode contraste forcé ; clavier virtuel mobile ; états d'erreur et listes longues ; les autres filtres des segments (Envoyés, Écartés, Traités, Rejetés, etc.) à la touche Tab ; nom des deux `<nav>` (aucun `aria-label` ; une seule est affichée à la fois sur bureau, le comportement à 900 px et en dessous n'a pas été examiné) .
 
 ## KB-1 corrigé (11/12/2026)
 
@@ -251,9 +251,9 @@ Parcours complet rejoué (Chrome headless, vraies touches : focus puis Entrée ;
 | 6 → application « Ouvrir mon studio » (`#/home`) | **`body`** | `h1` de l'accueil |
 | Annulation (ajout de compte depuis Réglages, étape 2) | `div#view` | `h1` « Réglages » |
 
-Après : 0 occurrence de `body` sur les 4 parcours (clair / sombre × deux variantes). Avant : `body` sur les 3 premières transitions en gras, dans les 4 parcours ; les deux dernières (ajout de compte, bouton-icône de relance `ob-redetect`) n'ont été rejouées qu'une fois, thème par défaut, sur `main` seulement. Console 0 erreur / 0 avertissement. Sondage > 30 s (focus sur un lien de navigation : conservé ; sans focus : `body` non volé) et Entrée sur un lien de navigation (`h1` « À valider ») inchangés. Limite connue, hors périmètre : toute autre action de l'application qui passe par `run()` sur le bouton focalisé perd le focus de la même façon quand le re-rendu suit.
+Après : 0 occurrence de `body` sur les 4 parcours (clair / sombre × deux variantes). Avant : `body` sur les 3 premières transitions en gras, dans les 4 parcours ; les deux dernières (ajout de compte, bouton-icône de relance `ob-redetect`) n'ont été rejouées qu'une fois, thème par défaut, sur `main` seulement. Console 0 erreur / 0 avertissement. Sondage > 30 s (focus sur un lien de navigation : conservé ; sans focus : `body` non volé) et Entrée sur un lien de navigation (`h1` « À valider ») inchangés. Limite notée alors, levée le 24/12/2026 (voir plus bas) : toute autre action qui passait par `run()` sur le bouton focalisé perdait le focus.
 
-**Reste ouvert (non corrigé, hors périmètre).** Les boutons qui passent par `run(btn, …)` hors assistant renvoient encore le focus sur `<body>`. Mesuré sur `main` `59cdf23` : Réglages, focus puis Entrée sur « Détecter à nouveau » (`data-act="ai-refresh"`, `web/app.js`) → `document.activeElement` = `body`. À traiter dans une PR à part (restaurer l'empreinte de `focusSnap()` prise avant `run()`). Autre cas ouvert : l'échec d'un appel `run()` de l'assistant (`ob-test`, `ob-connect`, `ob-gen`, `ob-redetect`) laisse le focus sur `<body>` : le bouton, désactivé pendant l'appel, perd le focus (qui retombe sur `<body>`) ; l'erreur est relancée (`web/app.js:161`), puis le `finally` de `run()` réactive le bouton sans le refocaliser (`web/app.js:162`, le focus reste sur `<body>`) et `wizard.render()` n'est jamais atteint ; mesuré par Xena le 11/12/2026 sur `main` `366dfdc` (échec simulé : réponse 500) : `ob-redetect` et `ob-test` → `document.activeElement` = `body` ; en cas de succès : `h1` « Quelle IA écrit pour vous ? ». `ob-connect` et `ob-gen` restent **non mesurés**.
+**Restait ouvert le 11/12/2026, corrigé le 24/12/2026 (voir plus bas).** Les boutons qui passent par `run(btn, …)` hors assistant renvoient encore le focus sur `<body>`. Mesuré sur `main` `59cdf23` : Réglages, focus puis Entrée sur « Détecter à nouveau » (`data-act="ai-refresh"`, `web/app.js`) → `document.activeElement` = `body`. À traiter dans une PR à part (restaurer l'empreinte de `focusSnap()` prise avant `run()`). Autre cas ouvert : l'échec d'un appel `run()` de l'assistant (`ob-test`, `ob-connect`, `ob-gen`, `ob-redetect`) laisse le focus sur `<body>` : le bouton, désactivé pendant l'appel, perd le focus (qui retombe sur `<body>`) ; l'erreur est relancée (`web/app.js:161`), puis le `finally` de `run()` réactive le bouton sans le refocaliser (`web/app.js:162`, le focus reste sur `<body>`) et `wizard.render()` n'est jamais atteint ; mesuré par Xena le 11/12/2026 sur `main` `366dfdc` (échec simulé : réponse 500) : `ob-redetect` et `ob-test` → `document.activeElement` = `body` ; en cas de succès : `h1` « Quelle IA écrit pour vous ? ». `ob-connect` et `ob-gen` restent **non mesurés**.
 
 Sondage d'arrière-plan (`setInterval`, ~25 s) : même défaut de fond, corrigé par le même mécanisme et non en sautant le rendu. Choix : on garde le re-rendu (l'état serveur change : compteurs, statuts) et on restaure l'élément équivalent, sans déplacer le focus vers le `<h1>` (réservé au changement de route) et sans le prendre si le focus n'était pas dans l'application (`activeElement` = `body` reste `body`). Ne pas re-rendre « quand rien n'a changé » demanderait de comparer l'état ; plus de code et plus risqué.
 
@@ -274,3 +274,47 @@ Preuve (Chrome headless, vraies touches, données fictives, avant = `main`, apr�
 | Sondage > 30 s, aucun focus dans l'application | `body` | `body` (non volé) |
 
 Chaque cas du sondage a été observé avec un re-rendu réel de `#root` (compteur de mutations ≥ 1). `scripts/csp-rejeu.js` (`main` contre branche) : 36 paires, 0 différente, console 0/0. Lighthouse accessibilité : Accueil, File, Commentaires 100. `go vet` et `go test ./...` OK.
+
+## Focus pendant une action, assistant et messages (24/12/2026)
+
+- **Focus gardé pendant une action.** `run()` ne désactive plus le bouton : il pose `aria-disabled="true"` et `aria-busy="true"`, garde son nom et refuse un second appui. Le bouton garde donc le focus pendant l'attente, après un échec, et après le re-rendu (empreinte prise avant l'appel, transmise à `render()`). Si l'utilisateur est parti ailleurs entre-temps, son focus n'est pas déplacé. Le bouton en attente est atténué, mais son anneau de focus reste à 3:1 au moins (`scripts/contrast.js`).
+- **Assistant.** Le `<h1>` reçoit le focus à **chaque** changement d'étape, à l'aller comme au retour : dans le tableau de KB-2, les lignes 0 → 1, 2 → 3, 3 → 2, 3 → 4 et 4 → 5 donnent désormais `h1` au lieu du bouton. Un choix fait dans une étape garde le focus sur ce choix. Une étape ne part qu'une fois : tant qu'elle n'est pas finie, « Continuer », « Passer », « Retour » et la liste des cibles sont sans effet.
+- **Suppression d'une ligne** (type de post, douleur) : le focus va à la ligne suivante, sinon à la précédente, sinon au bouton d'ajout.
+- **KB-3 corrigé.** Chaque message a un bouton « Fermer la notification », atteint par Tab. Échap ferme le dernier message ; si le menu mobile est ouvert, il se ferme d'abord et le message à l'appui suivant. Les erreurs restent jusqu'à leur fermeture, trois au plus (la plus ancienne laisse sa place), et un message identique remplace le précédent au lieu de s'empiler. Après fermeture, le focus va au message voisin, sinon à l'élément de départ, sinon à la vue.
+
+Tests : `web/focus.test.js` exécute ces parcours dans un petit DOM (`scripts/minidom.js`), sans navigateur ni lecteur d'écran.
+
+## Champs, annonces et zones qui défilent (26/12/2026)
+
+Mesuré dans un navigateur à 375 et 1366 px, sur les données fictives de `scripts/csp-rejeu.js`, avec en plus des règles, un journal et des mesures absentes injectés dans la page. Aucun lecteur d'écran réel n'a été utilisé.
+
+- **P-1 corrigé.** Chaque zone qui défile porte `role="region"` et un nom : « Calendrier de la semaine », « Comparaison : … », « Historique des publications », « Règles apprises », « Règles refusées ou retirées », « Journal ». Elle a `tabindex="0"` seulement si elle déborde, mesuré après l'affichage, au changement de taille de la fenêtre et à l'ouverture d'une section repliée. Une zone qui a le focus le garde, même si elle cesse de déborder.
+
+  | Zone | Arrêt à 375 px | Arrêt à 1366 px |
+  |---|---|---|
+  | Calendrier de la semaine | oui | non |
+  | Comparaison : Type de post, Origine | oui | non |
+  | Comparaison : Longueur, Visuel | non | non |
+  | Historique des publications | oui | non |
+  | Règles apprises | oui | oui (déborde de 5 px avec ces règles) |
+  | Journal (30 lignes) | oui | oui |
+
+- **S-1 corrigé.** `#lt` a un libellé visible, « Nouvelle leçon ». Les listes et champs nommés par un seul `aria-label` dans Créer, À valider, Veille, Reddit et Réponses LinkedIn ont aussi un libellé visible. Les filtres (compte affiché, période, ligne éditoriale) gardent leur `aria-label`.
+- **Erreurs de saisie.** Le message s'écrit sous le champ (`role="alert"`, `aria-describedby`, `aria-invalid`), qui prend le focus. Il part à la frappe. Après une mise à jour automatique, il est reposé sans être annoncé et sans prendre le focus.
+- **Messages.** Deux zones présentes dès le chargement : `#toasts-polite` et `#toasts-assertive`. Les doublons, le plafond de trois erreurs et le focus portent sur les deux ensemble ; Échap ferme toujours le message le plus récent.
+- **Annonces sans message affiché** (`#sr-status`) : résultat d'une aide LinkedIn, réussite d'un test de l'IA, passage de la limite de caractères. Toujours après un geste, jamais à l'affichage d'un écran ni pendant une mise à jour automatique.
+
+Tests : `web/fields.test.js`, `web/screens.test.js` et `web/focus.test.js`, tous lancés par `make test`.
+
+## Ordre des posts, choix annoncés et écrans d'entrée (26/12/2026)
+
+Mesuré dans un navigateur à 375 et 1366 px, en clair et en sombre, sur des données fictives (deux comptes X dont les posts alternent), avec de vraies touches pour Monter, le changement de jour, Échap et la note dépliée. Aucun lecteur d'écran réel n'a été utilisé.
+
+- **H-1 et K-1 corrigés.** L'accueil et la file du Calendrier ont les mêmes boutons « Monter » et « Descendre ». Le post change de place avec son voisin du même compte parmi les posts affichés : les heures se redistribuent compte par compte, et l'échange avec un post d'un autre compte ne changeait rien. Les boutons s'éteignent au bout de la file de chaque compte. Leur nom dit quel post ils déplacent. `.ev` et `.qrow` ne sont plus des arrêts de tabulation, et les flèches du clavier n'y agissent plus : les boutons font la même chose.
+- **Focus.** Après un déplacement, le focus reste sur le même bouton du même post. Si ce bouton vient de s'éteindre (première ou dernière place), il va à l'autre bouton de la ligne. Si le changement de jour fait sortir le post de la semaine affichée, il va à la ligne du post dans la file, juste dessous. Après « Abandonner la retouche », il va à la carte du post. Un focus parti ailleurs pendant la requête n'est pas repris. Un second clic pendant la requête, ou moins d'une demi-seconde après, est ignoré.
+- **Message.** Une réussite ne s'affiche que si une heure a changé, au bouton comme au glisser-déposer. Sinon « Rien n'a changé » est annoncé dans la zone polie, sans message à l'écran.
+- **Choix et panneaux.** Les cartes à choisir et les barres de filtres sont des groupes nommés, dont les boutons portent `aria-pressed`. « Choisir l'heure », « Modifier » et « Créer une campagne » portent `aria-expanded` et `aria-controls`. L'état est écrit au rendu : l'observateur posé sur toute la page est retiré.
+- **Écrans d'entrée.** Installation, connexion et « Studio injoignable » ont un titre de page, un `<h1>` et un `<main>`. L'assistant aussi, avec « Étape X sur N : nom » écrit au-dessus du titre et relié à lui par `aria-describedby` ; les barres de couleur sont ignorées par les lecteurs d'écran. Aucun niveau de titre n'est sauté.
+- **Mise à jour automatique.** Performances garde ses derniers chiffres pendant la demande suivante : un lien de l'Historique garde le focus, et les tableaux comme la semaine du Calendrier gardent leur défilement. Une note « Retouche non enregistrée » dépliée le reste, et son `<summary>` reste dans la tabulation.
+
+Tests : `web/states.test.js`, `web/moves.test.js`, `web/entry.test.js`, `web/scroll.test.js` et `web/kept.test.js`.

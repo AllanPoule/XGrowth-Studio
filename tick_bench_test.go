@@ -8,8 +8,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math/rand/v2"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 )
@@ -99,8 +103,8 @@ func benchWrite(b *testing.B, durable bool) {
 	}
 }
 
-// BenchmarkStoreUpdateNoop : Update complet (flock, reload, copie JSON de
-// travail, save avec fsync).
+// BenchmarkStoreUpdateNoop : Update sans changement (flock, reload, copie de
+// travail, empreinte ; pas d'écriture).
 func BenchmarkStoreUpdateNoop(b *testing.B) {
 	s, _ := benchStudio(b)
 	for b.Loop() {
@@ -110,7 +114,7 @@ func BenchmarkStoreUpdateNoop(b *testing.B) {
 	}
 }
 
-// BenchmarkStoreSnapshot : copie profonde par JSON (Marshal + Unmarshal).
+// BenchmarkStoreSnapshot : copie profonde des données (Data.Clone).
 func BenchmarkStoreSnapshot(b *testing.B) {
 	s, _ := benchStudio(b)
 	for b.Loop() {
@@ -127,5 +131,105 @@ func BenchmarkStoreReload(b *testing.B) {
 		if err := s.store.reload(); err != nil {
 			b.Fatal(err)
 		}
+	}
+}
+
+// BenchmarkTickIdleLarge : un passage au repos avec plusieurs Mo de données
+// fictives. En plus de la durée : écritures complètes de data.json par passage
+// et octets écrits par le Store (data.json, scheduler.json, essai du disque).
+func BenchmarkTickIdleLarge(b *testing.B) {
+	s, now := benchStudio(b)
+	fillStore(b, s.store, benchLargeBytes)
+	ctx := context.Background()
+	s.Tick(ctx)
+	st, err := os.Stat(s.store.path)
+	if err != nil {
+		b.Fatal(err)
+	}
+	var full, written int64
+	orig := syncFile
+	b.Cleanup(func() { syncFile = orig })
+	syncFile = func(f *os.File) error {
+		if fi, err := f.Stat(); err == nil && !fi.IsDir() {
+			written += fi.Size()
+			if f.Name() == s.store.path+".tmp" && fi.Size() > st.Size()/2 {
+				full++
+			}
+		}
+		return orig(f)
+	}
+	b.ResetTimer()
+	for b.Loop() {
+		*now = now.Add(time.Minute)
+		s.Tick(ctx)
+	}
+	b.ReportMetric(float64(st.Size())/1e6, "data-MB")
+	b.ReportMetric(float64(full)/float64(b.N), "data-writes/op")
+	b.ReportMetric(float64(written)/1e6/float64(b.N), "written-MB/op")
+}
+
+// BenchmarkStateLarge : une demande de /api/state avec 1 000 posts fictifs, sans
+// puis avec gzip. L'écart entre les deux est le coût de la compression.
+func BenchmarkStateLarge(b *testing.B) {
+	s, now := benchStudio(b)
+	r := rand.New(rand.NewPCG(1, 1))
+	text := func() string { // mots tirés au hasard : un texte répété se compresserait trop bien
+		w := make([]string, 45)
+		for i := range w {
+			w[i] = strconv.FormatUint(r.Uint64N(2000)*7919, 36)
+		}
+		return strings.Join(w, " ")
+	}
+	if err := s.store.Update(func(d *Data) error {
+		for i := range 1000 {
+			d.Posts = append(d.Posts, &Post{ID: fmt.Sprint("p", i), Account: "main", Kind: "post", Text: text(), AIText: text(),
+				Status: StatusRejected, CreatedAt: *now, UpdatedAt: *now})
+		}
+		return nil
+	}); err != nil {
+		b.Fatal(err)
+	}
+	h := buildHandler(s, ServeOptions{NoAuth: true})
+	for _, enc := range []string{"identity", "gzip"} {
+		b.Run(enc, func(b *testing.B) {
+			size := 0
+			for b.Loop() {
+				req := httptest.NewRequest("GET", "http://localhost/api/state", nil)
+				req.Header.Set("Accept-Encoding", enc)
+				w := httptest.NewRecorder()
+				h.ServeHTTP(w, req)
+				if w.Code != 200 || w.Header().Get("Content-Encoding") == "gzip" != (enc == "gzip") {
+					b.Fatalf("statut %d, en-têtes %v", w.Code, w.Header())
+				}
+				size = w.Body.Len()
+			}
+			b.ReportMetric(float64(size)/1e3, "KB")
+		})
+	}
+}
+
+const benchLargeBytes = 5_000_000
+
+// fillStore ajoute des contenus de veille fictifs, déjà ignorés, jusqu'à ce que
+// data.json atteigne environ size octets.
+func fillStore(tb testing.TB, s *Store, size int) {
+	tb.Helper()
+	text := strings.Repeat("Texte fictif d'une longueur ordinaire. ", 6)
+	at := time.Date(2026, 10, 1, 8, 0, 0, 0, time.UTC)
+	item := func(i int) *Item {
+		return &Item{ID: fmt.Sprint("fill", i), Account: "main", Source: "watch:user:x",
+			URL: fmt.Sprint("https://x.example/", i), Text: text, Status: ItemIgnored, FetchedAt: at}
+	}
+	one, err := json.MarshalIndent([]*Item{item(1000)}, "  ", "  ")
+	if err != nil {
+		tb.Fatal(err)
+	}
+	if err := s.Update(func(d *Data) error {
+		for i := range size / len(one) {
+			d.Items = append(d.Items, item(i))
+		}
+		return nil
+	}); err != nil {
+		tb.Fatal(err)
 	}
 }

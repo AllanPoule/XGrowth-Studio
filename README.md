@@ -130,7 +130,7 @@ compte, puis commun, puis une valeur par défaut neutre, affichée en grisé.
 | Consignes par demande | commun et compte | idées originales (sans sujet), posts tirés de la veille, réponses, citations, réécritures |
 | Idée de visuel | commun et compte | renseignée, l'IA propose un visuel avec chaque brouillon (le studio ne génère pas d'image) |
 | Types de posts | commun et compte | libellé, effet recherché, part visée et consigne ; l'IA classe chaque brouillon et privilégie le type le plus en retard sur 30 jours (ou celui que vous imposez) |
-| Règles apprises | commun ou compte | la synthèse relit vos rejets, réécritures et leçons et propose des règles ; vous les acceptez (texte modifiable), refusez ou retirez. Option : les appliquer d'office, synthèse hebdomadaire automatique (désactivées par défaut) |
+| Règles apprises | commun ou compte | la synthèse relit vos rejets, réécritures et leçons et propose des règles ; vous les acceptez (texte modifiable), refusez ou retirez. Aucune n'est appliquée sans votre accord. Option : synthèse hebdomadaire automatique (désactivée par défaut) |
 | Vos retours | compte | chaque correction faite à la main sur un texte de l'IA devient un retour « Correction » (avant → après), à côté des réécritures, rejets et leçons. Chaque retour a une catégorie (fond, ton, longueur, erreur factuelle, timing, visuel, autre) et une case « Ne pas apprendre ». L'IA relit les retours récents avant d'écrire, et la synthèse s'en nourrit |
 | Repères à compléter | — | l'IA n'invente aucun vécu ni chiffre : elle écrit « [À COMPLÉTER : situation réelle vécue côté créateur] ». Un brouillon qui en contient encore ne peut pas être validé |
 | Profil | compte | rôle (personnel : « je », marque : « nous », automatisé : neutre), compte ouvertement automatisé, nom affiché, une langue par compte |
@@ -337,7 +337,7 @@ Les données tiennent dans un seul fichier, `$XGROWTH_HOME/data.json` (nom et em
 Chaque écriture est durable : fichier temporaire, `fsync` du fichier, renommage, puis `fsync` du dossier.
 
 - **Sauvegardes tournantes** : une copie horodatée par jour dans `$XGROWTH_HOME/backups/` (`data-AAAAMMJJ-HHMMSS.json`),
-  créée à la première écriture du jour. `XGROWTH_BACKUP_KEEP` règle le nombre de jours gardés (7 par défaut, `0` pour
+  créée au premier passage du planificateur ou à la première écriture du jour. `XGROWTH_BACKUP_KEEP` règle le nombre de jours gardés (7 par défaut, `0` pour
   désactiver).
 - **Restauration** : arrêtez le serveur, puis `xgrowth restore ~/.xgrowth/backups/data-20261124-091500.json`. Le fichier
   est validé (JSON lisible, version de schéma connue) avant tout remplacement ; un fichier corrompu est refusé et

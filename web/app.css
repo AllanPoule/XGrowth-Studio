@@ -39,7 +39,10 @@ button,input,textarea,select{font:inherit;color:inherit}
 .aipill:hover{border-color:var(--line2)}
 .aipill small{display:block;color:var(--muted);font-size:11.5px}
 .dot{width:8px;height:8px;border-radius:50%;background:var(--ok);box-shadow:0 0 0 3px var(--okbg);flex:none}
-.dot.off{background:var(--bad);box-shadow:0 0 0 3px var(--badbg)}
+/* l'état se lit aussi sans la couleur : pastille pleine ou anneau, et le mot à côté */
+.dot.off{background:none;border:2px solid var(--bad);box-shadow:0 0 0 3px var(--badbg)}
+.dot.unk{background:none;border:2px solid var(--muted);box-shadow:none}
+.aipill .ai-state.off{color:var(--bad)}
 .sidefoot{display:flex;gap:6px;padding-top:8px}
 .main{min-width:0;padding:28px 36px 80px}
 .wrap{max-width:960px;margin:0 auto}
@@ -60,7 +63,7 @@ h3{font-size:15px;margin:0 0 4px}
 .muted{color:var(--muted)}.faint{color:var(--faint)}.small{font-size:12.5px}
 .grid{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(200px,1fr))}
 .grid2{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(280px,1fr))}
-.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;border:1px solid var(--line2);background:var(--panel2);color:var(--ink);border-radius:999px;padding:8px 16px;font-weight:600;cursor:pointer;transition:transform .08s,border-color .15s,background .15s;white-space:nowrap}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;border:1px solid var(--control-border);background:var(--panel2);color:var(--ink);border-radius:999px;padding:8px 16px;font-weight:600;cursor:pointer;transition:transform .08s,border-color .15s,background .15s;white-space:nowrap}
 .btn:hover{border-color:var(--faint)}
 .btn:active{transform:scale(.98)}
 .btn svg{width:16px;height:16px}
@@ -72,11 +75,23 @@ h3{font-size:15px;margin:0 0 4px}
 .btn.sm{padding:5px 12px;font-size:13px}
 .btn.lg{padding:12px 22px;font-size:15px}
 .btn[disabled]{opacity:.55;pointer-events:none}
+.btn[aria-disabled="true"]{opacity:.55;cursor:not-allowed}
+.btn[aria-disabled="true"]:active{transform:none}
+/* l'opacité affaiblit aussi l'anneau de focus : 3:1 au moins (scripts/contrast.js) */
+.btn[aria-disabled="true"]:focus-visible{opacity:.8}
 .btn .spin{width:14px;height:14px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:spin .7s linear infinite}
 @keyframes spin{to{transform:rotate(360deg)}}
-input,textarea,select{width:100%;background:var(--bg2);border:1px solid var(--line);border-radius:var(--r2);padding:10px 12px;outline:none;transition:border-color .15s,box-shadow .15s}
+input,textarea,select{width:100%;background:var(--bg2);border:1px solid var(--control-border);border-radius:var(--r2);padding:10px 12px;outline:none;transition:border-color .15s,box-shadow .15s}
 input:focus,textarea:focus,select:focus{border-color:var(--a1);box-shadow:0 0 0 3px rgba(139,92,246,.18)}
+input[aria-invalid="true"],select[aria-invalid="true"],textarea[aria-invalid="true"]{border-color:var(--bad);box-shadow:0 0 0 1px var(--bad)}
+input[aria-invalid="true"]:focus,select[aria-invalid="true"]:focus,textarea[aria-invalid="true"]:focus{border-color:var(--bad);box-shadow:0 0 0 3px var(--badbg);outline-color:var(--bad)}
 textarea{min-height:96px;resize:vertical;line-height:1.5}
+/* champ avec son libellé au-dessus ; celui qui s'étire passe à la ligne plutôt que d'être écrasé par ses voisins */
+.field-col{display:flex;flex-direction:column;gap:4px;min-width:0;max-width:100%}
+.field-col.fx-1{min-width:min(100%,240px)}
+.field-lbl{font-size:12px;font-weight:650;color:var(--ink2);line-height:1.25}
+.field-col select,.field-col input{max-width:100%}
+.row.row-end,.tw-actions.row-end{align-items:flex-end}
 label.l,div.l{display:block;font-size:12.5px;font-weight:600;color:var(--ink2);margin:14px 0 6px}
 .hint{font-size:12.5px;color:var(--muted);margin-top:5px}
 /* a11y : un lien dans un paragraphe ne se distingue pas par la seule couleur (Lighthouse link-in-text-block) ; h2 qui garde le rendu d'un h3 (ordre des titres h1 > h2) */
@@ -88,7 +103,7 @@ label.l,div.l{display:block;font-size:12.5px;font-weight:600;color:var(--ink2);m
 .pill.bad{color:var(--bad);background:var(--badbg);border-color:transparent}
 .pill.accent{color:#fff;background:var(--grad);border-color:transparent}
 .chips{display:flex;flex-wrap:wrap;gap:8px}
-.chip{display:inline-flex;align-items:center;padding:6px 12px;border-radius:999px;border:1px solid var(--line2);background:var(--panel2);cursor:pointer;font-size:13px;font-weight:550;user-select:none}
+.chip{display:inline-flex;align-items:center;padding:6px 12px;border-radius:999px;border:1px solid var(--control-border);background:var(--panel2);cursor:pointer;font-size:13px;font-weight:550;user-select:none}
 .chip:hover{border-color:var(--faint)}
 .chip.on{background:rgba(139,92,246,.16);border-color:var(--a1);color:var(--ink)}
 label.chip{display:inline-flex;align-items:center;gap:6px}
@@ -100,10 +115,10 @@ label.chip input[type=checkbox]{width:auto;margin:0;padding:0;accent-color:var(-
 .toggle{position:relative}
 .toggle input{position:absolute;opacity:0;width:38px;height:24px;min-height:24px;margin:0;left:0;top:50%;transform:translateY(-50%);cursor:pointer}
 .toggle input:focus-visible+.sw{outline:2px solid var(--a1);outline-offset:2px}
-.toggle .sw{width:38px;height:24px;border-radius:20px;background:var(--line2);position:relative;transition:background .2s;flex:none}
-.toggle .sw:after{content:"";position:absolute;top:4px;left:3px;width:16px;height:16px;border-radius:50%;background:#fff;transition:transform .2s}
+.toggle .sw{width:38px;height:24px;border-radius:20px;background:var(--toggle-track-off);position:relative;transition:background .2s;flex:none}
+.toggle .sw:after{content:"";position:absolute;top:4px;left:3px;width:16px;height:16px;border-radius:50%;background:#ffffff;transition:transform .2s,background .2s}
 .toggle input:checked+.sw{background:var(--a1)}
-.toggle input:checked+.sw:after{transform:translateX(16px)}
+.toggle input:checked+.sw:after{transform:translateX(16px);background:var(--toggle-thumb-on)}
 .seg{display:inline-flex;padding:3px;border-radius:999px;background:var(--bg2);border:1px solid var(--line)}
 .seg button{border:0;background:none;padding:6px 14px;border-radius:999px;color:var(--muted);font-weight:600;cursor:pointer}
 .seg button.on{background:var(--panel2);color:var(--ink);box-shadow:0 1px 0 var(--line2)}
@@ -112,6 +127,8 @@ label.chip input[type=checkbox]{width:auto;margin:0;padding:0;accent-color:var(-
 .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px}
 .kpi{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:16px;position:relative;overflow:hidden}
 .kpi .v{font-size:28px;font-weight:760;letter-spacing:-.02em;margin-top:4px;font-variant-numeric:tabular-nums}
+/* « indisponible » tient entier dans une carte étroite */
+.kpi .v .na{font-size:16px;letter-spacing:normal;white-space:nowrap}
 .kpi .k{color:var(--muted);font-size:12.5px;font-weight:600}
 .kpi .s{font-size:12px;color:var(--faint)}
 .kpi.hero{border-color:transparent;background:linear-gradient(var(--panel),var(--panel)) padding-box,var(--grad) border-box;border:1px solid transparent}
@@ -127,7 +144,7 @@ label.chip input[type=checkbox]{width:auto;margin:0;padding:0;accent-color:var(-
 .tw-head b{font-weight:700}
 .tw-head .h{color:var(--muted)}
 .tw-text{white-space:pre-wrap;word-wrap:break-word;margin:6px 0 2px;font-size:15px;line-height:1.5}
-.tw-edit{font-size:15px;min-height:80px;margin-top:8px;background:transparent;border-color:var(--line);overflow:hidden;resize:none}
+.tw-edit{font-size:15px;min-height:80px;margin-top:8px;background:transparent;border-color:var(--control-border);overflow:hidden;resize:none}
 .tw-meta{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:8px}
 .tw-why{margin-top:8px;font-size:13px;color:var(--muted);display:flex;gap:6px}
 .tw-why svg{width:15px;height:15px;flex:none;margin-top:2px;color:var(--a1)}
@@ -142,7 +159,7 @@ label.chip input[type=checkbox]{width:auto;margin:0;padding:0;accent-color:var(-
 .ring .fg{stroke:var(--a2);transition:stroke-dashoffset .2s,stroke .2s}
 .ring.warn .fg{stroke:var(--warn)}.ring.over .fg{stroke:var(--bad)}
 .cnt{font-size:12.5px;color:var(--muted);font-variant-numeric:tabular-nums}.cnt.over{color:var(--bad);font-weight:700}
-.feedback{display:flex;gap:8px;margin-top:10px}
+.feedback{display:flex;align-items:flex-end;gap:8px;margin-top:10px}
 .feedback input{border-radius:999px;padding:8px 14px}
 
 /* ---------- composer */
@@ -150,7 +167,7 @@ label.chip input[type=checkbox]{width:auto;margin:0;padding:0;accent-color:var(-
 .composer.glow{border-color:transparent;background:linear-gradient(var(--panel),var(--panel)) padding-box,var(--grad) border-box;border:1px solid transparent}
 .composer textarea{border:0;background:transparent;padding:4px 0;font-size:17px;min-height:70px;box-shadow:none}
 .composer textarea:focus{box-shadow:none}
-.composer .bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;border-top:1px solid var(--line);padding-top:12px;margin-top:6px}
+.composer .bar{display:flex;align-items:flex-end;gap:10px;flex-wrap:wrap;border-top:1px solid var(--line);padding-top:12px;margin-top:6px}
 
 /* ---------- calendar */
 .week{display:grid;grid-template-columns:repeat(7,1fr);gap:8px}
@@ -194,6 +211,7 @@ tr:last-child td{border-bottom:0}
 .pcard .check{position:absolute;top:14px;right:14px;width:22px;height:22px;border-radius:50%;background:var(--grad);display:none;place-items:center;color:#fff}
 .pcard.on .check{display:grid}
 .pcard .check svg{width:14px;height:14px}
+.pcard-l{display:block}
 .sample{margin-top:12px;padding:12px 14px;border-radius:12px;background:var(--bg2);border:1px dashed var(--line2);font-size:14px}
 
 /* ---------- onboarding + auth */
@@ -201,8 +219,8 @@ tr:last-child td{border-bottom:0}
 .ob{max-width:760px;margin:0 auto;padding:36px 22px 60px}
 .ob-top{display:flex;align-items:center;gap:12px;margin-bottom:28px}
 .steps{display:flex;gap:6px;flex:1;justify-content:flex-end}
-.steps i{width:28px;height:5px;border-radius:5px;background:var(--line2);transition:background .3s,width .3s}
-.steps i.on{background:var(--grad);width:44px}
+.steps i{width:28px;height:5px;border-radius:5px;background:var(--control-border);transition:background .3s,width .3s}
+.steps i.on{background:var(--step-active-grad);width:44px}
 .steps i.done{background:var(--a1)}
 .ob h1{font-size:34px;letter-spacing:-.03em;margin:0 0 10px;line-height:1.15}
 .ob .lead{font-size:16px;color:var(--ink2);margin:0 0 26px;max-width:600px}
@@ -221,12 +239,23 @@ tr:last-child td{border-bottom:0}
 .notice{display:flex;gap:10px;padding:12px 14px;border-radius:12px;background:var(--warnbg);color:var(--ink2);font-size:13px}
 .notice svg{width:18px;height:18px;color:var(--warn);flex:none;margin-top:1px}
 
+/* ---------- mention de la relève (données retenues ou anciennes) : ne capte aucun clic */
+#sync-note{position:fixed;left:50%;top:calc(8px + env(safe-area-inset-top));transform:translateX(-50%);z-index:35;width:max-content;max-width:calc(100vw - 32px);pointer-events:none;background:var(--panel);color:var(--ink2);border:1px solid var(--warn);border-radius:var(--r2);box-shadow:var(--shadow);padding:6px 12px;font-size:12.5px;text-align:center}
+#sync-note:empty{padding:0;border:0;box-shadow:none;background:none}
 /* ---------- toast */
-#toasts{position:fixed;right:20px;bottom:calc(20px + env(safe-area-inset-bottom));z-index:60;display:flex;flex-direction:column;gap:8px;max-width:min(420px,calc(100vw - 40px))}
+#toasts{position:fixed;right:20px;bottom:calc(20px + env(safe-area-inset-bottom));z-index:60;max-width:min(420px,calc(100vw - 40px))}
+/* deux zones d'annonce empilées : les messages polis au-dessus, les erreurs en dessous */
+#toasts-polite,#toasts-assertive{display:flex;flex-direction:column;gap:8px}
+#toasts-polite:not(:empty)+#toasts-assertive:not(:empty){margin-top:8px}
 .toast{background:var(--panel2);border:1px solid var(--line2);box-shadow:var(--shadow);border-radius:12px;padding:12px 14px;display:flex;gap:10px;align-items:flex-start;animation:pop .25s ease}
-.toast:focus-visible{outline:2px solid var(--accent,currentColor);outline-offset:2px}
-.toast svg{width:18px;height:18px;flex:none;margin-top:1px;color:var(--ok)}
-.toast.err svg{color:var(--bad)}
+.toast:focus-visible{outline:2px solid var(--a1);outline-offset:2px}
+.toast>svg{width:18px;height:18px;flex:none;margin-top:1px;color:var(--ok)}
+.toast.err>svg{color:var(--bad)}
+.toast-msg{flex:1;min-width:0}
+.toast-close{flex:none;width:28px;height:28px;margin:-4px -6px -4px 4px;padding:0;border:0;border-radius:8px;background:transparent;color:var(--muted);cursor:pointer;display:grid;place-items:center;transition:color .15s,background .15s}
+.toast-close:hover{color:var(--ink);background:var(--line)}
+.toast-close:focus-visible{outline:2px solid var(--a1);outline-offset:2px;color:var(--ink)}
+.toast-close svg{width:15px;height:15px;display:block}
 @keyframes pop{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
 
 /* ---------- mobile */
@@ -244,6 +273,12 @@ tr:last-child td{border-bottom:0}
   .main{padding:20px 16px calc(var(--mnav-h) + env(safe-area-inset-bottom) + 32px)}
   .mnav{position:fixed;bottom:0;left:0;right:0;z-index:30;display:flex;align-items:stretch;justify-content:space-around;min-height:var(--mnav-h);background:var(--bg2);border-top:1px solid var(--line);padding:6px 4px calc(6px + env(safe-area-inset-bottom))}
   #toasts{bottom:calc(76px + env(safe-area-inset-bottom))}
+  /* sous l'en-tête : en bas, un message d'erreur resté affiché la recouvrirait */
+  #sync-note{top:calc(var(--mtop-h) + env(safe-area-inset-top) + 8px)}
+  /* sous 16 px, Safari sur iPhone zoome à la prise de focus. !important : brand.css, chargé après, fixe des tailles plus petites */
+  input,textarea,select{font-size:16px!important}
+  /* le sélecteur de compte de l'en-tête, élargi par les 16 px, ne prend pas la place du nom du studio */
+  .mtop select{padding-inline:8px}
   .mnav a,.mnav .mnav-more{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;flex:1;min-width:0;font-size:11px;line-height:1.2;color:var(--muted);padding:4px 2px;border:0;background:none;margin:0;border-radius:10px;position:relative;text-decoration:none;cursor:pointer;white-space:nowrap}
   .mnav a svg,.mnav .mnav-more svg{width:22px;height:22px;flex:none}
   .mnav a.on,.mnav .mnav-more.on{color:var(--ink)}
@@ -318,11 +353,11 @@ mark.ph{background:var(--warnbg);color:var(--warn);border-radius:4px;padding:0 3
 .ctxsel{width:100%;max-width:100%}
 .mtop .ctxsel{width:auto;max-width:42vw}
 .tzlabel{color:var(--muted)}
-.ev:focus-visible,.qrow:focus-visible,.qtile:focus-visible{outline:2px solid var(--a1);outline-offset:2px}
+.qtile:focus-visible{outline:2px solid var(--a1);outline-offset:2px}
 .evmv{display:flex;gap:4px;justify-content:flex-end;margin-top:4px}
 .evmv .btn{padding:2px 8px;min-height:28px}
 .qmv{display:flex;gap:6px;justify-content:flex-end;margin:-4px 0 10px}
-.qtile .qmv{margin:8px 0 0}
+.qtile .qmv{margin:6px 0 0}
 .hdraft+.hdraft{margin-top:12px}
 .hdraft-bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:6px}
 .hdraft-sel{flex:1;min-width:180px;width:auto;min-height:31px;padding:5px 10px;font-size:12.5px}
@@ -344,6 +379,8 @@ mark.ph{background:var(--warnbg);color:var(--warn);border-radius:4px;padding:0 3
 .m-0{margin:0}
 .my-seg{margin:18px 0 12px}
 .w-auto{width:auto}
+/* un libellé de type long élargirait toute la page sur mobile */
+.type-sel{max-width:100%}
 .w-150{width:150px}
 .txt-bad{color:var(--bad)}
 /* lot 3 : cartes partagées (tweetCard, historyHTML, mediaBox, liTools). Icônes en svg.ico-* (0,1,1) après .tw-why svg ; .tw-why.blk (0,2,0) l'emporte sur .tw-why{display:flex} */
@@ -361,7 +398,7 @@ svg.ico-14-va2{width:14px;height:14px;vertical-align:-2px}
 .media-thumb{max-width:160px;max-height:160px;border-radius:8px;object-fit:cover}
 .fx-1{flex:1}
 .fx-1-min0{flex:1;min-width:0}
-.media-drop{position:relative;display:block;margin-top:8px;padding:12px;border:2px dashed var(--line,#888);border-radius:8px;text-align:center;cursor:pointer}
+.media-drop{position:relative;display:block;margin-top:8px;padding:12px;border:2px dashed var(--control-border,#888);border-radius:8px;text-align:center;cursor:pointer}
 .skip{position:fixed;left:12px;top:12px;z-index:60;padding:10px 16px;border-radius:var(--r2);background:var(--panel);color:var(--ink);font-weight:600;box-shadow:0 4px 16px rgba(0,0,0,.3)}
 .skip:not(:focus){width:1px;height:1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);clip-path:inset(50%);white-space:nowrap;box-shadow:none}
 .skip:focus{text-decoration:none}
@@ -375,12 +412,17 @@ svg.ico-14-va2{width:14px;height:14px;vertical-align:-2px}
 .mt-8-b0{margin:8px 0 0}
 .card.bd-bad{border-color:var(--bad)}
 a.a-block,a.a-block:hover{display:block;color:inherit;text-decoration:none}
-/* lot 6 : vWatch + vPublished. brand.css (chargé après) pose .card{padding:22px} (0,1,0) : .card.tbl-wrap (0,2,0) l'emporte, y compris sous @media. a.rm-x:hover (0,2,1) garde color/text-decoration comme le style en ligne (brand.css a:hover vaut 0,1,1). */
+/* lot 6 : vWatch + vPublished. brand.css (chargé après) pose .card{padding:22px} (0,1,0) : .card.tbl-wrap (0,2,0) l'emporte, y compris sous @media. */
 .minw-180{min-width:180px}
-a.rm-x,a.rm-x:hover{color:var(--muted);text-decoration:underline}
-a.rm-x{display:inline-flex;align-items:center;justify-content:center;min-width:24px;min-height:24px;margin:-3px -6px -3px 2px}
+/* bouton qui a l'allure d'un lien : il agit dans la page, il ne mène nulle part */
+.link-btn{padding:0;border:0;background:none;color:var(--a2);cursor:pointer;text-underline-offset:3px}
+.link-btn:hover{color:var(--ink);text-decoration:underline}
+.link-btn.rm-x,.link-btn.rm-x:hover{color:var(--muted);text-decoration:underline}
+.link-btn.rm-x{display:inline-flex;align-items:center;justify-content:center;min-width:24px;min-height:24px;margin:-3px -6px -3px 2px}
 .m-hint{margin:-4px 0 12px}
-.card.tbl-wrap{padding:6px 8px;overflow-x:auto}
+.card.tbl-wrap{padding:6px 8px}
+/* bloc conteneur des .sr-only (position:absolute) : sans lui, ils sortent du défilement et élargissent la page */
+.tbl-wrap{position:relative;overflow-x:auto}
 .chart-bars{width:100%;height:140px}
 .nowrap{white-space:nowrap}
 /* lot 7 : vSettings + providerCards + rulesBlock + feedbackList. Logos fournisseur : couleurs reprises à l'identique de l'ancien PROVIDER_STYLE.bg ; le nom de classe vient de la table fermée PROVIDER_STYLE, jamais d'une donnée (brand.css .pcard .logo ne pose que border-radius). Utilitaires (0,1,0) : ni brand.css ni app.css n'ont de règle concurrente sur margin/width/white-space de ces éléments (h3 (0,0,1), td, table, input). */
@@ -401,11 +443,11 @@ a.rm-x{display:inline-flex;align-items:center;justify-content:center;min-width:2
 .mt-20{margin-top:20px}
 label.l.l-m0{margin:0}
 .row.g-18{gap:18px}
-/* lot 9 : assistant de démarrage (wizard) + restitution du test d'IA. brand.css (chargé après) n'a aucune règle sur .notice/.chips/.row/.sample svg. a.x-muted(:hover) (0,2,1) garde la couleur atténuée comme le style en ligne (brand.css a:hover vaut 0,1,1) ; le soulignement au survol reste celui de a:hover (app.css). */
+/* lot 9 : assistant de démarrage (wizard) + restitution du test d'IA. brand.css (chargé après) n'a aucune règle sur .notice/.chips/.row/.sample svg. Le soulignement au survol vient de .link-btn:hover. */
 .mb-6{margin-bottom:6px}
 svg.ico-14-ok{width:14px;height:14px;color:var(--ok)}
-a.x-muted,a.x-muted:hover{color:var(--muted)}
-a.x-muted{display:inline-flex;align-items:center;justify-content:center;min-width:24px;min-height:24px;margin:-3px -6px -3px 2px}
+.link-btn.x-muted,.link-btn.x-muted:hover{color:var(--muted)}
+.link-btn.x-muted{display:inline-flex;align-items:center;justify-content:center;min-width:24px;min-height:24px;margin:-3px -6px -3px 2px}
 /* lot 10 : vue Reddit (redditItemCard, redditDraftCard, vReddit). brand.css (chargé après) n'a aucune règle de largeur, flex, min-width ni marge sur input/select/.hint/.seg (.seg : padding/radius/fond seulement) : classes simples (0,1,0), placées après .hint (0,1,0) et input,select{width:100%} (0,0,1). */
 .mb-0{margin-bottom:0}
 .minw-160{min-width:160px}
