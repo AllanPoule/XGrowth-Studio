@@ -124,7 +124,9 @@ function metricGlyph(symbol, label) {
 const SOURCE_URL = "https://github.com/AllanPoule/XGrowth-Studio";
 
 // ------------------------------------------------------------------ état
-let S = null;            // état serveur
+// état serveur. Un état complet reçu ne remplace S que s'il est affiché aussitôt : la version de base d'une retouche
+// vient de S, et un texte resté ancien à l'écran partirait avec la nouvelle version, sans conflit
+let S = null;
 let P = null;            // fournisseurs d'IA détectés
 // textes modifiés non enregistrés, gardés dans le navigateur (un par brouillon) jusqu'à l'enregistrement
 const EDIT_KEY = "xg.edit.";
@@ -189,8 +191,9 @@ async function pushEdit(id) {
     if (typeof err?.message === "string" && err.message.includes(STALE_ERR_MSG)) {
       let fresh;
       try {
-        S = await api("/api/state");
-        fresh = S?.posts?.find(x => x.id === id);
+        const next = await api("/api/state");
+        fresh = next?.posts?.find(x => x.id === id);
+        if (fresh) S = next; // affiché plus bas ; post disparu : ni S ni l'écran ne changent, le texte y reste
       } catch {}
       if (fresh) {
         editBases[id] = fresh.version || 0;
@@ -1721,9 +1724,10 @@ const actions = {
     const r = await run(b, () => pushEdit(id), null, { noReload: true });
     if (r === null) return toast("Rien à enregistrer : le texte n'a pas changé");
     toast(id in edits ? "Enregistré, sauf ce que vous avez tapé depuis" : "Enregistré");
-    S = await api("/api/state"); syncNote("");
-    // saisie en cours : elle est gardée, et un rendu ferait perdre le curseur
-    if (!(id in edits)) render();
+    const next = await api("/api/state");
+    // saisie en cours : un rendu ferait perdre le curseur, et S ne change pas sans rendu. Il porte déjà ce post enregistré.
+    if (id in edits) return;
+    S = next; syncNote(""); render();
   },
   // la retouche d'un post planifié ou publié n'est gardée que dans ce navigateur : seul ce clic, confirmé, l'efface
   async "edit-drop"(b) {

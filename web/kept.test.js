@@ -110,6 +110,75 @@ test("sans frappe pendant l'enregistrement, rien ne reste en attente et l'écran
   assert.ok(app.$('[data-edit="p1"]') !== area);
 });
 
+// ---- un état reçu du serveur n'est pris que s'il est affiché
+// deux brouillons ; un autre onglet écrit directement dans server
+function openTwo({ gate } = {}) {
+  const server = { accounts: [{ name: "moi", handle: "moi", timezone: "UTC" }], posts: [post({ text: "un" }), post({ id: "p2", text: "deux" })], items: [], learnings: [], rules: [], log: [], calendar: [], settings: {} };
+  const app = loadStudio({
+    hash: "#/queue", names: ["edits", "render"],
+    api: async (url, body) => {
+      if (url === "/api/state") return structuredClone(server);
+      const cur = server.posts.find(p => url === `/api/posts/${p.id}/edit`);
+      if (!cur || body.version !== cur.version) throw new Error("le texte a changé entre-temps");
+      Object.assign(cur, { text: body.text, version: cur.version + 1 });
+      const res = structuredClone(cur);
+      await gate;
+      return res;
+    },
+  });
+  app.setState(structuredClone(server), []);
+  app.render();
+  const d = app.document, area = id => d.querySelector(`[data-edit="${id}"]`);
+  return {
+    ...app, d, server, area,
+    type: (id, v) => { const el = area(id); el.focus(); el.value = v; el.oninput(); d.dispatch(el, "input") },
+    save: id => d.click(d.querySelector(`[data-act="save"][data-id="${id}"]`)).done,
+  };
+}
+const OTHER = "texte d'un autre onglet";
+
+test("frappe pendant l'enregistrement d'un brouillon : un autre, modifié ailleurs, n'est pas écrasé en silence", async () => {
+  let go; const app = openTwo({ gate: new Promise(r => { go = r }) });
+  Object.assign(app.server.posts[1], { text: OTHER, version: 2 });
+  app.type("p1", "un modifié");
+  const saving = app.save("p1"); await settle();
+  app.type("p1", "un modifié encore"); go(); await saving;
+  assert.equal(app.area("p2").value, "deux", "l'écran n'est pas redessiné");
+  app.type("p2", "deux et ma frappe"); await app.save("p2");
+  assert.equal(app.server.posts[1].text, OTHER, "refusé, pas écrasé");
+  assert.match(app.d.querySelector(".toast.err").textContent, /a changé sur le serveur/);
+  assert.equal(app.edits.p2, "deux et ma frappe", "la frappe n'est pas perdue non plus");
+  await app.save("p1");
+  assert.equal(app.server.posts[0].text, "un modifié encore", "le premier repart de la bonne version");
+});
+
+test("sans frappe pendant l'enregistrement, le texte écrit ailleurs s'affiche et sert de base", async () => {
+  const app = openTwo();
+  Object.assign(app.server.posts[1], { text: OTHER, version: 2 });
+  app.type("p1", "un modifié"); await app.save("p1");
+  assert.equal(app.area("p2").value, OTHER);
+  app.type("p2", OTHER + " et ma frappe"); await app.save("p2");
+  assert.equal(app.server.posts[1].text, OTHER + " et ma frappe");
+});
+
+test("conflit sur un post qui existe encore : l'état reçu est pris et affiché", async () => {
+  const app = openTwo();
+  for (const p of app.server.posts) Object.assign(p, { text: OTHER, version: 2 });
+  app.type("p1", "ma retouche"); await app.save("p1");
+  assert.equal(app.area("p1").value, "ma retouche");
+  assert.equal(app.area("p2").value, OTHER);
+});
+
+test("conflit sur un post qui n'existe plus : l'état reçu n'est pas pris sans être affiché", async () => {
+  const app = openTwo();
+  app.server.posts = [post({ id: "p2", text: OTHER, version: 2 })];
+  app.type("p1", "ma retouche"); await app.save("p1");
+  assert.equal(app.area("p1").value, "ma retouche", "le texte tapé reste à l'écran");
+  assert.equal(app.area("p2").value, "deux");
+  app.type("p2", "deux et ma frappe"); await app.save("p2");
+  assert.equal(app.server.posts[0].text, OTHER, "refusé, pas écrasé");
+});
+
 // ---- 15. note dépliée
 test("la note dépliée le reste après une mise à jour, la note repliée aussi", () => {
   const app = open("calendar", post({ status: "scheduled", scheduledAt: "2026-01-02T10:00:00Z" })), note = () => app.$(".kept-edit");
