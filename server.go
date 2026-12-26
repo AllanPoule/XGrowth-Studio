@@ -20,6 +20,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -52,7 +53,7 @@ func buildHandler(st *Studio, opt ServeOptions) http.Handler {
 
 	static, _ := fs.Sub(webFS, "web")
 	files := http.FileServerFS(static)
-	mux.Handle("GET /", gzipStatic(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/" || !strings.Contains(r.URL.Path, ".") {
 			b, _ := fs.ReadFile(static, "index.html")
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -62,7 +63,7 @@ func buildHandler(st *Studio, opt ServeOptions) http.Handler {
 		}
 		w.Header().Set("Cache-Control", "no-cache")
 		files.ServeHTTP(w, r)
-	})))
+	})
 
 	decode := func(w http.ResponseWriter, r *http.Request) (map[string]any, bool) {
 		if r.Header.Get("X-XGrowth") != "1" {
@@ -620,7 +621,7 @@ func buildHandler(st *Studio, opt ServeOptions) http.Handler {
 		})
 	})
 
-	return securityHeaders(hostGuard(opt.Hosts, gate.wrap(mux)))
+	return securityHeaders(hostGuard(opt.Hosts, gate.wrap(gzipGET(mux))))
 }
 
 // securityHeaders applique les en-têtes de sécurité de base à toutes les
@@ -710,12 +711,20 @@ func mediaLimitsByAccount(d *Data) map[string]MediaLimits {
 	return out
 }
 
-// gzipStatic compresse en gzip les fichiers statiques du studio (JS, CSS, SVG,
-// HTML) quand le client l'accepte. Sont laissés intacts : les requêtes HEAD et
-// Range, les réponses qui ne sont pas des 200, les types non textuels et toute
-// réponse déjà encodée. Les routes /api ne passent pas par ici.
-func gzipStatic(next http.Handler) http.Handler {
+// gzipWriters garde les compresseurs d'une réponse à l'autre : chacun tient près
+// de 1 Mo de tables, inutiles à refaire à chaque demande.
+var gzipWriters = sync.Pool{New: func() any { return gzip.NewWriter(io.Discard) }}
+
+// gzipGET compresse en gzip les réponses JSON de l'API et les fichiers du studio
+// (JS, CSS, SVG, HTML) quand le client l'accepte. Sont laissés intacts : tout ce
+// qui n'est pas un GET, les requêtes Range, les réponses qui ne sont pas des 200,
+// les images et toute réponse déjà encodée. HEAD annonce le même Vary que GET.
+func gzipGET(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			next.ServeHTTP(w, r)
+			return
+		}
 		w.Header().Add("Vary", "Accept-Encoding")
 		if r.Method != http.MethodGet || r.Header.Get("Range") != "" || !acceptsGzip(r.Header.Get("Accept-Encoding")) {
 			next.ServeHTTP(w, r)
@@ -747,7 +756,7 @@ func acceptsGzip(h string) bool {
 
 func compressibleType(ct string) bool {
 	ct = strings.ToLower(ct)
-	for _, t := range []string{"javascript", "text/css", "image/svg+xml", "text/html"} {
+	for _, t := range []string{"application/json", "javascript", "text/css", "image/svg+xml", "text/html"} {
 		if strings.Contains(ct, t) {
 			return true
 		}
@@ -768,7 +777,8 @@ func (g *gzipWriter) WriteHeader(code int) {
 		if code == http.StatusOK && h.Get("Content-Encoding") == "" && compressibleType(h.Get("Content-Type")) {
 			h.Set("Content-Encoding", "gzip")
 			h.Del("Content-Length")
-			g.zw = gzip.NewWriter(g.ResponseWriter)
+			g.zw = gzipWriters.Get().(*gzip.Writer)
+			g.zw.Reset(g.ResponseWriter)
 		}
 	}
 	g.ResponseWriter.WriteHeader(code)
@@ -806,5 +816,8 @@ func (g *gzipWriter) Unwrap() http.ResponseWriter { return g.ResponseWriter }
 func (g *gzipWriter) close() {
 	if g.zw != nil {
 		_ = g.zw.Close()
+		g.zw.Reset(io.Discard) // ne retient ni la réponse ni une erreur d'envoi
+		gzipWriters.Put(g.zw)
+		g.zw = nil
 	}
 }
