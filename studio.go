@@ -43,6 +43,8 @@ type Studio struct {
 	saveDown atomic.Bool
 	// loopSaveDown : scheduler.json refuse l'écriture (protégé par loopSt.mu)
 	loopSaveDown bool
+	// news : actualités rédigées dont la note reste à écrire (sources.go)
+	news newsOwed
 }
 
 func NewStudio(store *Store) *Studio {

@@ -68,6 +68,10 @@ dernière version.
   publication ni appel IA, et un post programmé reste programmé puis part une seule fois au retour du disque. La
   réservation d'un envoi n'est gardée que si elle est écrite, ce qui n'a pas pu être enregistré est réécrit sans
   rejouer l'opération, et la panne n'est signalée qu'à son début et à sa fin.
+- **Actualités et panne d'écriture** : si l'enregistrement des brouillons échoue, l'IA n'est plus rappelée pour les autres
+  posts du même fil. Les brouillons sont gardés et écrits au retour du disque, puis tous les posts du fil sont notés comme
+  traités et l'actualité compte dans la limite du jour. Tant que `sources.json` refuse l'écriture, aucune actualité n'est
+  rédigée, et le journal ne le dit qu'au début et à la fin.
 - **Essais de l'IA** : après un échec ou une réponse incomplète, le tri, les actualités et la synthèse attendent
   1, 2, 4, 8, 16 puis 32 min (60 au plus), par file et par compte. Un contenu n'est essayé que 5 fois quand l'IA répond
   sans résultat utilisable ; une panne (réseau, délai, clé, quota, plafond de dépense, erreur serveur) ne compte pas
