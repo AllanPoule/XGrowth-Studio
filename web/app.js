@@ -222,13 +222,12 @@ const TOAST_MS = { ok: 6000 };
 const TOAST_MAX_ERR = 3;
 let toastReturnFocus = null;
 function toast(msg, err) {
-  const box = $("#toasts");
-  if (!box) return;
+  const box = $("#toasts"), zone = $(err ? "#toasts-assertive" : "#toasts-polite");
+  if (!box || !zone) return;
   const active = document.activeElement;
   if (active && active !== document.body && !box.contains?.(active)) toastReturnFocus = active;
   const t = document.createElement("div");
   t.className = "toast" + (err ? " err" : "");
-  if (err) t.setAttribute("role", "alert");
   t.innerHTML = (err ? I.alert : I.check) + `<div class="toast-msg">${esc(msg)}</div><button type="button" class="toast-close" aria-label="Fermer la notification">${I.x}</button>`;
   let cancel = null, dismissed = false;
   const dismiss = () => {
@@ -236,7 +235,7 @@ function toast(msg, err) {
     dismissed = true;
     cancel?.();
     const hadFocus = !!t.contains?.(document.activeElement);
-    const nextToast = t.nextElementSibling || t.previousElementSibling;
+    const all = $$("#toasts .toast"), i = all.indexOf(t), nextToast = all[i + 1] || all[i - 1];
     const nextBtn = nextToast?.querySelector?.(".toast-close");
     t.remove();
     if (hadFocus) {
@@ -260,16 +259,20 @@ function toast(msg, err) {
     }
   };
   t._dismiss = dismiss;
-  t._key = (err ? "err:" : "ok:") + msg;
+  t._key = String(msg);
+  t._seq = ++toastSeq;
   t.addEventListener?.("focusin", e => {
     const prev = e.relatedTarget;
     if (prev && prev !== document.body && !box.contains?.(prev)) toastReturnFocus = prev;
   });
   t.querySelector?.(".toast-close")?.addEventListener("click", dismiss);
   const same = $$("#toasts .toast").find(x => x._key === t._key);
-  box.append(t);
+  zone.append(t);
   if (same) {
     // même message : le nouveau remplace l'ancien (il est annoncé de nouveau) et reprend son focus
+let toastSeq = 0; // ordre d'arrivée, commun aux deux zones : Échap ferme le plus récent
+// Deux zones d'annonce, présentes dès le chargement : #toasts-polite attend, #toasts-assertive (erreurs) interrompt.
+// Doublons, plafond et focus portent sur les deux ensemble.
     if (same.contains(active)) t.querySelector(".toast-close").focus({ preventScroll: true });
     same._dismiss();
   }
@@ -329,6 +332,15 @@ async function refresh(snap) { S = await api("/api/state"); syncNote(""); render
 
 // Mention hors de #root : elle survit aux rendus, et n'est réécrite (donc annoncée) que si elle change.
 function syncNote(msg) { const el = $("#sync-note"); if (el && el.textContent !== msg) el.textContent = msg }
+// Annonce polie, sans rien afficher, du résultat d'un geste. Jamais depuis un rendu, une relève ou un chargement :
+// un écran qui se met à jour seul ne doit rien dire. Vidée puis remplie à l'image suivante, sinon un texte identique resterait muet.
+function announce(msg) {
+  const el = $("#sr-status");
+  if (!el) return;
+  el.textContent = "";
+  requestAnimationFrame(() => { el.textContent = msg });
+}
+
 
 // ------------------------------------------------------------------ formats
 // formats mémorisés dans web/tz.js ; le fuseau est toujours donné, sinon un format gardé resterait sur l'ancien
@@ -734,6 +746,7 @@ function queueActions(p) {
   <div class="row hidden mt-10" data-at="${esc(p.id)}"><input aria-label="Date et heure de publication" type="datetime-local" class="w-auto"><button class="btn sm primary" data-act="validate-at-go" data-id="${esc(p.id)}">Planifier</button></div>`;
 }
 
+const ticsText = tics => (tics || []).length ? `${tics.length} tic(s) repéré(s)` : "aucun tic repéré";
 function empty(icon, title, sub, cta) {
   return `<div class="card empty">${icon}<h2>${title}</h2><p>${sub}</p>${cta || ""}</div>`;
 }
@@ -887,9 +900,8 @@ async function moveInQueue(id, delta) {
 document.addEventListener("keydown", e => {
   // un appui ne ferme qu'une chose : le menu mobile d'abord (écouteur plus bas), le message à l'appui suivant
   if (e.key === "Escape" && !mobileMenuOpen && !e.altKey && !e.ctrlKey && !e.metaKey && !e.defaultPrevented) {
-    const toasts = $$("#toasts .toast");
-    const last = toasts[toasts.length - 1];
-    if (last && typeof last._dismiss === "function") { e.preventDefault(); last._dismiss(); return }
+    const last = $$("#toasts .toast").sort((a, b) => b._seq - a._seq)[0];
+    if (last) { e.preventDefault(); last._dismiss(); return }
   }
   const el = e.target.closest?.("[data-drag=planned][tabindex]");
   if (!el || e.target !== el || e.altKey || e.ctrlKey || e.metaKey) return;
@@ -1648,6 +1660,7 @@ const actions = {
     await run(b, () => api(`/api/accounts/${encodeURIComponent(b.dataset.name)}/pause`, { paused: on }), on ? "Compte en pause" : "Publication reprise");
   },
   async "uncertain-link"(b) {
+    announce(r.hooks.length ? `${r.hooks.length} accroche(s) proposée(s) sous le brouillon` : "Aucune accroche proposée");
     const url = (prompt("Lien du post publié (https://x.com/<compte>/status/<identifiant> ou lien LinkedIn) :") || "").trim();
     if (url) await run(b, () => api(`/api/posts/${b.dataset.id}/uncertain`, { url }), "Post marqué comme publié");
   },
@@ -1658,6 +1671,7 @@ const actions = {
   async unschedule(b) { await run(b, () => api(`/api/posts/${b.dataset.id}/unschedule`, {}), "Renvoyé en brouillon") },
   async "publish-due"(b) { await run(b, () => api("/api/publish-due", {}), r => r.length ? `${r.length} post(s) traité(s)` : "Rien n'était dû") },
   async "ev-move"(b) { await moveToDay(b.dataset.id, b.dataset.day, +b.dataset.d) },
+    announce("Version proposée sous le brouillon, rien n'est appliqué");
   async "q-move"(b) { await moveInQueue(b.dataset.id, +b.dataset.d) },
   async week(b) { const d = +b.dataset.d; store.set("weekOff", d === 0 ? 0 : +store.get("weekOff", 0) + d); render() },
   async "mk-reply"(b) { await mkReply(b, false) },
@@ -1669,12 +1683,14 @@ const actions = {
       if (file) {
         try { await uploadMedia(p.id, file) } catch (e) { toast((e.message === UNSURE_MSG ? "Brouillon ajouté, image à vérifier : " : "Brouillon ajouté, mais l'image est refusée : ") + e.message, true) }
       }
+    announce(`Audit terminé : ${r.suggestions.length} suggestion(s), ${ticsText(r.tics)}`);
       return p;
     }, "Ajouté à la file");
   },
   async fetch(b) { await run(b, () => api("/api/fetch", {}), fetchMsg, { wait: "Lecture…" }) },
   async bookmarks(b) { await run(b, () => api("/api/bookmarks", { account: $("#wacc").value, n: 20 }), r => `${r.added} signet(s) importé(s)`) },
   async triage(b) { await run(b, () => api("/api/triage", { account: $("#wacc").value }), triageMsg, { wait: "Tri…" }) },
+    announce(`Contrôle terminé : ${ticsText(r.tics)}`);
   async "watch-add"(b) {
     const kind = $("#wk .on").dataset.k;
     await run(b, () => api("/api/watch", { account: $("#wacc").value, kind, value: $("#wv").value, every: +$("#we").value }), "Ajouté à la veille");
@@ -1757,6 +1773,7 @@ function sourcesBox(a) {
     <label class="toggle mt-14"><input type="checkbox" data-src="news" ${src.news ? "checked" : ""}><span class="sw"></span>Rédiger les actualités des sources primaires</label>
     <div class="l" id="src-primary-lbl-${esc(a.name)}">Sources primaires (comptes suivis)</div>
     ${users.length ? `<div class="chips" role="group" aria-labelledby="src-primary-lbl-${esc(a.name)}">${users.map(w => `<label class="chip ${w.primary ? "on" : ""}"><input type="checkbox" data-primary="${esc(w.id)}" ${w.primary ? "checked" : ""}>@${esc(w.value)}</label>`).join("")}</div>
+    announceTest(r);
       <div class="hint">Un nouveau post d'une source primaire est rédigé en actualité une fois son fil calmé.</div>` : `<div class="hint">Suivez d'abord des comptes dans la Veille.</div>`}
     <label class="l">Consigne des brouillons de news</label><textarea aria-label="Consigne des brouillons de news" data-src="newsPrompt" rows="3" placeholder="${esc(S.settings.newsPrompt || SRC?.defaults?.newsPrompt || "Vide : la consigne commune")}">${esc(src.newsPrompt || "")}</textarea>
     <label class="l">Reddit : subs à relever (un par ligne)</label><textarea aria-label="Reddit : subs à relever" data-src="redditSubs" rows="4" placeholder="${esc((SRC?.defaults?.redditSubs || []).join("\n") || "vibecoding\nClaudeCode")}">${esc((rd.subs || []).join("\n"))}</textarea>
@@ -1950,6 +1967,9 @@ const wizard = {
     $("#root").innerHTML = `<div class="overlay"><div class="ob">
       <div class="ob-top"><span class="mark">${I.logo}</span><span class="brandword">XGrowth<span class="brand-sub">STUDIO</span></span><div class="steps">${st.slice(first).map((_, i) => `<i class="${i + first === w.step ? "on" : i + first < w.step ? "done" : ""}"></i>`).join("")}</div></div>
       <div id="obv"></div></div></div>`;
+// un échec s'annonce déjà par le role=alert de son message
+const announceTest = r => { if (r.ok) announce(`${providerName(r.provider)} répond en ${(r.ms / 1000).toFixed(1)} s`) };
+
     this["s" + w.step]($("#obv"));
     focusRestore(snap, lost || moved);
   },
@@ -2192,6 +2212,7 @@ function vReddit(v) {
   const accs = redditAccounts(), saved = store.get("rdAcc", null);
   const cur = accs.some(a => a.name === saved) ? saved : (accs.some(a => a.name === ctxName()) ? ctxName() : accs[0]?.name), f = store.get("rdf", "items");
   const items = (S.items || []).filter(i => i.account === cur && isRedditItem(i) && (i.status === "pending" || i.status === "kept")).slice().reverse();
+      announceTest(w.test);
   const drafts = (S.posts || []).filter(p => p.account === cur && isRedditDraft(p) && p.status === "draft").slice().reverse();
   const done = (S.posts || []).filter(p => p.account === cur && isRedditDraft(p) && p.status === "handled").slice().reverse();
   const lists = { items: [items, redditItemCard], drafts: [drafts, redditDraftCard], done: [done, redditDraftCard] };
