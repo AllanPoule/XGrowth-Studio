@@ -1,0 +1,88 @@
+"use strict";
+// node --test web/kept.test.js : une retouche n'est jamais effacée sans clic, ni pendant un enregistrement (KIN-1627, KIN-1474).
+// On compare deux nœuds avec assert.ok(a === b), jamais assert.equal : un échec afficherait tout le faux DOM.
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const { loadStudio } = require("../scripts/minidom.js");
+
+const post = (over = {}) => ({ id: "p1", account: "moi", text: "texte du serveur", status: "draft", version: 1, createdAt: "2026-01-01T10:00:00Z", ...over });
+const settle = async () => { for (let i = 0; i < 8; i++) await new Promise(r => setImmediate(r)) };
+
+// serveur : enregistre comme le vrai, refuse une version de base périmée ; gate retient la réponse
+function open(route, p, { gate } = {}) {
+  const server = { accounts: [{ name: "moi", handle: "moi", timezone: "UTC" }], posts: [p], items: [], learnings: [], rules: [], log: [], calendar: [], settings: {} };
+  const app = loadStudio({
+    hash: "#/" + route, names: ["edits", "render", "store", "window", "localStorage", "location"],
+    api: async (url, body) => {
+      if (url === "/api/state") return structuredClone(server);
+      const cur = server.posts[0];
+      if (url === "/api/posts/p1/edit") {
+        if (body.version !== cur.version) throw new Error("le texte a changé entre-temps");
+        Object.assign(cur, { text: body.text, version: cur.version + 1 });
+        const res = structuredClone(cur);
+        await gate?.();
+        return res;
+      }
+      if (url === "/api/posts/p1/validate") { Object.assign(cur, { status: "scheduled", scheduledAt: "2026-01-02T10:00:00Z" }); return structuredClone(cur) }
+      return {};
+    },
+  });
+  app.setState(structuredClone(server), []);
+  app.store.set("who", "Test");
+  app.render();
+  const d = app.document, $ = s => d.querySelector(s);
+  return {
+    ...app, d, $, server,
+    stored: () => JSON.parse(app.localStorage.getItem("xg.edit.p1")),
+    type: v => { const el = $('[data-edit="p1"]'); el.focus(); el.value = v; el.oninput(); d.dispatch(el, "input") },
+    click: act => d.click($(`[data-act="${act}"]`)).done,
+    toasts: () => d.querySelectorAll(".toast-msg").map(t => t.textContent),
+    sent: () => app.calls.filter(c => c.url.endsWith("/edit")).map(c => [c.body.version, c.body.text]),
+  };
+}
+
+// ---- 13. abandonner une retouche
+for (const [name, route, over, prep] of [
+  ["planifié", "calendar", { status: "scheduled", scheduledAt: "2026-01-02T10:00:00Z" }],
+  ["publié", "comments", { status: "published", publishedAt: "2026-01-02T10:00:00Z", campaignId: "c1" }, a => a.store.set("cf", "sent")],
+]) {
+  test(`post ${name} : la retouche ne s'efface que par un clic confirmé`, async () => {
+    const app = open(route, post(over));
+    prep?.(app);
+    app.edits.p1 = "ma retouche";
+    app.render();
+    assert.match(app.$('[data-act="edit-drop"]').getAttribute("aria-label"), /^Abandonner la retouche du post « texte du serveur »$/);
+    app.window.confirm = () => false;
+    await app.click("edit-drop");
+    assert.equal(app.edits.p1, "ma retouche", "refusé : rien ne bouge");
+    assert.equal(app.stored().text, "ma retouche");
+    assert.ok(app.$(".kept-edit"));
+    let asked = ""; app.window.confirm = q => { asked = q; return true };
+    await app.click("edit-drop");
+    assert.match(asked, /sera effacé/);
+    assert.equal(app.edits.p1, undefined);
+    assert.equal(app.stored(), null, "effacée aussi du navigateur");
+    assert.ok(!app.$(".kept-edit"));
+    assert.deepEqual(app.calls.filter(c => c.body), [], "rien n'est envoyé au serveur");
+  });
+}
+
+test("un brouillon n'a pas ce bouton : sa retouche est dans le champ", () => {
+  const app = open("queue", post());
+  app.type("ma retouche"); app.render();
+  assert.ok(!app.$('[data-act="edit-drop"]'));
+});
+
+// ---- 15. note dépliée
+test("la note dépliée le reste après une mise à jour, la note repliée aussi", () => {
+  const app = open("calendar", post({ status: "scheduled", scheduledAt: "2026-01-02T10:00:00Z" })), note = () => app.$(".kept-edit");
+  app.edits.p1 = "ma retouche"; app.render();
+  const toggle = open => { note().open = open; app.d.dispatch(note(), "toggle") };
+  assert.equal(note().hasAttribute("open"), false);
+  toggle(true); note().querySelector("summary").focus(); app.render();
+  assert.equal(note().hasAttribute("open"), true);
+  assert.ok(app.d.activeElement === note().querySelector("summary"), "le focus aussi reste sur la note");
+  assert.equal(note().querySelector("summary").hasAttribute("tabindex"), false, "et elle reste dans la tabulation");
+  toggle(false); app.render();
+  assert.equal(note().hasAttribute("open"), false);
+});

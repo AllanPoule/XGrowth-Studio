@@ -76,7 +76,7 @@ test("les boutons s'éteignent au bout de la file de chaque compte", () => {
 test("une réponse de campagne ou un post validé n'est ni déplacé ni pris pour voisin", async () => {
   for (const other of [{ campaignId: "c1" }, { status: "validated" }]) {
     const app = open("home", [post("a1", "a", 9), post("x", "a", 10, other), post("a2", "a", 11)]);
-    assert.equal(app.btn("x", 1), null);
+    assert.ok(!app.btn("x", 1));
     await press(app, app.btn("a1", 1));
     assert.deepEqual(app.writes()[0].body.ids, ["a2", "a1"]);
   }
@@ -127,7 +127,7 @@ test("chaque bouton dit quel post il déplace", () => {
   const n = app.btn("a1", 1).getAttribute("aria-label");
   assert.match(n, /^Descendre le post de @alpha, 5 janv\. 2026.* : « <b>Un<\/b> début "cité" x+… »$/);
   assert.match(app.btn("a1", -1, "ev-move").getAttribute("aria-label"), /^Jour précédent : déplacer le post de @alpha/);
-  assert.equal(app.btn("a1", 1).querySelector("b"), null, "le texte du post est échappé");
+  assert.ok(!app.btn("a1", 1).querySelector("b"), "le texte du post est échappé");
 });
 
 test("deux clics rapprochés : un seul déplacement, pendant la requête et juste après", async () => {

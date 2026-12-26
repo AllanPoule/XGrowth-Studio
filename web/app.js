@@ -201,10 +201,16 @@ async function pushEdit(id) {
 // vrai texte. La retouche reste dans le navigateur, et l'écran le dit.
 const isDraft = p => p.status === "draft" || p.status === "failed";
 const shownText = p => isDraft(p) ? edits[p.id] ?? p.text : p.text;
+const keptOpen = new Set(); // notes dépliées : un rendu les laisse dépliées
+document.addEventListener("toggle", e => {
+  const id = e.target.dataset?.kept;
+  if (id) keptOpen[e.target.open ? "add" : "delete"](id);
+}, true); // « toggle » ne remonte pas : écouté à la descente
 function keptEdit(p) {
   const t = edits[p.id];
   if (isDraft(p) || t === undefined || t === p.text) return "";
-  return `<details class="tw-why blk kept-edit"><summary><b>Retouche non enregistrée</b> : gardée dans ce navigateur, elle n'est pas dans ce post.</summary><div class="pre-wrap mt-6">${esc(t)}</div></details>`;
+  return `<details class="tw-why blk kept-edit" data-kept="${esc(p.id)}"${keptOpen.has(p.id) ? " open" : ""}><summary data-id="${esc(p.id)}"><b>Retouche non enregistrée</b> : gardée dans ce navigateur, elle n'est pas dans ce post.</summary><div class="pre-wrap mt-6">${esc(t)}</div>
+    <div class="row mt-6"><button type="button" class="btn sm ghost danger" data-act="edit-drop" data-id="${esc(p.id)}" aria-label="${esc(`Abandonner la retouche du post « ${excerpt(p.text)} »`)}">Abandonner la retouche</button></div></details>`;
 }
 let busy = false;
 let dirty = false;      // formulaire modifié et pas encore enregistré : pas de rafraîchissement automatique
@@ -645,7 +651,7 @@ function focusRestore(snap, routeChanged) {
   if (!snap) return;
   const el = snap.idx >= 0 && $$(snap.sel, $("#root"))[snap.idx];
   const t = (el && !el.disabled) ? el : ($("#view") || $("#obv h1"));
-  if (t) { if (!t.matches("a,button,select,input,[tabindex]")) t.tabIndex = -1; t.focus(opt) }
+  if (t) { if (!t.matches("a,button,select,input,summary,[tabindex]")) t.tabIndex = -1; t.focus(opt) }
 }
 // Supprime une ligne éditable et replace le focus sur la ligne suivante, précédente, ou le bouton d'ajout (WCAG 2.4.3).
 function removeRowFocus(row, targetSel, fallback) {
@@ -943,11 +949,12 @@ function sparkline(posts) {
 // créneau libre de ce jour, déposer un brouillon le valide (signé) à cet endroit.
 
 const canMove = p => p.status === "scheduled" && !p.campaignId;
-// Le post tel qu'un bouton le nomme : compte, date, début du texte.
-function postName(p) {
-  const t = [...String(p.text || "").replace(/\s+/g, " ").trim()];
-  return `le post de ${isLI(p.account) ? "" : "@"}${handleOf(p.account)}, ${fmtDate(p.scheduledAt)} : « ${t.length > 50 ? t.slice(0, 50).join("").trimEnd() + "…" : t.join("")} »`;
+function excerpt(text) {
+  const t = [...String(text || "").replace(/\s+/g, " ").trim()];
+  return t.length > 50 ? t.slice(0, 50).join("").trimEnd() + "…" : t.join("");
 }
+// Le post tel qu'un bouton le nomme : compte, date, début du texte.
+const postName = p => `le post de ${isLI(p.account) ? "" : "@"}${handleOf(p.account)}, ${fmtDate(p.scheduledAt)} : « ${excerpt(p.text)} »`;
 // Monter et Descendre, partout où la file s'affiche (list : les posts affichés, dans l'ordre). Le serveur redistribue
 // les heures compte par compte : le post change de place avec son voisin du même compte, jamais avec celui d'un autre.
 function moveButtons(list, p) {
@@ -1709,6 +1716,15 @@ const actions = {
     const r = await run(b, () => pushEdit(id), null, { noReload: true });
     if (r === null) return toast("Rien à enregistrer : le texte n'a pas changé");
     toast("Enregistré"); await refresh();
+  },
+  // la retouche d'un post planifié ou publié n'est gardée que dans ce navigateur : seul ce clic, confirmé, l'efface
+  async "edit-drop"(b) {
+    const id = b.dataset.id;
+    if (!confirm("Abandonner cette retouche ? Son texte, gardé seulement dans ce navigateur, sera effacé. Le post ne change pas.")) return;
+    delete edits[id];
+    keptOpen.delete(id);
+    render();
+    toast("Retouche abandonnée : le post n'a pas changé");
   },
   async restore(b) {
     if (!confirm("Restaurer cette version ? Elle devient la version courante ; l'actuelle reste dans l'historique.")) return;
