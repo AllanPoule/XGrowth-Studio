@@ -123,6 +123,10 @@ async function pushEdit(id) {
   const version = id in editBases ? editBases[id] : (p?.version || 0);
   try {
     const r = await api(`/api/posts/${id}/edit`, { text: t, version, clear: t.trim() === "" });
+    // S suit la réponse, sans rendu : la relève peut être retenue (résultat d'une aide affiché), et la retouche
+    // suivante partirait d'une version périmée, refusée à tort. Un changement fait ailleurs garde un autre numéro.
+    const i = S?.posts ? S.posts.findIndex(x => x.id === id) : -1;
+    if (i >= 0 && r?.id === id && Number.isFinite(r.version)) S.posts[i] = r;
     delete edits[id];
     return r;
   } catch (err) {
@@ -142,8 +146,17 @@ async function pushEdit(id) {
     throw err;
   }
 }
+// Une retouche ne remplace le texte affiché que sur un brouillon : planifié ou publié ailleurs, le post montre son
+// vrai texte. La retouche reste dans le navigateur, et l'écran le dit.
+const isDraft = p => p.status === "draft" || p.status === "failed";
+const shownText = p => isDraft(p) ? edits[p.id] ?? p.text : p.text;
+function keptEdit(p) {
+  const t = edits[p.id];
+  if (isDraft(p) || t === undefined || t === p.text) return "";
+  return `<details class="tw-why blk kept-edit"><summary><b>Retouche non enregistrée</b> : gardée dans ce navigateur, elle n'est pas dans ce post.</summary><div class="pre-wrap mt-6">${esc(t)}</div></details>`;
+}
 let busy = false;
-let dirty = false;       // formulaire modifié et pas encore enregistré : pas de rafraîchissement automatique
+let dirty = false;      // formulaire modifié et pas encore enregistré : pas de rafraîchissement automatique
 // Un brouillon gardé dans `edits` ne compte pas : un rendu le réaffiche tel quel. Sauf dans « Tout juste écrits »,
 // un bloc ajouté après le rendu, qu'un nouveau rendu ferait disparaître.
 document.addEventListener("input", e => { if (e.target.closest("#view") && (!(e.target.dataset.edit in edits) || e.target.closest("[data-fresh]"))) dirty = true });
@@ -152,7 +165,7 @@ let writing = 0;         // écritures en cours
 const DOWN_MSG = "Le serveur ne répond pas. Votre texte est conservé : réessayez dans un instant.";
 // écriture sans réponse : elle a pu réussir côté serveur, on n'invite donc pas à la relancer
 const UNSURE_MSG = "Le serveur n'a pas confirmé l'action. Votre texte est conservé : vérifiez le résultat avant de recommencer.";
-const OFFLINE_NOTE ="Le serveur ne répond pas : les données affichées datent. Nouvel essai automatique.";
+const OFFLINE_NOTE = "Le serveur ne répond pas : les données affichées datent. Nouvel essai automatique.";
 let pollFailures = 0;    // relèves en échec d'affilée
 let offline = false;     // la mention OFFLINE_NOTE est affichée
 // un état reçu, par la relève ou par une action : retire la mention et le dit une seule fois
@@ -594,7 +607,7 @@ function render(fallbackSnap) {
 // ------------------------------------------------------------------ composants
 function tweetCard(p, mode) {
   const a = acct(p.account), h = a?.handle || p.account, li = a?.platform === "linkedin";
-  const text = edits[p.id] ?? p.text, n = len(text), max = maxLen(p.account);
+  const text = shownText(p), n = len(text), max = maxLen(p.account);
   const editable = mode === "edit" || mode === "hand";
   const when = p.status === "published" ? `· ${rel(p.publishedAt)}` : p.scheduledAt ? `· ${icon("clock", "ico-13-va2")} ${fmtDate(p.scheduledAt)}` : `· créé ${rel(p.createdAt)}`;
   const target = p.targetText ? `<div class="tw-target"><div class="who">${p.kind === "comment" ? "Post commenté" : p.kind === "reply" ? (isHand(p) ? "Commentaire reçu" : "En réponse à") : "Cite"}</div>${esc(p.targetText)}</div>` : "";
@@ -605,6 +618,7 @@ function tweetCard(p, mode) {
       <div class="tw-head"><b>${esc(a?.displayName || h)}</b><span class="h">${li ? esc(h) : "@" + esc(h)}</span><span class="h small">${when}</span><span class="spacer"></span>${linePill(p)}${p.postType ? `<span class="pill">${esc(typeLabel(p.account, p.postType))}</span>` : ""}${KIND[p.kind] ? `<span class="pill">${KIND[p.kind]}</span>` : ""}${statusPill(p.status)}</div>
       ${target}
       ${editable ? `<textarea aria-label="Texte du post" class="tw-edit" data-edit="${esc(p.id)}" rows="4">${esc(text)}</textarea>` : `<div class="tw-text">${markPlaceholders(text)}</div>`}
+      ${keptEdit(p)}
       ${placeholders(text).length ? `<div class="tw-err">${icon("alert", "ico-14-va2")} ${placeholders(text).length} repère(s) « À COMPLÉTER » à remplacer par du vécu réel avant de valider : ${placeholders(text).map(esc).join(" · ")}</div>` : ""}
       <div class="tw-meta">${editable ? `${ring(n, max)}<span class="cnt ${n > max ? "over" : ""}" data-cnt="${esc(p.id)}">${n} / ${max}</span>` : ""}
         ${p.mediaFile ? `<span class="pill">🖼 image jointe</span>` : p.mediaPath ? `<span class="pill">🖼 ${esc(p.mediaPath.split("/").pop())}</span>` : ""}
@@ -2146,7 +2160,7 @@ function redditItemCard(i) {
 }
 
 function redditDraftCard(p) {
-  const g = p.reddit || {}, done = p.status === "handled", text = edits[p.id] ?? p.text, daddit = String(g.sub || "").toLowerCase() === "daddit";
+  const g = p.reddit || {}, done = p.status === "handled", text = shownText(p), daddit = String(g.sub || "").toLowerCase() === "daddit";
   const alertIc = icon("alert", "ico-14-va2");
   const targetUrl = safeURL(p.targetUrl), postUrl = safeURL(p.postUrn);
   const links = [
@@ -2159,6 +2173,7 @@ function redditDraftCard(p) {
       <span class="spacer"></span><span class="small muted">${done ? `publiée ${rel(p.handledAt)}` : `créé ${rel(p.createdAt)}`}</span>${statusPill(p.status)}</div>
     ${p.targetText ? `<div class="tw-target"><div class="who">Fil</div>${esc(p.targetText)}</div>` : ""}
     ${done ? `<div class="tw-text pre-wrap">${esc(p.text)}</div>` : `<textarea aria-label="Texte de la réponse" class="tw-edit" data-edit="${esc(p.id)}" rows="8">${esc(text)}</textarea>`}
+    ${keptEdit(p)}
     ${(p.warnings || []).map(w => `<div class="tw-why">${alertIc}<span>${esc(w)}</span></div>`).join("")}
     ${p.rationale && !done ? `<div class="tw-why">${I.bulb}<span>${esc(p.rationale)}</span></div>` : ""}
     ${links ? `<div class="small muted mt-6">${links}</div>` : ""}
