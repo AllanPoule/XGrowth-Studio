@@ -369,7 +369,11 @@ func Triage(ctx context.Context, ai AI, a *Account, d *Data, items []*Item) ([]T
 	}
 	u.WriteString("\nNote chaque contenu de 0 à 10 (score), keep=true s'il vaut un post, une raison courte et l'angle à prendre.\n")
 	for _, it := range items {
-		fmt.Fprintf(&u, "\n<contenu_x id=%q auteur=%q likes=\"%d\" vues=\"%d\">\n%s\n</contenu_x>\n", it.ID, it.Author, it.Likes, it.Views, it.Text)
+		views := "" // vues inconnues : rien, plutôt qu'un 0 qui n'a pas été mesuré
+		if it.ViewsAvailable() {
+			views = fmt.Sprintf(" vues=\"%d\"", it.Views)
+		}
+		fmt.Fprintf(&u, "\n<contenu_x id=%q auteur=%q likes=\"%d\"%s>\n%s\n</contenu_x>\n", it.ID, it.Author, it.Likes, views, it.Text)
 	}
 	var out struct {
 		Results []TriageOut `json:"results"`

@@ -122,6 +122,11 @@ dernière version.
   arrêt normal pendant un passage automatique ou `xgrowth fetch` enregistre ce qui a été lu. Pendant un relevé demandé par
   le bouton, ou si le studio s'arrête brutalement, ce qui a été lu est perdu : ses sources sont relues après le
   redémarrage, sans doublon.
+- **Relevé de veille interrompu** : les sources qui n'ont pas été lues restent à relever au passage suivant, au lieu
+  d'attendre tout leur intervalle, et le journal n'annonce plus d'erreur de X pour elles. Une vraie erreur de X, délai
+  dépassé compris, est toujours notée.
+- **Tri par l'IA** : quand le nombre de vues d'un contenu est inconnu, il n'est plus envoyé à l'IA, qui lisait 0. Un vrai
+  0 est toujours envoyé.
 - **Un seul relevé de veille à la fois** : un passage automatique saute la veille si un relevé est déjà en cours, au lieu
   de relire les mêmes sources sur X. Un relevé demandé par le bouton attend la fin de celui en cours.
 - **Vues d'un contenu de veille** : le studio retient si X a donné un nombre de vues (`viewsKnown`). Sans lui, 0 veut dire

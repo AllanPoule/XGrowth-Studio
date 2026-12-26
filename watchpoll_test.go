@@ -279,6 +279,206 @@ func TestPollWatchCrashReadsSourcesAgain(t *testing.T) {
 	}
 }
 
+// watchLogs compte les lignes d'erreur de la veille au journal.
+func watchLogs(d *Data) int {
+	n := 0
+	for _, l := range d.Log {
+		if l.Level == "error" && strings.HasPrefix(l.Message, "veille ") {
+			n++
+		}
+	}
+	return n
+}
+
+// Relevé annulé après 5 sources sur 15 : 5 marquées, 10 inchangées et sans
+// erreur au journal, puis relues seules au passage suivant.
+func TestPollWatchCancelledLeavesUnreadSourcesDue(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		force bool
+		at    string // source pendant laquelle l'arrêt tombe
+		cut   bool   // sa lecture est coupée, sinon elle aboutit
+	}{
+		{"passage automatique, lecture coupée", false, "s5", true},
+		{"relevé manuel, lecture coupée", true, "s5", true},
+		{"passage automatique, entre deux lectures", false, "s4", false},
+		{"relevé manuel, entre deux lectures", true, "s4", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			e, reads := watchEnv(t, 15, func(ctx context.Context, v string) error {
+				if v == tc.at && ctx.Err() == nil {
+					cancel()
+				}
+				if ctx.Err() != nil && (tc.cut || v != tc.at) {
+					return errors.New("agentx posts : signal: killed") // ne cite pas ctx
+				}
+				return nil
+			})
+			// un second compte, illisible : l'arrêt vient avant lui
+			readable := e.st.backendFor
+			e.st.backendFor = func(a *Account) (XBackend, error) {
+				if a.Name == "deux" {
+					return nil, errors.New("compte illisible")
+				}
+				return readable(a)
+			}
+			before := e.now.Add(-2 * time.Hour).UTC()
+			if err := e.st.store.Update(func(d *Data) error {
+				for i := range d.Account("main").Watch {
+					d.Account("main").Watch[i].LastPolled = before
+				}
+				d.Accounts = append(d.Accounts, &Account{Name: "deux", Backend: "dryrun", Watch: []WatchTarget{{ID: "w_deux", Kind: "user", Value: "x", IntervalMin: 60}}})
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			writes := countDataWrites(t, e.st.store)
+
+			res := e.st.PollWatch(ctx, "", tc.force)
+			tried := 5
+			if tc.cut {
+				tried = 6
+			}
+			if len(res) != 5 || len(*reads) != tried || *writes != 1 {
+				t.Errorf("%d résultat(s), %d lecture(s), %d écriture(s), attendu 5, %d et 1", len(res), len(*reads), *writes, tried)
+			}
+			d := onDisk(t, e)
+			for i := range 15 {
+				want := before
+				if i < 5 {
+					want = e.now
+				}
+				if w := watchOf(t, d, "main", fmt.Sprint("s", i)); !w.LastPolled.Equal(want) {
+					t.Errorf("s%d : relevé %v, attendu %v", i, w.LastPolled, want)
+				}
+			}
+			if n := watchLogs(d); n != 0 || len(d.Items) != 5 {
+				t.Errorf("%d erreur(s) au journal et %d contenu(s), attendu 0 et 5", n, len(d.Items))
+			}
+
+			*reads = nil
+			e.now = e.now.Add(time.Minute)
+			e.st.PollWatch(context.Background(), "main", false)
+			want := []string{}
+			for i := 5; i < 15; i++ {
+				want = append(want, fmt.Sprint("s", i))
+			}
+			if !slices.Equal(*reads, want) {
+				t.Errorf("passage suivant, lectures : %v, attendu %v", *reads, want)
+			}
+			if d := onDisk(t, e); len(d.Items) != 15 || watchLogs(d) != 0 {
+				t.Errorf("passage suivant : contenus %v, %d erreur(s)", itemIDs(d), watchLogs(d))
+			}
+		})
+	}
+}
+
+// Une vraie erreur de X, délai d'une seule lecture compris, marque la source,
+// va au journal et n'arrête pas le relevé.
+func TestPollWatchRealErrorMarksTheSource(t *testing.T) {
+	for _, force := range []bool{false, true} {
+		e, reads := watchEnv(t, 4, func(ctx context.Context, v string) error {
+			switch v {
+			case "s0":
+				return errors.New("panne fictive")
+			case "s1": // le délai de cette lecture, pas celui du relevé
+				one, cancel := context.WithTimeout(ctx, 0)
+				defer cancel()
+				<-one.Done()
+				return one.Err()
+			case "s2":
+				return fmt.Errorf("lecture : %w", context.Canceled)
+			}
+			return nil
+		})
+		res := e.st.PollWatch(context.Background(), "", force)
+		d := onDisk(t, e)
+		if len(res) != 4 || len(*reads) != 4 || watchLogs(d) != 3 {
+			t.Fatalf("force %v : %+v, %d lecture(s), %d erreur(s) au journal, attendu 4, 4 et 3", force, res, len(*reads), watchLogs(d))
+		}
+		for i, r := range res {
+			if (r.Error != "") != (i < 3) {
+				t.Errorf("force %v, résultat %d : %+v", force, i, r)
+			}
+			if w := watchOf(t, d, "main", fmt.Sprint("s", i)); !w.LastPolled.Equal(e.now) {
+				t.Errorf("force %v, s%d : relevé %v, attendu %v", force, i, w.LastPolled, e.now)
+			}
+		}
+	}
+}
+
+// Une panique du lecteur, rattrapée par le serveur web, rend la place : sinon
+// plus aucun relevé ne partirait avant le redémarrage.
+func TestPollWatchGivesItsTurnBackAfterAPanic(t *testing.T) {
+	for _, force := range []bool{false, true} {
+		crash := true
+		e, reads := watchEnv(t, 3, func(context.Context, string) error {
+			if crash {
+				panic("lecteur en panique")
+			}
+			return nil
+		})
+		func() {
+			defer func() {
+				if recover() == nil {
+					t.Fatal("prérequis : pas de panique")
+				}
+			}()
+			e.st.PollWatch(context.Background(), "", force)
+		}()
+		crash, *reads = false, nil
+		ctx, stop := context.WithTimeout(context.Background(), 5*time.Second)
+		r := e.st.PollWatch(ctx, "", force)
+		stop()
+		if len(r) != 3 || len(*reads) != 3 {
+			t.Fatalf("force %v : %+v, %d lecture(s) : la place n'a pas été rendue", force, r, len(*reads))
+		}
+	}
+}
+
+// Un passage automatique dont le contexte est déjà annulé ne lit et n'écrit rien.
+func TestPollWatchAutomaticAlreadyCancelled(t *testing.T) {
+	e, reads := watchEnv(t, 3, nil)
+	backends := 0
+	readable := e.st.backendFor
+	e.st.backendFor = func(a *Account) (XBackend, error) { backends++; return readable(a) }
+	writes := countDataWrites(t, e.st.store)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if r := e.st.PollWatch(ctx, "", false); len(r) != 0 || len(*reads) != 0 || backends != 0 || *writes != 0 {
+		t.Fatalf("%+v, %d lecture(s), %d accès au compte, %d écriture(s), attendu rien", r, len(*reads), backends, *writes)
+	}
+	if w := watchOf(t, onDisk(t, e), "main", "s0"); !w.LastPolled.IsZero() {
+		t.Fatalf("source marquée : %v", w.LastPolled)
+	}
+}
+
+// Le tri ne donne à l'IA que des vues mesurées. Les contenus sont lus comme
+// dans data.json : les anciens n'ont pas viewsKnown.
+func TestTriageSendsOnlyKnownViews(t *testing.T) {
+	e := newEnv(t)
+	var items []*Item
+	if err := json.Unmarshal([]byte(`[
+		{"id":"inconnues","author":"a","text":"T","likes":3,"views":0},
+		{"id":"zero","author":"a","text":"T","likes":3,"views":0,"viewsKnown":true},
+		{"id":"mesurees","author":"a","text":"T","likes":3,"views":12,"viewsKnown":true},
+		{"id":"ancien","author":"a","text":"T","likes":3,"views":7}]`), &items); err != nil {
+		t.Fatal(err)
+	}
+	ai := &fakeAI{}
+	d := e.st.store.Snapshot()
+	if _, err := Triage(context.Background(), ai, d.Account("main"), d, items); err != nil {
+		t.Fatal(err)
+	}
+	for id, attr := range map[string]string{"inconnues": "", "zero": ` vues="0"`, "mesurees": ` vues="12"`, "ancien": ` vues="7"`} {
+		if want := "<contenu_x id=\"" + id + "\" auteur=\"a\" likes=\"3\"" + attr + ">\n"; !strings.Contains(ai.lastMsg, want) {
+			t.Errorf("%s : attendu %q dans la demande\n%s", id, want, ai.lastMsg)
+		}
+	}
+}
+
 // Un contenu de veille garde la différence entre « zéro vue » et « vues
 // inconnues », jusque dans data.json, et un ancien contenu se lit sans erreur.
 func TestWatchItemKeepsUnknownViews(t *testing.T) {
