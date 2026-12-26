@@ -690,3 +690,56 @@ func TestAPIRejectsInvalidAIModelNames(t *testing.T) {
 		t.Fatalf("le binaire gemini aurait dû être appelé avec models/gemini-2.5-pro, reçu : %q err=%v", string(args), err)
 	}
 }
+
+// Seule une déconnexion acceptée demande au navigateur de vider son cache.
+func TestClearSiteDataOnLogoutOnly(t *testing.T) {
+	srv, store := testServer(t)
+	code, err := EnsureSetupCode(store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Update(func(d *Data) error {
+		d.Accounts = append(d.Accounts, &Account{Name: "main", Handle: "@moi", Backend: "dryrun", Timezone: "UTC"})
+		d.Posts = append(d.Posts, &Post{ID: "p_1", Account: "main", Kind: "post", Text: "x", Status: StatusDraft})
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	c := &http.Client{Jar: &cookieJar{}}
+	const pw = `"password":"motdepasse-solide"`
+	for _, r := range []struct {
+		method, path, body string
+		noCSRF             bool
+		status             int
+		want               string
+	}{
+		{"GET", "/", "", false, 200, ""},
+		{"GET", "/app.js", "", false, 200, ""},
+		{"GET", "/api/state", "", false, 401, ""},
+		{"POST", "/api/auth/setup", `{"code":"` + code + `",` + pw + `}`, false, 200, ""},
+		{"GET", "/api/state", "", false, 200, ""},
+		{"POST", "/api/posts/p_1/media-file", string(jpgBytes(t)), false, 200, ""},
+		{"GET", "/api/posts/p_1/media-file", "", false, 200, ""},
+		{"POST", "/api/auth/logout", "", true, 403, ""},
+		{"POST", "/api/auth/logout", "{}", false, 200, `"cache"`},
+		{"GET", "/api/posts/p_1/media-file", "", false, 401, ""},
+		{"POST", "/api/auth/login", `{"password":"faux"}`, false, 400, ""},
+		{"POST", "/api/auth/login", `{` + pw + `}`, false, 200, ""},
+	} {
+		req, err := http.NewRequest(r.method, srv.URL+r.path, strings.NewReader(r.body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !r.noCSRF {
+			req.Header.Set("X-XGrowth", "1")
+		}
+		res, err := c.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		if got := res.Header.Get("Clear-Site-Data"); res.StatusCode != r.status || got != r.want {
+			t.Errorf("%s %s : statut %d, Clear-Site-Data %q, attendu %d et %q", r.method, r.path, res.StatusCode, got, r.status, r.want)
+		}
+	}
+}
