@@ -17,6 +17,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -315,8 +316,12 @@ func buildHandler(st *Studio, opt ServeOptions) http.Handler {
 		w.Header().Set("Content-Type", map[string]string{".jpg": "image/jpeg", ".png": "image/png", ".gif": "image/gif"}[ext])
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Content-Security-Policy", "default-src 'none'; sandbox")
+		// Le nom de la copie change avec l'image : il l'identifie. Le navigateur
+		// garde l'image mais la redemande à chaque fois (no-cache) : 304 si elle
+		// n'a pas changé, 401 après la déconnexion.
 		w.Header().Set("Cache-Control", "private, no-cache")
-		_, _ = io.Copy(w, f)
+		w.Header().Set("ETag", `"`+filepath.Base(path)+`"`)
+		http.ServeContent(w, r, "", time.Time{}, f)
 	})
 	// ---- LinkedIn : méthode (aides sur demande, aucune n'écrit seule) et contrôles
 	post("/api/posts/{id}/tics", func(r *http.Request, b map[string]any) (any, error) {

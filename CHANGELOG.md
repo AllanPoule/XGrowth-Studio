@@ -69,6 +69,8 @@ dernière version.
   l'affichage de l'écran demandent moins de calcul.
 - **Réponses de l'API compressées** : les réponses JSON partent en gzip quand le navigateur l'accepte, comme déjà les
   fichiers du studio. Elles restent en `no-store` : rien n'est gardé dans le navigateur.
+- **Images non renvoyées** : une image déjà affichée est revérifiée auprès du studio, qui répond « inchangée » sans la
+  renvoyer. L'accès est contrôlé à chaque fois : après la déconnexion, la demande est refusée.
 - **Panne d'écriture** : chaque passage du planificateur commence par un essai d'écriture ; tant qu'il échoue, ni
   publication ni appel IA, et un post programmé reste programmé puis part une seule fois au retour du disque. La
   réservation d'un envoi n'est gardée que si elle est écrite, ce qui n'a pas pu être enregistré est réécrit sans
