@@ -145,10 +145,11 @@ func NewAI(s Settings) AI {
 
 // ---------------------------------------------------------------- exécution commune
 
-const cliTimeout = 5 * time.Minute
+var cliTimeout = 5 * time.Minute // remplacé par les tests
 
 // runCLI lance une CLI d'IA avec exactement l'environnement `env` (voir buildCLIEnv : liste blanche) et dans un
-// répertoire de travail vide et temporaire, supprimé ensuite.
+// répertoire de travail vide et temporaire, supprimé ensuite. Délai dépassé ou demande annulée, elle rend un ownError
+// et ce que la CLI a écrit : une réponse complète s'y trouve parfois, déjà payée.
 func runCLI(ctx context.Context, bin string, args []string, stdin string, env []string) ([]byte, []byte, error) {
 	path := lookPath(bin)
 	if path == "" {
@@ -159,6 +160,8 @@ func runCLI(ctx context.Context, bin string, args []string, stdin string, env []
 		return nil, nil, err
 	}
 	defer os.RemoveAll(dir)
+	ctx, unlink := cliContext(ctx)
+	defer unlink()
 	caller := ctx
 	ctx, cancel := context.WithTimeout(ctx, cliTimeout)
 	defer cancel()
@@ -168,16 +171,21 @@ func runCLI(ctx context.Context, bin string, args []string, stdin string, env []
 	cmd.Stdin = strings.NewReader(stdin)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	err = cmd.Run()
+	err = runGroup(cmd)
+	// CLI sortie sans erreur : sa réponse compte, même si un sous-processus gardait
+	// la sortie ouverte ou si le délai est tombé entre-temps
+	if cmd.ProcessState != nil && cmd.ProcessState.Success() {
+		return stdout.Bytes(), stderr.Bytes(), nil
+	}
 	if ctx.Err() == context.DeadlineExceeded {
 		msg := fmt.Sprintf("%s n'a pas répondu en %s", bin, cliTimeout)
 		if caller.Err() != nil { // délai de l'appelant, plus court que le nôtre
 			msg = bin + " n'a pas répondu à temps"
 		}
-		return nil, nil, ownError{reworded{msg, context.DeadlineExceeded}}
+		return stdout.Bytes(), stderr.Bytes(), ownError{reworded{msg, context.DeadlineExceeded}}
 	}
 	if err != nil && ctx.Err() == context.Canceled {
-		return nil, nil, ownError{reworded{"la demande à " + bin + " a été interrompue", context.Canceled}}
+		return stdout.Bytes(), stderr.Bytes(), ownError{reworded{"la demande à " + bin + " a été interrompue", context.Canceled}}
 	}
 	return stdout.Bytes(), stderr.Bytes(), err
 }
@@ -223,9 +231,7 @@ func (c *claudeCodeAI) JSON(ctx context.Context, system, user string, schema map
 	stdout, stderr, err := runCLI(ctx, "claude", claudeArgs(system, c.model, schema), user,
 		buildCLIEnv(os.Environ(), "claude-code", nil))
 	var own ownError
-	if errors.As(err, &own) {
-		return own
-	}
+	stopped := errors.As(err, &own) // stdout peut quand même porter une réponse complète
 	var res struct {
 		IsError          bool            `json:"is_error"`
 		Subtype          string          `json:"subtype"`
@@ -233,7 +239,11 @@ func (c *claudeCodeAI) JSON(ctx context.Context, system, user string, schema map
 		StructuredOutput json.RawMessage `json:"structured_output"`
 		APIErrorStatus   json.RawMessage `json:"api_error_status"` // facultatif
 	}
-	if jerr := json.Unmarshal(bytes.TrimSpace(stdout), &res); jerr != nil {
+	jerr := json.Unmarshal(bytes.TrimSpace(stdout), &res)
+	if stopped && (jerr != nil || !res.IsError && res.Result == "" && len(res.StructuredOutput) == 0) {
+		return own
+	}
+	if jerr != nil {
 		if err != nil {
 			return fmt.Errorf("Claude Code : %v %s", err, lastLines(stderr, 3))
 		}
@@ -245,7 +255,7 @@ func (c *claudeCodeAI) JSON(ctx context.Context, system, user string, schema map
 		return aiFailure{fmt.Errorf("Claude Code : %s", firstNonEmpty(res.Result, res.Subtype, lastLines(stderr, 3))), aiAdvice(status, "", "")}
 	}
 	// CLI en échec sans is_error : on ne sait pas si l'IA a répondu.
-	if err != nil {
+	if err != nil && !stopped {
 		return aiFailure{fmt.Errorf("Claude Code : %v %s", err, lastLines(stderr, 3)), aiAdvice(status, "", "")}
 	}
 	if len(res.StructuredOutput) > 0 && string(res.StructuredOutput) != "null" {
@@ -362,9 +372,7 @@ func (g *geminiAI) JSON(ctx context.Context, system, user string, schema map[str
 	env := buildCLIEnv(os.Environ(), "gemini", map[string]string{"GEMINI_CLI_HOME": tmp, "HOME": tmp})
 	stdout, stderr, err := runCLI(ctx, "gemini", geminiArgs(g.model, policy), prompt, env)
 	var own ownError
-	if errors.As(err, &own) {
-		return own
-	}
+	stopped := errors.As(err, &own) // comme pour Claude Code
 	var res struct {
 		Response string `json:"response"`
 		Error    *struct {
@@ -372,6 +380,9 @@ func (g *geminiAI) JSON(ctx context.Context, system, user string, schema map[str
 		} `json:"error"`
 	}
 	if jerr := json.Unmarshal([]byte(extractJSON(string(stdout))), &res); jerr != nil || (res.Response == "" && res.Error == nil) {
+		if stopped {
+			return own
+		}
 		if err != nil {
 			return fmt.Errorf("Gemini CLI : %v %s", err, lastLines(stderr, 3))
 		}

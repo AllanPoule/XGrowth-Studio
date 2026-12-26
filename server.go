@@ -40,7 +40,8 @@ func serve(ctx context.Context, st *Studio, opt ServeOptions) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	opt.requests = newRequestLog(ctx, st.now)
-	srv := &http.Server{Addr: opt.Addr, Handler: buildHandler(st, opt), ReadHeaderTimeout: 10 * time.Second}
+	clis := &cliRequests{ctx: ctx}
+	srv := &http.Server{Addr: opt.Addr, Handler: clis.handler(buildHandler(st, opt)), ReadHeaderTimeout: 10 * time.Second}
 	ln, err := net.Listen("tcp", opt.Addr)
 	if err != nil {
 		return err
@@ -49,7 +50,8 @@ func serve(ctx context.Context, st *Studio, opt ServeOptions) error {
 	go func() { <-ctx.Done(); _ = srv.Close() }()
 	err = srv.Serve(ln)
 	cancel()
-	if !opt.requests.stop(requestStopWait) {
+	limit := time.Now().Add(requestStopWait)
+	if kept, cli := opt.requests.stop(requestStopWait), clis.wait(time.Until(limit)); !kept || !cli {
 		fmt.Fprintln(os.Stderr, "xgrowth : une demande n'a pas fini à temps, arrêt forcé")
 	}
 	if err != nil && !errors.Is(err, http.ErrServerClosed) {

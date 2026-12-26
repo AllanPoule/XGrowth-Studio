@@ -229,7 +229,13 @@ func main() {
 	}
 	st := NewStudio(store)
 	configureChangelogDir(st, a)
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	signals := []os.Signal{os.Interrupt, syscall.SIGTERM}
+	// une CLI d'IA a son propre groupe : la fermeture du terminal ne l'atteint pas,
+	// c'est au studio de l'arrêter ; sous nohup, le signal reste ignoré
+	if !signal.Ignored(syscall.SIGHUP) {
+		signals = append(signals, syscall.SIGHUP)
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), signals...)
 	defer stop()
 
 	switch cmd {
