@@ -55,7 +55,7 @@ func buildHandler(st *Studio, opt ServeOptions) http.Handler {
 
 	static, _ := fs.Sub(webFS, "web")
 	files := http.FileServerFS(static)
-	mux.Handle("GET /", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/" || !strings.Contains(r.URL.Path, ".") {
 			b, _ := fs.ReadFile(static, "index.html")
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -65,7 +65,7 @@ func buildHandler(st *Studio, opt ServeOptions) http.Handler {
 		}
 		w.Header().Set("Cache-Control", "no-cache")
 		files.ServeHTTP(w, r)
-	}))
+	})
 
 	decode := func(w http.ResponseWriter, r *http.Request) (map[string]any, bool) {
 		if r.Header.Get("X-XGrowth") != "1" {
@@ -114,6 +114,7 @@ func buildHandler(st *Studio, opt ServeOptions) http.Handler {
 		replyConditional(w, r, map[string]any{
 			"accounts": orEmpty(d.Accounts), "posts": orEmpty(d.Posts), "items": orEmpty(items), "settings": d.Settings,
 			"learnings": orEmpty(d.Learnings), "rules": orEmpty(sortedRules(d.RuleProposals)), "rulesReview": ComputeRulesReview(d, st.now()), "typeMix": mix, "perf": perf, "ideas": orEmpty(d.Ideas),
+			"aiStopped":          d.aiStopped(st.sourceStatesSnapshot(), st.now()),
 			"feedbackCategories": FeedbackCategories, "mediaLimits": mediaLimitsByAccount(d),
 			"campaigns": orEmpty(d.Campaigns), "candidates": orEmpty(sortedCandidates(d.Candidates, 300)), "campaignStats": campaignStats(d, time.Now()),
 			"commentsDefault": DefaultCommentsPrompt,
@@ -324,10 +325,14 @@ func buildHandler(st *Studio, opt ServeOptions) http.Handler {
 		w.Header().Set("ETag", `"`+name+`"`)
 		if r.URL.Query().Get("v") == name {
 			w.Header().Set("Cache-Control", "private, max-age=31536000, immutable")
+			http.ServeContent(w, r, name, info.ModTime(), f)
 		} else {
+			// Le nom de la copie change avec l'image : il l'identifie. Le navigateur
+			// garde l'image mais la redemande à chaque fois (no-cache) : 304 si elle
+			// n'a pas changé, 401 après la déconnexion.
 			w.Header().Set("Cache-Control", "private, no-cache")
+			http.ServeContent(w, r, "", time.Time{}, f)
 		}
-		http.ServeContent(w, r, name, info.ModTime(), f)
 	})
 	// ---- LinkedIn : méthode (aides sur demande, aucune n'écrit seule) et contrôles
 	post("/api/posts/{id}/tics", func(r *http.Request, b map[string]any) (any, error) {
@@ -426,7 +431,7 @@ func buildHandler(st *Studio, opt ServeOptions) http.Handler {
 		})
 	})
 	post("/api/fetch", func(r *http.Request, b map[string]any) (any, error) {
-		return st.PollWatch(r.Context(), s(b, "account"), true), nil
+		return orEmpty(st.PollWatch(r.Context(), s(b, "account"), true)), nil
 	})
 	post("/api/bookmarks", func(r *http.Request, b map[string]any) (any, error) {
 		return st.ImportBookmarks(r.Context(), s(b, "account"), n(b, "n", 20))
@@ -459,8 +464,8 @@ func buildHandler(st *Studio, opt ServeOptions) http.Handler {
 		return st.PublishDue(r.Context()), nil
 	})
 	post("/api/metrics", func(r *http.Request, b map[string]any) (any, error) {
-		n, err := st.RefreshMetrics(r.Context(), 0)
-		return map[string]any{"updated": n}, err
+		n, missing, err := st.RefreshMetrics(r.Context(), 0)
+		return map[string]any{"updated": n, "notFound": missing}, err
 	})
 
 	// ---- comptes et réglages
@@ -632,7 +637,7 @@ func buildHandler(st *Studio, opt ServeOptions) http.Handler {
 		})
 	})
 
-	return securityHeaders(hostGuard(opt.Hosts, gate.wrap(gzipMiddleware(mux))))
+	return securityHeaders(hostGuard(opt.Hosts, gate.wrap(gzipGET(mux))))
 }
 
 // securityHeaders applique les en-têtes de sécurité de base à toutes les
@@ -769,12 +774,9 @@ func mediaLimitsByAccount(d *Data) map[string]MediaLimits {
 	return out
 }
 
-var gzipWriterPool = sync.Pool{
-	New: func() any {
-		w, _ := gzip.NewWriterLevel(io.Discard, gzip.DefaultCompression)
-		return w
-	},
-}
+// gzipWriters garde les compresseurs d'une réponse à l'autre : chacun tient près
+// de 1 Mo de tables, inutiles à refaire à chaque demande.
+var gzipWriters = sync.Pool{New: func() any { return gzip.NewWriter(io.Discard) }}
 
 func addVaryAcceptEncoding(h http.Header) {
 	for _, v := range h.Values("Vary") {
@@ -787,21 +789,22 @@ func addVaryAcceptEncoding(h http.Header) {
 	h.Add("Vary", "Accept-Encoding")
 }
 
-// gzipMiddleware compresse en gzip les réponses HTTP compressibles (JSON, JS,
-// CSS, SVG, HTML) quand le client l'accepte, en réutilisant les *gzip.Writer
-// via sync.Pool. Sont laissés intacts : les requêtes non-GET (dont HEAD), les
-// requêtes Range, les réponses non-200, les types non compressibles (images) et
-// toute réponse déjà encodée.
-func gzipMiddleware(next http.Handler) http.Handler {
+// gzipGET compresse en gzip les réponses JSON de l'API et les fichiers du studio
+// (JS, CSS, SVG, HTML) quand le client l'accepte. Sont laissés intacts : tout ce
+// qui n'est pas un GET, les requêtes Range, les réponses qui ne sont pas des 200,
+// les images et toute réponse déjà encodée. HEAD annonce le même Vary que GET.
+func gzipGET(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet {
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
 			next.ServeHTTP(w, r)
 			return
 		}
-		gw := &gzipWriter{
-			ResponseWriter: w,
-			canGzip:        r.Header.Get("Range") == "" && acceptsGzip(r.Header.Get("Accept-Encoding")),
+		addVaryAcceptEncoding(w.Header())
+		if r.Method != http.MethodGet || r.Header.Get("Range") != "" || !acceptsGzip(r.Header.Get("Accept-Encoding")) {
+			next.ServeHTTP(w, r)
+			return
 		}
+		gw := &gzipWriter{ResponseWriter: w}
 		defer gw.close()
 		next.ServeHTTP(gw, r)
 	})
@@ -838,7 +841,6 @@ func compressibleType(ct string) bool {
 type gzipWriter struct {
 	http.ResponseWriter
 	zw      *gzip.Writer
-	canGzip bool
 	decided bool
 }
 
@@ -846,15 +848,11 @@ func (g *gzipWriter) WriteHeader(code int) {
 	if !g.decided {
 		g.decided = true
 		h := g.Header()
-		if compressibleType(h.Get("Content-Type")) {
-			addVaryAcceptEncoding(h)
-			if g.canGzip && code == http.StatusOK && h.Get("Content-Encoding") == "" {
-				h.Set("Content-Encoding", "gzip")
-				h.Del("Content-Length")
-				zw := gzipWriterPool.Get().(*gzip.Writer)
-				zw.Reset(g.ResponseWriter)
-				g.zw = zw
-			}
+		if code == http.StatusOK && h.Get("Content-Encoding") == "" && compressibleType(h.Get("Content-Type")) {
+			h.Set("Content-Encoding", "gzip")
+			h.Del("Content-Length")
+			g.zw = gzipWriters.Get().(*gzip.Writer)
+			g.zw.Reset(g.ResponseWriter)
 		}
 	}
 	g.ResponseWriter.WriteHeader(code)
@@ -892,8 +890,8 @@ func (g *gzipWriter) Unwrap() http.ResponseWriter { return g.ResponseWriter }
 func (g *gzipWriter) close() {
 	if g.zw != nil {
 		_ = g.zw.Close()
-		g.zw.Reset(io.Discard)
-		gzipWriterPool.Put(g.zw)
+		g.zw.Reset(io.Discard) // ne retient ni la réponse ni une erreur d'envoi
+		gzipWriters.Put(g.zw)
 		g.zw = nil
 	}
 }

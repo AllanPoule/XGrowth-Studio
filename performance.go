@@ -431,8 +431,7 @@ func perfRequest(d *Data, a *Account, dg PerfDigest) string {
 // tous) et demande à l'IA des règles d'écriture appuyées sur ses signaux.
 // Sans données suffisantes, ou au plafond de règles, aucun appel IA. Les
 // propositions sont validées par le code ; les règles retenues restent
-// toujours « proposées », même avec RulesAutoAccept (décision 2 d'Allan) :
-// seul DecideRule les accepte.
+// toujours « proposées » (décision 2 d'Allan) : seul DecideRule les accepte.
 //
 // Une erreur de l'IA pour un compte n'arrête pas l'analyse des autres : le
 // compte en échec la porte dans son résultat (Error) et les propositions déjà
@@ -463,6 +462,8 @@ func (s *Studio) AnalyzePerformance(ctx context.Context, account string) (*PerfR
 // (perfAccountDue) sont analysés, et si elle échoue entièrement, la ligne de
 // journal qui dit quand aura lieu le nouvel essai est ajoutée dans la même
 // écriture que le reste, car une analyse ne fait qu'un store.Update (§4.3.1).
+// L'analyse automatique écrit en plus une réservation avant chaque appel IA
+// (reserveAI), retirée par cet Update ; l'analyse manuelle n'en a pas besoin.
 func (s *Studio) analyzePerformance(ctx context.Context, account string, auto bool) (*PerfResult, error) {
 	// sans ce verrou, deux analyses partent du même instantané : deux appels
 	// IA par compte et deux séries de propositions (audits A6 et B3).
@@ -498,6 +499,9 @@ func (s *Studio) analyzePerformance(ctx context.Context, account string, auto bo
 	// échec de l'appel IA ; un compte interrompu n'est dans aucune des deux
 	var passed, aiFailed []string
 	interrupted := false
+	var asked []string    // comptes demandés à l'IA : leur réservation est à retirer
+	var notReserved error // réservation refusée par le disque
+accounts:
 	for _, a := range accounts {
 		if isLinkedIn(a) || (auto && !perfAccountDue(d, a.Name, now)) {
 			continue
@@ -522,6 +526,20 @@ func (s *Studio) analyzePerformance(ctx context.Context, account string, auto bo
 			interrupted = true
 		default:
 			p := &pending{res: ar, dg: dg}
+			if auto {
+				// l'essai est écrit avant l'appel : tant que data.json
+				// refuse l'écriture, l'IA n'est pas appelée, même après un
+				// redémarrage. Le compte sort du bilan et reste dû.
+				if _, err := s.reserveAI(aiPerf, a.Name, nil); err != nil {
+					res.Accounts = res.Accounts[:len(res.Accounts)-1]
+					if errors.Is(err, errAINotDue) {
+						continue
+					}
+					notReserved = err
+					break accounts
+				}
+			}
+			asked = append(asked, a.Name)
 			attempted++
 			if err := s.aiFor(a).JSON(ctx, perfSystem, perfRequest(d, a, dg), perfSchema, &p.out); err != nil {
 				ar.Error = perfErrorKind(err)
@@ -548,11 +566,19 @@ func (s *Studio) analyzePerformance(ctx context.Context, account string, auto bo
 			passed = append(passed, a.Name)
 		}
 	}
+	if notReserved != nil && len(res.Accounts) == 0 {
+		return nil, &perfError{msg: errPerfReserve.Error(), cause: errors.Join(errPerfReserve, notReserved)}
+	}
 	if auto && len(res.Accounts) == 0 {
 		return res, nil // plus aucun compte dû depuis la vérification de Tick
 	}
 	allFailed := failed != nil && len(todo) == 0
 	err = s.store.Update(func(d *Data) error {
+		// l'appel est terminé : la suite dépend de PerfState, et un compte
+		// interrompu reste dû
+		for _, name := range asked {
+			delete(d.AITries, aiQueueKey(aiPerf, name))
+		}
 		for _, p := range todo {
 			// textes déjà connus, de tout statut, parmi les règles que l'IA
 			// voit pour ce compte (existingRulesBlock) : règles communes,
@@ -711,6 +737,10 @@ func (e *perfError) Unwrap() error { return e.cause }
 // en mémoire et sera enregistrée à la prochaine écriture réussie.
 var errPerfSave = errors.New("analyse des performances : enregistrement différé (l'analyse est gardée et sera enregistrée à la prochaine écriture réussie)")
 
+// errPerfReserve signale que l'essai automatique n'a pas pu être écrit avant
+// l'appel : l'IA n'a pas été appelée, rien n'a changé.
+var errPerfReserve = errors.New("analyse des performances : essai non enregistré, l'IA n'a pas été appelée")
+
 // errPerfBusy : une analyse des performances tourne déjà sur ce data.json,
 // dans ce processus ou dans un autre.
 var errPerfBusy = errors.New("analyse des performances déjà en cours : réessayez quand elle sera terminée")
@@ -802,6 +832,9 @@ func perfAccountDue(d *Data, account string, now time.Time) bool {
 	}
 	if !d.Settings.AutoPerfAnalysis || now.Before(d.Settings.PerfState[perfKey(account)].NextAt) {
 		return false
+	}
+	if d.aiQueueWaiting(aiPerf, account, now) {
+		return false // appel réservé puis coupé par un arrêt brutal
 	}
 	last := perfLastAt(d.Settings, account)
 	if last != nil && now.Sub(*last) < perfAutoEvery {

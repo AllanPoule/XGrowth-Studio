@@ -5,6 +5,8 @@ import (
 	"compress/gzip"
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -12,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -471,6 +474,146 @@ func TestStaticGzip(t *testing.T) {
 	}
 	if len(raw) >= len(body) {
 		t.Fatalf("/api/state : gzip n'est pas plus petit (%d >= %d)", len(raw), len(body))
+	}
+}
+
+// gunzip lit une réponse compressée.
+func gunzip(t *testing.T, b []byte) []byte {
+	t.Helper()
+	zr, err := gzip.NewReader(bytes.NewReader(b))
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := io.ReadAll(zr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+func readBody(t *testing.T, r *http.Response) []byte {
+	t.Helper()
+	defer r.Body.Close()
+	b, err := io.ReadAll(r.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+// Les réponses JSON sont compressées sans rien changer d'autre : même contenu,
+// politique de cache adaptée (ETag faible + private, no-cache sur /api/state et
+// /api/stats ; no-store sur erreurs et POST), en-têtes de sécurité et Vary présents.
+func TestAPIGzip(t *testing.T) {
+	e := newEnv(t)
+	addPublished(t, e, "10", 48*time.Hour, nil, nil)
+	srv := httptest.NewServer(buildHandler(e.st, ServeOptions{NoAuth: true}))
+	defer srv.Close()
+	check := func(what string, r *http.Response, status int, encoding, vary string, conditional bool) {
+		t.Helper()
+		h := r.Header
+		if r.StatusCode != status || h.Get("Content-Encoding") != encoding || strings.Join(h.Values("Vary"), "|") != vary {
+			t.Errorf("%s : %d, Content-Encoding %q, Vary %q", what, r.StatusCode, h.Get("Content-Encoding"), h.Values("Vary"))
+		}
+		if conditional {
+			if h.Get("Cache-Control") != "private, no-cache" || !strings.HasPrefix(h.Get("ETag"), `W/"`) || h.Get("Last-Modified") != "" {
+				t.Errorf("%s : cache conditionnel attendu : %v", what, h)
+			}
+		} else if h.Get("Cache-Control") != "no-store" || h.Get("ETag") != "" || h.Get("Last-Modified") != "" {
+			t.Errorf("%s : gardable par le navigateur : %v", what, h)
+		}
+		if !strings.HasPrefix(h.Get("Content-Security-Policy"), "default-src 'self'") || h.Get("X-Content-Type-Options") != "nosniff" ||
+			h.Get("Referrer-Policy") != "same-origin" || h.Get("Permissions-Policy") == "" {
+			t.Errorf("%s : en-têtes de sécurité : %v", what, h)
+		}
+	}
+	const ae = "Accept-Encoding"
+	for _, path := range []string{"/api/state", "/api/stats"} {
+		r := gzipGet(t, "GET", srv.URL+path, map[string]string{ae: "gzip"})
+		packed := readBody(t, r)
+		check(path+" gzip", r, 200, "gzip", ae, true)
+		body := gunzip(t, packed)
+		if !json.Valid(body) || len(packed) >= len(body) {
+			t.Errorf("%s : JSON valide %v, %d octets compressés pour %d", path, json.Valid(body), len(packed), len(body))
+		}
+		for _, enc := range []string{"", "gzip;q=0, identity"} {
+			r := gzipGet(t, "GET", srv.URL+path, map[string]string{ae: enc})
+			plain := readBody(t, r)
+			check(path+" sans gzip", r, 200, "", ae, true)
+			// l'heure de la réponse change d'un appel à l'autre, pas sa forme
+			if path == "/api/stats" && !bytes.Equal(plain, body) || !json.Valid(plain) {
+				t.Errorf("%s : contenu différent sans compression", path)
+			}
+		}
+		r = gzipGet(t, "HEAD", srv.URL+path, map[string]string{ae: "gzip"})
+		r.Body.Close()
+		check(path+" HEAD", r, 200, "", ae, true)
+	}
+	r := gzipGet(t, "GET", srv.URL+"/api/stats?account=inconnu", map[string]string{ae: "gzip"})
+	if !json.Valid(readBody(t, r)) {
+		t.Error("erreur illisible")
+	}
+	check("erreur", r, 400, "", ae, false)
+	req, _ := http.NewRequest("POST", srv.URL+"/api/watch/seen", nil)
+	req.Header.Set("X-XGrowth", "1")
+	req.Header.Set(ae, "gzip")
+	r, err := http.DefaultTransport.RoundTrip(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !json.Valid(readBody(t, r)) {
+		t.Error("réponse POST illisible")
+	}
+	check("POST", r, 200, "", "", false)
+}
+
+// brokenWriter : un navigateur parti avant la fin de la réponse.
+type brokenWriter struct{ http.ResponseWriter }
+
+func (brokenWriter) Write([]byte) (int, error) { return 0, errors.New("connexion fermée") }
+
+// Un compresseur réutilisé ne mélange pas deux réponses et ne garde rien d'un
+// envoi interrompu.
+func TestGzipWritersAreReusedCleanly(t *testing.T) {
+	h := gzipGET(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		reply(w, strings.Repeat(r.URL.Path, 5000), nil)
+	}))
+	get := func(w http.ResponseWriter, path string) {
+		r := httptest.NewRequest("GET", path, nil)
+		r.Header.Set("Accept-Encoding", "gzip")
+		h.ServeHTTP(w, r)
+	}
+	var wg sync.WaitGroup
+	for i := range 8 {
+		wg.Go(func() {
+			for j := range 20 {
+				path := fmt.Sprintf("/api/%d/%d", i, j)
+				get(brokenWriter{httptest.NewRecorder()}, "/api/interrompu")
+				w := httptest.NewRecorder()
+				get(w, path)
+				zr, err := gzip.NewReader(w.Body)
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				body, err := io.ReadAll(zr)
+				if err != nil || !strings.Contains(string(body), strings.Repeat(path, 5000)) || strings.Contains(string(body), "interrompu") {
+					t.Errorf("%s : réponse mélangée ou incomplète (%v)", path, err)
+				}
+			}
+		})
+	}
+	wg.Wait()
+
+	// des demandes à la suite ne créent pas chacune leur compresseur
+	created, orig := 0, gzipWriters.New
+	defer func() { gzipWriters.New = orig }()
+	gzipWriters.New = func() any { created++; return orig() }
+	for range 50 {
+		get(httptest.NewRecorder(), "/api/suite")
+	}
+	if created >= 50 {
+		t.Errorf("%d compresseurs créés pour 50 réponses", created)
 	}
 }
 

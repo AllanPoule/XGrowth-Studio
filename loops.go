@@ -40,7 +40,13 @@ type guardedAI struct {
 	timeout time.Duration
 }
 
+// JSON est le passage de tous les appels IA du studio : aucune erreur n'en sort
+// avec le texte du fournisseur (aierror.go).
 func (g guardedAI) JSON(ctx context.Context, system, user string, schema map[string]any, out any) error {
+	return safeAIError(g.call(ctx, system, user, schema, out))
+}
+
+func (g guardedAI) call(ctx context.Context, system, user string, schema map[string]any, out any) error {
 	if v, _ := ctx.Value(schedCtxKey{}).(bool); !v {
 		return g.AI.JSON(ctx, system, user, schema, out)
 	}
@@ -74,7 +80,7 @@ func (s *Studio) aiTimeout() time.Duration {
 // LoopStatus : état d'une boucle du planificateur.
 type LoopStatus struct {
 	LastRun *time.Time `json:"lastRun"` // début du dernier passage terminé ou en cours
-	LastEnd *time.Time `json:"lastEnd"` // fin du dernier passage terminé
+	LastEnd *time.Time `json:"lastEnd"` // fin du dernier passage terminé, hors passages arrêtés par la garde d'écriture
 	Running bool       `json:"running"` // un passage est en cours
 	Skipped int        `json:"skipped"` // passages sautés car le précédent tournait encore
 }
@@ -107,15 +113,24 @@ func (s *Studio) beginLoop(name string) bool {
 	return true
 }
 
-func (s *Studio) endLoop(name string) {
+// endLoop note la fin d'un passage. done est faux si la garde d'écriture
+// (diskReady) l'a arrêté avant toute étape : il ne compte pas comme un passage.
+func (s *Studio) endLoop(name string, done bool) {
 	s.loopSt.mu.Lock()
 	defer s.loopSt.mu.Unlock()
 	now := s.now().UTC()
 	if l := s.loopSt.loops[name]; l != nil {
-		l.Running, l.LastEnd = false, &now
+		l.Running = false
+		if done {
+			l.LastEnd = &now
+		}
 	}
 	// copie durable lue par le centre de contrôle (survit au redémarrage)
-	s.recordLoop(name, now)
+	if done {
+		s.recordLoop(name, now)
+	} else {
+		s.recordStoppedLoop(name, now)
+	}
 }
 
 // SchedulerStatus : l'heure du dernier passage de chaque boucle.

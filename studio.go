@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"maps"
 	neturl "net/url"
-	"os"
 	"regexp"
 	"slices"
 	"sort"
@@ -43,6 +42,8 @@ type Studio struct {
 	saveDown atomic.Bool
 	// loopSaveDown : scheduler.json refuse l'écriture (protégé par loopSt.mu)
 	loopSaveDown bool
+	// news : actualités rédigées dont la note reste à écrire (sources.go)
+	news newsOwed
 }
 
 func NewStudio(store *Store) *Studio {
@@ -51,9 +52,7 @@ func NewStudio(store *Store) *Studio {
 		ai:    NewAI,
 		now:   time.Now,
 		liCfg: liConfigFromEnv,
-		logf: func(format string, args ...any) {
-			fmt.Fprintf(os.Stderr, "xgrowth : "+format+"\n", args...)
-		},
+		logf:  stderrLogf,
 	}
 	// le backend LinkedIn lit ses jetons dans le dossier de données de CE studio
 	s.backendFor = func(a *Account) (XBackend, error) {
@@ -464,7 +463,7 @@ func (s *Studio) DraftReply(ctx context.Context, account, ref string, quote bool
 	}
 	t, err := be.Tweet(ctx, id)
 	if err != nil {
-		return nil, err
+		return nil, ownError{reworded{xReadError(err), err}}
 	}
 	if t.Text == "" {
 		return nil, fmt.Errorf("impossible de lire le post %s", id)
@@ -1235,7 +1234,7 @@ func (s *Studio) PollWatch(ctx context.Context, account string, force bool) []Fe
 			}
 			r := FetchResult{Account: a.Name, Source: src}
 			if err != nil {
-				r.Error = err.Error()
+				r.Error = xReadError(err)
 			} else {
 				r.Added = s.addItems(a.Name, src, ts, 20)
 			}
@@ -1324,6 +1323,10 @@ type TriageResult struct {
 	Error   string `json:"error,omitempty"`
 }
 
+// maxDraftFails : rédactions en échec d'affilée après un tri au-delà desquelles
+// les contenus restants d'un compte ne sont plus demandés à l'IA.
+const maxDraftFails = 2
+
 // TriagePending fait noter par l'IA les contenus « à trier » qu'elle n'a pas
 // encore vus. L'IA ne fait que suggérer (Suggestion, Score, Reason, Angle) :
 // le contenu reste « à trier » jusqu'à une action de l'utilisateur. Seule
@@ -1358,6 +1361,8 @@ func (s *Studio) TriagePending(ctx context.Context, account string, onlyAuto, dr
 			pending = pending[:max]
 		}
 		r := TriageResult{Account: a.Name}
+		undrafted, draftErr := 0, error(nil) // brouillons restés à faire, et la dernière erreur
+		draftFails := 0                      // échecs de rédaction d'affilée
 		for start, size := 0, 0; start < len(pending); start += size {
 			size = min(20, len(pending)-start)
 			if onlyAuto {
@@ -1393,6 +1398,7 @@ func (s *Studio) TriagePending(ctx context.Context, account string, onlyAuto, dr
 							d.aiUseless(aiTriage, ids...)
 						}
 						d.AddLog("error", "tri IA de @%s, essai %d, %d contenu(s) : échec (%s)", a.Handle, try, len(batch), aiFailureKind(err))
+						d.aiLogStopped(aiTriage, "tri de @"+a.Handle, ids)
 						return nil
 					})
 				}
@@ -1422,21 +1428,32 @@ func (s *Studio) TriagePending(ctx context.Context, account string, onlyAuto, dr
 				d.aiAnswered(aiTriage, a.Name, answered...)
 				if onlyAuto {
 					// contenus oubliés : l'IA a répondu
-					d.aiUseless(aiTriage, slices.Collect(maps.Keys(asked))...)
+					forgotten := slices.Collect(maps.Keys(asked))
+					d.aiUseless(aiTriage, forgotten...)
 					if len(answered) == len(batch) {
 						d.AddLog("info", "tri IA de @%s, essai %d : %d contenu(s) noté(s)", a.Handle, try, len(batch))
 					} else {
 						d.AddLog("warn", "tri IA de @%s, essai %d : réponse incomplète, %d contenu(s) noté(s) sur %d", a.Handle, try, len(answered), len(batch))
 					}
+					d.aiLogStopped(aiTriage, "tri de @"+a.Handle, forgotten)
 				}
 				return nil
 			})
 			r.Kept += len(kept)
 			if draft || a.AutoDraft {
 				for _, id := range kept {
+					// l'IA est tombée après le tri : pas un appel de plus par contenu
+					if draftFails >= maxDraftFails {
+						undrafted++
+						continue
+					}
 					_, err := s.GenerateDrafts(ctx, a.Name, "", id, 1, "")
 					if err == nil {
 						r.Drafted++
+						draftFails = 0
+					} else {
+						undrafted, draftErr = undrafted+1, err
+						draftFails++
 					}
 					if !onlyAuto {
 						continue
@@ -1445,12 +1462,19 @@ func (s *Studio) TriagePending(ctx context.Context, account string, onlyAuto, dr
 						s.aiLog("info", "brouillon IA de @%s rédigé après le tri", a.Handle)
 					} else {
 						s.aiLog("error", "brouillon IA de @%s après le tri : échec (%s)", a.Handle, aiFailureKind(err))
+						if draftFails == maxDraftFails {
+							s.aiLog("warn", "brouillons IA de @%s : rédaction arrêtée après %d échecs d'affilée, les contenus restants sont à rédiger à la main", a.Handle, maxDraftFails)
+						}
 					}
 				}
 			}
 			if len(answered) == 0 {
 				break // rien d'exploitable : la file attend
 			}
+		}
+		if draftErr != nil && !onlyAuto {
+			msg := fmt.Sprintf("%d brouillon(s) non rédigé(s), à faire avec « En faire un post ». %s", undrafted, draftErr)
+			r.Error = strings.TrimPrefix(r.Error+" "+msg, " ")
 		}
 		res = append(res, r)
 	}
@@ -1460,6 +1484,10 @@ func (s *Studio) TriagePending(ctx context.Context, account string, onlyAuto, dr
 // ---------------------------------------------------------------- statistiques
 
 const (
+	// metricsMaxAge : âge d'une mesure à partir duquel le planificateur la relève.
+	metricsMaxAge = 6 * time.Hour
+	// metricsRetryGap : attente du planificateur après une panne de lecture.
+	metricsRetryGap = time.Hour
 	// metricsWindow : au-delà, un post n'est plus relevé… sauf rattrapage.
 	metricsWindow = 14 * 24 * time.Hour
 	// metricsCatchUpMax : tentatives de rattrapage par post (réussies ou non).
@@ -1475,13 +1503,24 @@ func hasLateMetrics(p *Post) bool {
 	return p.Metrics != nil && p.PublishedAt != nil && !p.Metrics.UpdatedAt.Before(p.PublishedAt.Add(perfMinAge))
 }
 
+// metricsRetryDelay : attente du planificateur avant de redemander un post dont
+// la lecture a échoué. Un post introuvable, ou remplacé par un autre dans la
+// réponse, a peu de chances de revenir : délai normal. Le reste est une panne.
+func metricsRetryDelay(err error) time.Duration {
+	if errors.Is(err, errTweetNotFound) || errors.Is(err, errTweetOther) {
+		return metricsMaxAge
+	}
+	return metricsRetryGap
+}
+
 // RefreshMetrics relève les statistiques des posts publiés depuis 14 jours. Un
 // post plus ancien qui n'a jamais reçu de mesure tardive est relevé une
-// dernière fois (rattrapage), au plus metricsCatchUpMax fois.
-func (s *Studio) RefreshMetrics(ctx context.Context, maxAge time.Duration) (int, error) {
+// dernière fois (rattrapage), au plus metricsCatchUpMax fois. Un post
+// introuvable garde sa dernière mesure et est compté à part, sans erreur. Après
+// un échec, le planificateur attend (MetricsRetryAt) ; maxAge à 0 (« Rafraîchir »)
+// redemande tout de suite.
+func (s *Studio) RefreshMetrics(ctx context.Context, maxAge time.Duration) (updated, notFound int, lastErr error) {
 	d := s.store.Snapshot()
-	updated := 0
-	var lastErr error
 	for _, p := range d.Posts {
 		if p.Status != StatusPublished || p.TweetID == "" || strings.HasPrefix(p.TweetID, "dry-") || p.PublishedAt == nil {
 			continue
@@ -1504,6 +1543,9 @@ func (s *Studio) RefreshMetrics(ctx context.Context, maxAge time.Duration) (int,
 		if p.Metrics != nil && s.now().Sub(p.Metrics.UpdatedAt) < maxAge {
 			continue
 		}
+		if maxAge > 0 && s.now().Before(p.MetricsRetryAt) {
+			continue
+		}
 		a := d.Account(p.Account)
 		if a == nil || isLinkedIn(a) {
 			continue // LinkedIn : aucune mesure disponible (« indisponible », jamais 0)
@@ -1512,6 +1554,9 @@ func (s *Studio) RefreshMetrics(ctx context.Context, maxAge time.Duration) (int,
 		if err != nil {
 			lastErr = err
 			continue
+		}
+		if be.Name() == "dryrun" {
+			continue // simulation : aucune mesure réelle, celles d'avant restent
 		}
 		if catchUp {
 			// la tentative est comptée avant l'appel : un échec ne relance pas
@@ -1527,7 +1572,20 @@ func (s *Studio) RefreshMetrics(ctx context.Context, maxAge time.Duration) (int,
 		}
 		t, err := be.Tweet(ctx, p.TweetID)
 		if err != nil {
-			lastErr = err
+			if ctx.Err() == nil { // un arrêt du studio ne dit rien du post
+				id, retryAt := p.ID, s.now().Add(metricsRetryDelay(err)).UTC()
+				_ = s.store.Update(func(d *Data) error {
+					if x := d.Post(id); x != nil {
+						x.MetricsRetryAt = retryAt
+					}
+					return nil
+				})
+			}
+			if errors.Is(err, errTweetNotFound) {
+				notFound++
+			} else {
+				lastErr = err
+			}
 			continue
 		}
 		m := &Metrics{ViewsKnown: t.Metrics.ViewsKnown || t.Metrics.Views > 0, Likes: t.Metrics.Likes, Retweets: t.Metrics.Retweets, Replies: t.Metrics.Replies,
@@ -1540,12 +1598,13 @@ func (s *Studio) RefreshMetrics(ctx context.Context, maxAge time.Duration) (int,
 		_ = s.store.Update(func(d *Data) error {
 			if x := d.Post(id); x != nil {
 				x.Metrics = m
+				x.MetricsRetryAt = time.Time{}
 			}
 			return nil
 		})
 		updated++
 	}
-	return updated, lastErr
+	return updated, notFound, lastErr
 }
 
 // Tick est un passage complet (publication puis traitements IA), pour la
@@ -1584,8 +1643,9 @@ func (s *Studio) TickPublish(ctx context.Context) map[string]any {
 	if !s.beginLoop(schedulerLoopPublish) {
 		return out
 	}
-	defer s.endLoop(schedulerLoopPublish)
-	if !s.diskReady() {
+	ready := s.diskReady()
+	defer s.endLoop(schedulerLoopPublish, ready)
+	if !ready {
 		return out
 	}
 	if r := s.PublishDue(ctx); len(r) > 0 {
@@ -1608,8 +1668,9 @@ func (s *Studio) TickAI(ctx context.Context) map[string]any {
 	if !s.beginLoop(schedulerLoopAI) {
 		return out
 	}
-	defer s.endLoop(schedulerLoopAI)
-	if !s.diskReady() {
+	ready := s.diskReady()
+	defer s.endLoop(schedulerLoopAI, ready)
+	if !ready {
 		return out
 	}
 	ctx = schedulerCtx(ctx)
@@ -1625,7 +1686,7 @@ func (s *Studio) TickAI(ctx context.Context) map[string]any {
 	if r := s.DraftNews(ctx); len(r) > 0 {
 		out["news"] = r
 	}
-	if n, _ := s.RefreshMetrics(ctx, 6*time.Hour); n > 0 {
+	if n, _, _ := s.RefreshMetrics(ctx, metricsMaxAge); n > 0 {
 		out["metrics"] = n
 	}
 	if n, _ := s.RecordFollowers(ctx); n > 0 {
@@ -1647,7 +1708,7 @@ func (s *Studio) TickAI(ctx context.Context) map[string]any {
 		// seuls les comptes dus sont analysés, chacun selon son propre état
 		// (perfAccountDue). En cas d'échec de l'IA, analyzePerformance a déjà
 		// journalisé l'erreur (par catégorie fixe) et le prochain essai dans
-		// son unique écriture.
+		// l'écriture de son résultat.
 		// Si c'est cette écriture qui a échoué, le journal de data.json ne peut
 		// pas le dire : l'échec va au journal du processus, avec un message
 		// fixe qui ne recopie pas l'erreur, et Tick continue : l'analyse est
@@ -1661,6 +1722,8 @@ func (s *Studio) TickAI(ctx context.Context) map[string]any {
 			out["perf"] = r
 		case errors.Is(err, errPerfSave):
 			s.logf("analyse des performances : échec de l'enregistrement dans data.json")
+		case errors.Is(err, errPerfReserve):
+			s.logf("analyse des performances : essai non enregistré, IA non appelée")
 		}
 	}
 	return out

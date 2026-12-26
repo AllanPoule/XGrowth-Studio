@@ -5,15 +5,19 @@ const { holdTimer } = require("./toast.js");
 const test = (n, f) => { f(); console.log("ok  " + n) };
 
 function setup() {
-  const ls = {}, el = { addEventListener: (t, f) => { ls[t] = f } };
+  const ls = {}, removed = [];
+  const el = {
+    addEventListener: (t, f) => { ls[t] = f },
+    removeEventListener: (t, f) => { if (ls[t] === f) { delete ls[t]; removed.push(t) } },
+  };
   let now = 0, id = 0, pending = null, expired = false;
   const timers = {
     set: (f, ms) => { pending = { id: ++id, at: now + ms, f }; return id },
     clear: i => { if (pending && pending.id === i) pending = null },
   };
   const advance = d => { now += d; if (pending && pending.at <= now) { const p = pending; pending = null; p.f() } };
-  holdTimer(el, 1000, () => { expired = true }, timers);
-  return { ls, advance, expired: () => expired };
+  const cancel = holdTimer(el, 1000, () => { expired = true }, timers);
+  return { ls, removed, advance, cancel, expired: () => expired, pending: () => pending };
 }
 
 test("sans interaction, le toast expire", () => {
@@ -29,6 +33,34 @@ test("focus : le toast reste tant qu'il a le focus", () => {
 });
 test("survol puis focus : reste tant que l'un des deux tient", () => {
   const t = setup(); t.ls.mouseenter(); t.ls.focusin(); t.ls.mouseleave(); t.advance(5000); assert.equal(t.expired(), false);
+});
+test("annulation manuelle : cancel() efface immédiatement le minuteur et détache les écouteurs", () => {
+  const t = setup();
+  assert.equal(typeof t.cancel, "function");
+  assert.ok(t.pending() !== null);
+  t.cancel();
+  assert.equal(t.pending(), null);
+  t.advance(60000);
+  assert.equal(t.expired(), false);
+  assert.deepEqual(t.removed.sort(), ["focusin", "focusout", "mouseenter", "mouseleave"]);
+  // Un second appel reste sans effet
+  t.cancel();
+  assert.equal(t.expired(), false);
+});
+test("annulation pendant le focus : un focusout tardif ne relance pas le minuteur", () => {
+  const ls = {};
+  const el = { addEventListener: (t, f) => { ls[t] = f } };
+  let now = 0, id = 0, pending = null, expired = false;
+  const timers = {
+    set: (f, ms) => { pending = { id: ++id, at: now + ms, f }; return id },
+    clear: i => { if (pending && pending.id === i) pending = null },
+  };
+  const cancel = holdTimer(el, 1000, () => { expired = true }, timers);
+  ls.focusin();
+  cancel();
+  ls.focusout();
+  assert.equal(pending, null);
+  assert.equal(expired, false);
 });
 
 // Régression « Illegal invocation » : le navigateur lève si setTimeout/clearTimeout sont appelés avec this = autre chose que window.

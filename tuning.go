@@ -428,8 +428,8 @@ type SynthesisResult struct {
 }
 
 // Synthesize fait relire par l'IA les retours pas encore synthétisés (d'un
-// compte, ou de tous) et en tire des règles proposées. Avec RulesAutoAccept,
-// elles sont appliquées d'office (et restent révocables).
+// compte, ou de tous) et en tire des règles proposées. Elles restent
+// « proposées » : seul DecideRule les accepte.
 func (s *Studio) Synthesize(ctx context.Context, account string) (*SynthesisResult, error) {
 	return s.synthesize(ctx, account, false)
 }
@@ -492,6 +492,7 @@ func (s *Studio) synthesize(ctx context.Context, account string, auto bool) (*Sy
 					d.aiUseless(aiSynthesis, ids...)
 				}
 				d.AddLog("error", "synthèse des retours : %s", aiFailureKind(err))
+				d.aiLogStopped(aiSynthesis, "retours à synthétiser", ids)
 				return nil
 			})
 		}
@@ -531,10 +532,6 @@ func (s *Studio) synthesize(ctx context.Context, account string, auto bool) (*Sy
 				}
 			}
 			r.Examples = ruleExamples(d, r)
-			if d.Settings.RulesAutoAccept {
-				r.Status, r.DecidedAt = RuleAccepted, &now
-				setRuleReview(d, r, now)
-			}
 			d.RuleProposals = append(d.RuleProposals, r)
 			res.Proposed = append(res.Proposed, r)
 		}

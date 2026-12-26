@@ -99,6 +99,27 @@ type XBackend interface {
 	Tweet(ctx context.Context, id string) (*Tweet, error)
 }
 
+// errTweetNotFound : X dit que le post n'existe pas ou n'est pas lisible. Ce
+// n'est pas une panne, et l'absence de post ne vaut jamais des mesures à zéro.
+var errTweetNotFound = ownError{errors.New("post introuvable sur X : supprimé, privé ou inaccessible")}
+
+// Réponse reçue sans le post demandé, et sans que X le dise introuvable.
+var (
+	errTweetMissing = ownError{errors.New("lecture sur X impossible : la réponse ne contient pas de post, réessayez plus tard")}
+	errTweetOther   = ownError{errors.New("lecture sur X impossible : la réponse concerne un autre post, réessayez plus tard")}
+)
+
+// checkTweetID refuse une réponse vide ou qui porte un autre post que id.
+func checkTweetID(got, id string) error {
+	switch got {
+	case id:
+		return nil
+	case "":
+		return errTweetMissing
+	}
+	return errTweetOther
+}
+
 const defaultXAPITokenEnv = "X_USER_TOKEN"
 
 // xapiTokenEnvRe restreint les variables d'environnement lisibles par le
@@ -287,7 +308,7 @@ func (b *agentxBackend) runEnv(ctx context.Context, out any, env []string, args 
 	var exitErr *exec.ExitError
 	ran := ctx.Err() != nil || errors.As(runErr, &exitErr) || runErr == nil
 	if errors.Is(runErr, exec.ErrNotFound) {
-		return fmt.Errorf("binaire agentx introuvable (%s) : compilez github.com/DezXBT/AgentX ou définissez AGENTX_BIN", b.bin)
+		return ownError{fmt.Errorf("binaire agentx introuvable (%s) : compilez github.com/DezXBT/AgentX ou définissez AGENTX_BIN", b.bin)}
 	}
 	var resp agentxEnvelope
 	if err := json.Unmarshal(bytes.TrimSpace(stdout.Bytes()), &resp); err != nil {
@@ -304,7 +325,7 @@ func (b *agentxBackend) runEnv(ctx context.Context, out any, env []string, args 
 	}
 	if !resp.OK {
 		if resp.Error != nil {
-			return fmt.Errorf("agentx %s : %s (%s)", sub, resp.Error.Message, resp.Error.Code)
+			return &agentxError{sub, resp.Error.Message, resp.Error.Code}
 		}
 		return fmt.Errorf("agentx %s : échec", sub)
 	}
@@ -392,6 +413,16 @@ func (b *agentxBackend) Tweet(ctx context.Context, id string) (*Tweet, error) {
 	}
 	var t Tweet
 	if err := b.run(ctx, &t, "tweet", id); err != nil {
+		// not_found est un code documenté d'agentx. Pour « tweet », il n'est rendu
+		// que si la dernière source essayée répond que le post n'existe pas ;
+		// un refus ou une panne de cette source a un autre code.
+		var ax *agentxError
+		if errors.As(err, &ax) && ax.code == "not_found" {
+			return nil, errTweetNotFound
+		}
+		return nil, err
+	}
+	if err := checkTweetID(t.ID, id); err != nil {
 		return nil, err
 	}
 	return &t, nil
@@ -599,9 +630,25 @@ func (b *xapiBackend) Bookmarks(ctx context.Context, n int) ([]Tweet, error) {
 
 func (b *xapiBackend) Tweet(ctx context.Context, id string) (*Tweet, error) {
 	var out struct {
-		Data xapiTweet `json:"data"`
+		Data   xapiTweet `json:"data"`
+		Errors []struct {
+			Type string `json:"type"`
+		} `json:"errors"`
 	}
 	if err := b.do(ctx, "GET", "/tweets/"+url.PathEscape(id)+"?tweet.fields=created_at,public_metrics,author_id", nil, &out); err != nil {
+		return nil, err
+	}
+	// sans post, X répond 200 avec « errors » : seuls ces deux types parlent du
+	// post lui-même, les autres (limite d'usage, coupure) sont des pannes.
+	if out.Data.ID == "" {
+		for _, e := range out.Errors {
+			switch e.Type[strings.LastIndex(e.Type, "/")+1:] {
+			case "resource-not-found", "not-authorized-for-resource":
+				return nil, errTweetNotFound
+			}
+		}
+	}
+	if err := checkTweetID(out.Data.ID, id); err != nil {
 		return nil, err
 	}
 	t := out.Data.toTweet([2]string{})
