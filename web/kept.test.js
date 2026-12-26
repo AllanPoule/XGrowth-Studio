@@ -52,6 +52,7 @@ for (const [name, route, over, prep] of [
     app.edits.p1 = "ma retouche";
     app.render();
     assert.match(app.$('[data-act="edit-drop"]').getAttribute("aria-label"), /^Abandonner la retouche du post « texte du serveur »$/);
+    app.$('[data-act="edit-drop"]').focus();
     app.window.confirm = () => false;
     await app.click("edit-drop");
     assert.equal(app.edits.p1, "ma retouche", "refusé : rien ne bouge");
@@ -63,6 +64,7 @@ for (const [name, route, over, prep] of [
     assert.equal(app.edits.p1, undefined);
     assert.equal(app.stored(), null, "effacée aussi du navigateur");
     assert.ok(!app.$(".kept-edit"));
+    assert.ok(app.d.activeElement === app.$('#view article[data-id="p1"]'), "le focus reste sur le post");
     assert.deepEqual(app.calls.filter(c => c.body), [], "rien n'est envoyé au serveur");
   });
 }

@@ -1031,6 +1031,12 @@ function movedMsg(ok) {
     return "";
   };
 }
+// La carte d'un post, prête à recevoir le focus quand le bouton utilisé a disparu.
+function postCard(id) {
+  const el = $(`#view article[data-id="${CSS.escape(id)}"]`);
+  if (el) el.tabIndex = -1;
+  return el;
+}
 // Déplacement par bouton. Un second clic rapproché est ignoré : après le premier, la ligne a bougé, et le pointeur
 // est peut-être déjà sur un autre post.
 const MOVE_GAP = 500;
@@ -1040,11 +1046,12 @@ async function moveByButton(b, fn, ok) {
   const { act, id, d } = b.dataset;
   moving = true;
   try { await run(null, fn, movedMsg(ok)) } catch {} finally { moving = false; movedAt = Date.now() }
-  // le focus suit le post : le même bouton, ou l'autre de sa ligne s'il vient de s'éteindre. Un focus parti ailleurs y reste.
+  // le focus suit le post : le même bouton, l'autre de sa ligne s'il vient de s'éteindre, ou sa ligne dans la file si
+  // le post a quitté la semaine affichée. Un focus parti ailleurs y reste.
   const at = document.activeElement;
   if (at && at !== document.body && at.id !== "view" && !(at.dataset.act === act && at.dataset.id === id)) return;
   const btns = $$(`[data-act="${act}"][data-id="${CSS.escape(id)}"]`).filter(x => !x.disabled);
-  (btns.find(x => x.dataset.d === d) || btns[0])?.focus();
+  (btns.find(x => x.dataset.d === d) || btns[0] || postCard(id))?.focus();
 }
 document.addEventListener("keydown", e => {
   // un appui ne ferme qu'une chose : le menu mobile d'abord (écouteur plus bas), le message à l'appui suivant
@@ -1736,6 +1743,7 @@ const actions = {
     delete edits[id];
     keptOpen.delete(id);
     render();
+    postCard(id)?.focus();
     toast("Retouche abandonnée : le post n'a pas changé");
   },
   async restore(b) {

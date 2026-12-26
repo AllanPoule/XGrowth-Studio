@@ -119,6 +119,18 @@ test("changer de jour : le focus reste sur le bouton du post", async () => {
   assert.match(app.toasts()[0], /Reprogrammé/);
 });
 
+test("changer de jour vers une autre semaine : le focus va à la ligne du post dans la file", async () => {
+  for (const [day, dir] of [["2026-01-11", 1], ["2026-01-05", -1]]) {
+    const app = open("calendar", [post("a1", "a", 9, { scheduledAt: day + "T09:00:00Z" }), post("a2", "a", 11)], { ctx: "a" });
+    await press(app, app.btn("a1", dir, "ev-move"));
+    assert.ok(!app.btn("a1", dir, "ev-move"), "le post a quitté la semaine affichée");
+    const at = app.d.activeElement;
+    assert.ok(at === app.$('[data-dropqueue] article[data-id="a1"]'), "sa ligne, pas toute la vue");
+    app.render();
+    assert.ok(app.d.activeElement === app.$('[data-dropqueue] article[data-id="a1"]'), "et il y reste après une mise à jour");
+  }
+});
+
 // ---- 7. noms et clics rapprochés
 test("chaque bouton dit quel post il déplace", () => {
   const app = open("calendar", [post("a1", "a", 9, { text: "<b>Un</b>\n  début \"cité\" " + "x".repeat(80) }), post("a2", "a", 11)], { ctx: "a" });
