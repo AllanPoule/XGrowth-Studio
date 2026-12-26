@@ -684,3 +684,41 @@ func TestTwoProcessesKeepBothSourceStates(t *testing.T) {
 		t.Fatalf("état des sources perdu : main=%v autre=%v", s.get("main").NewsDone, s.get("autre").NewsDone)
 	}
 }
+
+// Sauvegarde du jour en échec alors que data.json s'écrit : une ligne au début
+// de la panne, une au retour, et un nouvel essai à chaque passage.
+func TestDailyBackupFailureLogsOnce(t *testing.T) {
+	e := newEnv(t)
+	dir := e.st.store.Dir()
+	var lines []string
+	e.st.store.logf = func(f string, a ...any) { lines = append(lines, fmt.Sprintf(f, a...)) }
+	for round := 1; round <= 2; round++ {
+		// un fichier à la place du dossier des sauvegardes
+		if err := os.RemoveAll(backupDir(dir)); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(backupDir(dir), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		for i := range 5 {
+			if err := setPrompt(e.st.store, fmt.Sprint(round, i)); err != nil { // data.json s'écrit
+				t.Fatal(err)
+			}
+			e.st.Tick(t.Context())
+		}
+		if len(lines) != 2*round-1 || strings.Contains(lines[len(lines)-1], dir) {
+			t.Fatalf("panne %d : %d ligne(s), attendu %d, sans chemin : %q", round, len(lines), 2*round-1, lines)
+		}
+		if err := os.Remove(backupDir(dir)); err != nil {
+			t.Fatal(err)
+		}
+		// un seul essai suffit : la sauvegarde est retentée dès le passage suivant
+		if e.st.store.SaveFailing() || len(listBackups(dir)) != 1 {
+			t.Fatalf("retour %d : %d sauvegarde(s), attendu 1", round, len(listBackups(dir)))
+		}
+		e.st.Tick(t.Context())
+		if len(lines) != 2*round {
+			t.Fatalf("retour %d : %d ligne(s), attendu %d : %q", round, len(lines), 2*round, lines)
+		}
+	}
+}

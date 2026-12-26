@@ -75,6 +75,20 @@ dernière version.
   publication ni appel IA, et un post programmé reste programmé puis part une seule fois au retour du disque. La
   réservation d'un envoi n'est gardée que si elle est écrite, ce qui n'a pas pu être enregistré est réécrit sans
   rejouer l'opération, et la panne n'est signalée qu'à son début et à sa fin.
+- **Actualités et panne d'écriture** : si l'enregistrement des brouillons échoue, l'IA n'est plus rappelée pour les autres
+  posts du même fil. Les brouillons sont gardés et écrits au retour du disque, puis tous les posts du fil sont notés comme
+  traités et l'actualité compte dans la limite du jour. Tant que `sources.json` refuse l'écriture, aucune actualité n'est
+  rédigée, et le journal ne le dit qu'au début et à la fin. Si une commande `xgrowth` écrit `data.json` avant que les
+  brouillons gardés en mémoire soient enregistrés, ils sont perdus : le journal le dit, l'actualité n'est pas notée comme
+  rédigée et elle est essayée de nouveau après l'attente habituelle. Un brouillon supprimé après son enregistrement ne
+  fait pas rappeler l'IA. Pendant l'attente qui suit un essai sans résultat, `sources.json` n'est plus réécrit.
+- **Analyse automatique des performances** : l'essai est écrit avant l'appel à l'IA, comme pour le tri, les actualités et
+  la synthèse. Sur un disque presque plein, un redémarrage ne rappelle plus l'IA : aucun appel tant que l'essai ne
+  s'écrit pas. L'attente après une erreur de l'IA et l'analyse lancée à la main ne changent pas.
+- **Sauvegarde du jour en échec** : une ligne au journal du processus au début de la panne et une à son retour, au lieu de
+  plusieurs par passage. La sauvegarde est toujours réessayée à chaque passage.
+- **Passage arrêté par une panne d'écriture** : il n'est plus noté comme un passage normal. Si la panne dure, le centre de
+  contrôle signale les boucles comme trop anciennes, et `GET /api/state` donne l'heure de l'arrêt (`stoppedAt`).
 - **Essais de l'IA** : après un échec ou une réponse incomplète, le tri, les actualités et la synthèse attendent
   1, 2, 4, 8, 16 puis 32 min (60 au plus), par file et par compte. Un contenu n'est essayé que 5 fois quand l'IA répond
   sans résultat utilisable ; une panne (réseau, délai, clé, quota, plafond de dépense, erreur serveur) ne compte pas

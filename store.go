@@ -362,12 +362,24 @@ type Store struct {
 	// par une écriture ratée, un fichier absent ou une migration à la
 	// relecture ; levé seulement par une écriture réussie.
 	unsaved bool
+	// drops : fois où des changements en mémoire, pas encore écrits, ont été
+	// remplacés par un data.json qu'un autre processus a écrit.
+	drops int
 	// sum : empreinte du contenu de data.json, tel que lu ou écrit en dernier.
 	sum [sha256.Size]byte
 	// noFsync saute le fsync des écritures de ce Store. Faux par défaut
 	// (durable) ; non exporté, aucune variable d'environnement ni drapeau :
 	// seuls des tests de simulation sur 24 h le posent.
 	noFsync bool
+	// backupDown : la sauvegarde du jour échoue (voir dailyBackup).
+	backupDown bool
+	// logf écrit dans le journal du processus (sortie d'erreur).
+	logf func(format string, args ...any)
+}
+
+// stderrLogf écrit une ligne sur la sortie d'erreur.
+func stderrLogf(format string, args ...any) {
+	fmt.Fprintf(os.Stderr, "xgrowth : "+format+"\n", args...)
 }
 
 // writeFile écrit path comme writeFileDurable, sauf si noFsync est posé.
@@ -390,7 +402,7 @@ func OpenStore(dir string) (*Store, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
-	s := &Store{path: filepath.Join(dir, "data.json")}
+	s := &Store{path: filepath.Join(dir, "data.json"), logf: stderrLogf}
 	lf, err := os.OpenFile(filepath.Join(dir, ".lock"), os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return nil, err
@@ -426,6 +438,13 @@ func OpenStore(dir string) (*Store, error) {
 // Dir est le dossier de données de ce studio.
 func (s *Store) Dir() string { return filepath.Dir(s.path) }
 
+// Drops est le nombre de fois où des changements en mémoire ont été perdus.
+func (s *Store) Drops() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.drops
+}
+
 func (s *Store) flock(how int) error { return syscall.Flock(int(s.lock.Fd()), how) }
 
 // reload relit data.json s'il a été modifié par un autre processus.
@@ -451,6 +470,9 @@ func (s *Store) reload() error {
 	}
 	if d.Settings.MinGapMinutes == 0 && d.Settings.MaxItemsPerRun == 0 {
 		d.Settings = defaultSettings()
+	}
+	if s.data != nil && s.unsaved {
+		s.drops++
 	}
 	if migrate(d) {
 		s.unsaved = true
@@ -528,11 +550,29 @@ func (s *Store) write(skipSame bool) error {
 
 // dailyBackup fait la sauvegarde du jour si elle manque. Un échec n'invalide
 // pas l'écriture principale. Appelée aussi quand data.json n'est pas réécrit :
-// un studio au repos garde sa sauvegarde quotidienne.
+// un studio au repos garde sa sauvegarde quotidienne. Une sauvegarde en échec
+// est réessayée à chaque appel ; le journal du processus ne le dit qu'au début
+// de la panne et à son retour, sans chemin de fichier.
 func (s *Store) dailyBackup() {
-	if err := backupIfDue(filepath.Dir(s.path), time.Now()); err != nil {
-		fmt.Fprintln(os.Stderr, "xgrowth : sauvegarde impossible :", err)
+	err := backupIfDue(filepath.Dir(s.path), time.Now())
+	if down := err != nil; down != s.backupDown {
+		s.backupDown = down
+		if down {
+			s.logf("sauvegarde du jour impossible (%s), nouvel essai à chaque passage", errnoText(err))
+		} else {
+			s.logf("sauvegarde du jour rétablie")
+		}
 	}
+}
+
+// errnoText : la cause donnée par le système (« no space left on device »), sans
+// le chemin que contient l'erreur complète.
+func errnoText(err error) string {
+	var no syscall.Errno
+	if errors.As(err, &no) {
+		return no.Error()
+	}
+	return "cause inconnue"
 }
 
 // View donne un accès en lecture sous verrou.
@@ -742,7 +782,7 @@ func (d *Data) RemoveAccount(name string) error {
 			perfSeedState(d)
 			d.Accounts = append(d.Accounts[:i], d.Accounts[i+1:]...)
 			delete(d.Settings.PerfState, perfKey(a.Name))
-			for _, kind := range []string{aiTriage, aiNews} {
+			for _, kind := range []string{aiTriage, aiNews, aiPerf} {
 				delete(d.AITries, aiQueueKey(kind, a.Name))
 			}
 			if len(d.Settings.PerfState) == 0 {

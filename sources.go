@@ -23,6 +23,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -106,7 +107,15 @@ func (m sourceStates) get(account string) SourceState {
 // updateSources modifie l'état des sources d'un compte (et les données du
 // studio, par exemple pour ajouter des contenus de veille) sous le même verrou.
 func (s *Studio) updateSources(account string, fn func(d *Data, st *SourceState)) error {
-	return s.store.Update(func(d *Data) error {
+	_, err := s.writeSources(account, fn)
+	return err
+}
+
+// writeSources est updateSources, et dit aussi si sources.json a été écrit. S'il
+// l'a été et qu'une erreur est rendue, seul data.json reste à écrire : son
+// changement est gardé en mémoire (Store.Update).
+func (s *Studio) writeSources(account string, fn func(d *Data, st *SourceState)) (written bool, err error) {
+	err = s.store.Update(func(d *Data) error {
 		all := s.readSourceStates()
 		k := strings.ToLower(account)
 		if all[k] == nil {
@@ -121,8 +130,13 @@ func (s *Studio) updateSources(account string, fn func(d *Data, st *SourceState)
 		if err := os.WriteFile(tmp, b, 0o600); err != nil {
 			return err
 		}
-		return os.Rename(tmp, s.sourcesPath())
+		if err := os.Rename(tmp, s.sourcesPath()); err != nil {
+			return err
+		}
+		written = true
+		return nil
 	})
+	return written, err
 }
 
 func keepLast(s []string, n int) []string {
@@ -417,10 +431,160 @@ func (d *Data) newsItems(a *Account, st SourceState, now time.Time) []*Item {
 	return out
 }
 
+// newsMark : un fil rédigé, dont les posts sont à noter comme traités.
+type newsMark struct {
+	account, handle, source string
+	ids                     []string
+	day                     string // jour du compte où l'actualité a été rédigée
+
+	drafts []string // brouillons du fil
+	saved  bool     // ils ont été écrits dans data.json, même s'ils sont supprimés depuis
+	drops  int      // Store.Drops quand ils n'étaient qu'en mémoire
+}
+
+// lost : les brouillons ont disparu avant d'être écrits, remplacés par le
+// data.json d'un autre processus. Ils sont ajoutés en une seule fois : s'il en
+// reste un, tous ont été écrits, et les absents ont été supprimés depuis.
+func (m newsMark) lost(d *Data, drops int) bool {
+	return !m.saved && m.drops != drops &&
+		!slices.ContainsFunc(m.drafts, func(id string) bool { return d.Post(id) != nil })
+}
+
+func (m newsMark) apply(d *Data, x *SourceState) {
+	x.NewsDone = keepLast(append(x.NewsDone, m.ids...), 1000)
+	if m.day != x.NewsDay {
+		x.NewsDay, x.NewsCount = m.day, 0
+	}
+	x.NewsCount++
+	d.aiAnswered(aiNews, m.account, m.ids...)
+	d.AddLog("info", "actualité de %s rédigée pour @%s", m.source, m.handle)
+}
+
+// newsOwed : fils rédigés dont la note n'est pas encore écrite. En mémoire
+// seulement, comme les brouillons que data.json n'a pas pu recevoir.
+type newsOwed struct {
+	mu    sync.Mutex
+	marks map[string][]newsMark // par compte
+	down  bool                  // sources.json refuse l'écriture
+}
+
+// oweNews garde la note d'un fil dont les brouillons ne sont qu'en mémoire.
+// Elle n'est écrite qu'après eux : un arrêt entre les deux laisserait sinon une
+// actualité notée comme traitée, sans brouillon.
+func (s *Studio) oweNews(m newsMark) {
+	s.news.mu.Lock()
+	defer s.news.mu.Unlock()
+	s.addNewsMark(m)
+}
+
+func (s *Studio) addNewsMark(m newsMark) {
+	if s.news.marks == nil {
+		s.news.marks = map[string][]newsMark{}
+	}
+	s.news.marks[m.account] = append(s.news.marks[m.account], m)
+}
+
+// saveNews écrit dans sources.json les notes dues d'un compte, plus celles
+// données. Sans aucune note, c'est un essai d'écriture. Un échec les garde pour
+// le passage suivant ; il est écrit au journal du processus au début et à la fin
+// de la panne.
+func (s *Studio) saveNews(account string, add ...newsMark) error {
+	s.news.mu.Lock()
+	defer s.news.mu.Unlock()
+	for _, m := range add {
+		s.addNewsMark(m)
+	}
+	written, err := s.writeSources(account, func(d *Data, x *SourceState) {
+		for _, m := range s.news.marks[account] {
+			m.apply(d, x)
+		}
+	})
+	if written {
+		delete(s.news.marks, account)
+		err = nil // data.json est réécrit par l'écriture suivante
+	}
+	if down := err != nil; down != s.news.down {
+		s.news.down = down
+		if down {
+			s.logf("actualités : sources.json ne s'écrit pas, rédaction suspendue, nouvel essai à chaque passage")
+		} else {
+			s.logf("actualités : écriture de sources.json rétablie")
+		}
+	}
+	return err
+}
+
+// settleNews, une fois data.json écrit, retire les notes d'un compte dont les
+// brouillons sont perdus : l'actualité reste à rédiger, après l'attente de
+// l'essai déjà compté. Rend le nombre de notes encore dues, et faux si
+// data.json est de nouveau en attente d'écriture.
+func (s *Studio) settleNews(account string) (owed int, ok bool) {
+	s.news.mu.Lock()
+	defer s.news.mu.Unlock()
+	var kept, lost []newsMark
+	s.store.View(func(d *Data) {
+		if ok = !s.store.unsaved; !ok {
+			return
+		}
+		for _, m := range s.news.marks[account] {
+			if m.lost(d, s.store.drops) {
+				lost = append(lost, m)
+				continue
+			}
+			m.saved = true
+			kept = append(kept, m)
+		}
+	})
+	if !ok {
+		return 0, false
+	}
+	if len(kept) == 0 {
+		delete(s.news.marks, account)
+	} else {
+		s.news.marks[account] = kept
+	}
+	for _, m := range lost {
+		s.aiLog("warn", "actualité de %s pour @%s : brouillons perdus pendant une panne d'écriture, elle n'est pas notée comme rédigée", m.source, m.handle)
+	}
+	return len(kept), true
+}
+
+// flushNews réessaie les notes dues, une fois leurs brouillons écrits, et rend
+// les comptes dont une note reste due : l'IA ne doit pas y être rappelée. Une
+// note dont les brouillons sont perdus est abandonnée (settleNews).
+func (s *Studio) flushNews() map[string]bool {
+	s.news.mu.Lock()
+	var accounts []string
+	for a := range s.news.marks {
+		accounts = append(accounts, a)
+	}
+	s.news.mu.Unlock()
+	blocked := map[string]bool{}
+	if len(accounts) == 0 {
+		return blocked
+	}
+	failing := s.store.SaveFailing()
+	for _, a := range accounts {
+		if failing {
+			blocked[a] = true
+			continue
+		}
+		owed, ok := s.settleNews(a)
+		if !ok || (owed > 0 && s.saveNews(a) != nil) {
+			blocked[a] = true
+		}
+	}
+	return blocked
+}
+
 // DraftNews rédige un brouillon pour chaque fil d'une source primaire qui
 // s'est calmé (aucun nouveau post depuis N minutes), tant qu'il est récent et
-// dans la limite du jour. Le fil entier est donné à l'IA.
+// dans la limite du jour. Le fil entier est donné à l'IA. Après une panne
+// d'écriture, seule l'écriture est réessayée : l'IA n'est pas rappelée pour les
+// autres posts d'un fil rédigé, et n'est pas appelée tant que data.json ou
+// sources.json refuse l'écriture.
 func (s *Studio) DraftNews(ctx context.Context) []NewsResult {
+	blocked := s.flushNews()
 	d := s.store.Snapshot()
 	states := s.sourceStatesSnapshot()
 	now := s.now()
@@ -428,10 +592,16 @@ func (s *Studio) DraftNews(ctx context.Context) []NewsResult {
 	perDay := orDefault(d.Settings.NewsMaxPerDay, defaultNewsPerDay)
 	out := []NewsResult{} // toujours une liste, même vide
 	for _, a := range d.Accounts {
+		if blocked[a.Name] {
+			continue
+		}
 		st := states.get(a.Name)
 		items := d.newsItems(a, st, now)
 		if len(items) == 0 {
 			continue
+		}
+		if d.aiQueueWaiting(aiNews, a.Name, now.UTC()) {
+			continue // aucun appel possible : inutile d'essayer d'écrire sources.json
 		}
 		day := now.In(location(a)).Format("2006-01-02")
 		count := st.NewsCount
@@ -486,6 +656,9 @@ func (s *Studio) DraftNews(ctx context.Context) []NewsResult {
 			for i, it := range th {
 				ids[i] = it.ID
 			}
+			if s.saveNews(a.Name) != nil {
+				break // le fil rédigé ne pourrait pas être noté comme traité
+			}
 			try, err := s.reserveAI(aiNews, a.Name, ids)
 			if errors.Is(err, errAINotDue) {
 				continue // ce fil, ou la file du compte, attend
@@ -495,34 +668,41 @@ func (s *Studio) DraftNews(ctx context.Context) []NewsResult {
 				break
 			}
 			ps, err := s.GenerateDrafts(ctx, a.Name, brief.String(), th[0].ID, 1, "")
-			if err != nil {
+			source := strings.TrimPrefix(k, "watch:user:")
+			if len(ps) == 0 {
 				r.Error = err.Error()
+				useless := errors.Is(err, errAIAnswered)
+				_ = s.store.Update(func(d *Data) error {
+					if useless {
+						d.aiUseless(aiNews, ids...)
+					}
+					d.AddLog("error", "actualité de %s pour @%s, essai %d : échec (%s)", source, a.Handle, try, aiFailureKind(err))
+					d.aiLogStopped(aiNews, "actualités de "+source+" pour @"+a.Handle, ids)
+					return nil
+				})
+				break
+			}
+			mark := newsMark{account: a.Name, handle: a.Handle, source: source, ids: ids, day: day, saved: err == nil}
+			for _, p := range ps {
+				mark.drafts = append(mark.drafts, p.ID)
+			}
+			if err != nil {
 				// des brouillons rendus avec une erreur : l'IA a répondu, c'est
 				// l'enregistrement qui a échoué
-				if len(ps) == 0 {
-					useless := errors.Is(err, errAIAnswered)
-					_ = s.store.Update(func(d *Data) error {
-						if useless {
-							d.aiUseless(aiNews, ids...)
-						}
-						d.AddLog("error", "actualité de %s pour @%s, essai %d : échec (%s)", strings.TrimPrefix(k, "watch:user:"), a.Handle, try, aiFailureKind(err))
-						d.aiLogStopped(aiNews, "actualités de "+strings.TrimPrefix(k, "watch:user:")+" pour @"+a.Handle, ids)
-						return nil
-					})
+				r.Error = "brouillons non enregistrés : data.json ne s'écrit pas"
+				mark.drops = s.store.Drops() // avant de vérifier qu'ils sont en mémoire
+				if s.store.Snapshot().Post(ps[0].ID) == nil {
+					break // même pas gardés en mémoire : rien à noter
 				}
-				break
+				r.Error = "enregistrement différé : data.json ne s'écrit pas, les brouillons sont gardés"
+				s.oweNews(mark)
 			}
 			count++
 			r.Drafted++
-			for _, p := range ps {
-				r.Posts = append(r.Posts, p.ID)
+			r.Posts = append(r.Posts, mark.drafts...)
+			if err != nil || s.saveNews(a.Name, mark) != nil {
+				break
 			}
-			_ = s.updateSources(a.Name, func(d *Data, x *SourceState) {
-				x.NewsDone = keepLast(append(x.NewsDone, ids...), 1000)
-				x.NewsDay, x.NewsCount = day, count
-				d.aiAnswered(aiNews, a.Name, ids...)
-				d.AddLog("info", "actualité de %s rédigée pour @%s", strings.TrimPrefix(k, "watch:user:"), a.Handle)
-			})
 		}
 		if r.Drafted > 0 || r.Error != "" {
 			out = append(out, r)
