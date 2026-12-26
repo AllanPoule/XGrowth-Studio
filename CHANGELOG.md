@@ -33,6 +33,12 @@ dernière version.
   Les chiffres affichés restent en place en attendant les nouveaux, et l'écran le dit si la demande échoue.
 - **Aide LinkedIn puis nouvelle retouche** : enregistrer n'affiche plus un conflit alors que personne d'autre n'a touché
   au brouillon. Un vrai changement fait ailleurs est toujours refusé.
+- **Texte modifié ailleurs** : « Marquer comme traité », « Marquer publié » (Reddit) et les quatre aides LinkedIn affichent
+  le même conflit que « Enregistrer », puis s'arrêtent : rien n'est demandé à l'IA et le post ne change pas d'état. Leur
+  bouton est bloqué dès le clic, enregistrement compris.
+- **Frappe gardée pendant une « Réécriture »** : le message dit que votre frappe reste à l'écran et que la version de l'IA
+  est prête. « Voir la version de l'IA » la montre sous le champ, et votre frappe n'est remplacée que par un clic
+  confirmé. Même chose quand vous appliquez une accroche ou la version de l'Humanizer après avoir retouché le texte.
 
 ### Règles apprises
 - **Plus d'acceptation d'office** : l'interrupteur « Appliquer d'office les règles proposées » et l'option
