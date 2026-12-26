@@ -364,6 +364,10 @@ func (g *authGate) routes(mux *http.ServeMux, decode func(http.ResponseWriter, *
 		}
 		http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: "", Path: "/", MaxAge: -1, HttpOnly: true,
 			Secure: isHTTPS(r), SameSite: http.SameSiteStrictMode})
+		// Les images déjà vues restent dans le cache du navigateur : il les
+		// efface ici. « cache » seulement : « storage » viderait aussi le thème et
+		// les préférences. Ignoré hors HTTPS (sauf localhost).
+		w.Header().Set("Clear-Site-Data", `"cache"`)
 		reply(w, map[string]bool{"ok": true}, nil)
 	})
 }

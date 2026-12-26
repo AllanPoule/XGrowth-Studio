@@ -44,6 +44,8 @@ type Studio struct {
 	loopSaveDown bool
 	// news : actualités rédigées dont la note reste à écrire (sources.go)
 	news newsOwed
+	// polling : une seule place, prise par le relevé de veille en cours
+	polling chan struct{}
 }
 
 func NewStudio(store *Store) *Studio {
@@ -53,6 +55,8 @@ func NewStudio(store *Store) *Studio {
 		now:   time.Now,
 		liCfg: liConfigFromEnv,
 		logf:  stderrLogf,
+
+		polling: make(chan struct{}, 1),
 	}
 	// le backend LinkedIn lit ses jetons dans le dossier de données de CE studio
 	s.backendFor = func(a *Account) (XBackend, error) {
@@ -1177,24 +1181,23 @@ func itemFromTweet(account, source string, t Tweet, now time.Time) *Item {
 	return &Item{ID: newID("i"), Account: account, Source: source, TweetID: t.ID,
 		URL:    fmt.Sprintf("https://x.com/%s/status/%s", t.Author.ScreenName, t.ID),
 		Author: t.Author.ScreenName, Text: t.Text, Likes: t.Metrics.Likes, Views: t.Metrics.Views,
-		Status: ItemPending, FetchedAt: now.UTC()}
+		ViewsKnown: t.Metrics.ViewsKnown || t.Metrics.Views > 0, Status: ItemPending, FetchedAt: now.UTC()}
 }
 
-func (s *Studio) addItems(account, source string, ts []Tweet, limit int) int {
+// addTweets ajoute à d les posts que le compte n'a pas encore, limit au plus,
+// et renvoie leur nombre. at est l'heure de leur lecture sur X.
+func (d *Data) addTweets(account, source string, ts []Tweet, limit int, at time.Time) int {
 	added := 0
-	_ = s.store.Update(func(d *Data) error {
-		for _, t := range ts {
-			if added >= limit {
-				break
-			}
-			if t.ID == "" || t.IsRetweet || strings.TrimSpace(t.Text) == "" || d.HasItemTweet(account, t.ID) {
-				continue
-			}
-			d.Items = append(d.Items, itemFromTweet(account, source, t, s.now()))
-			added++
+	for _, t := range ts {
+		if added >= limit {
+			break
 		}
-		return nil
-	})
+		if t.ID == "" || t.IsRetweet || strings.TrimSpace(t.Text) == "" || d.HasItemTweet(account, t.ID) {
+			continue
+		}
+		d.Items = append(d.Items, itemFromTweet(account, source, t, at))
+		added++
+	}
 	return added
 }
 
@@ -1205,10 +1208,52 @@ type FetchResult struct {
 	Error   string `json:"error,omitempty"`
 }
 
+// watchRead est la lecture d'une source, gardée jusqu'à la fin du relevé.
+type watchRead struct {
+	res    int // rang de son résultat dans la réponse de PollWatch
+	id     string
+	tweets []Tweet
+	at     time.Time
+}
+
 // PollWatch interroge les cibles de veille arrivées à échéance (toutes si force).
+//
+// Tout le relevé est enregistré en une seule écriture, à la fin : data.json est
+// réécrit en entier à chaque fois. Un arrêt brutal pendant le relevé perd donc
+// ce qui a été lu depuis son début ; ces sources restent dues et sont relues au
+// démarrage suivant. Si ctx est annulé, ce qui a été lu est enregistré : c'est
+// le cas d'un arrêt normal pendant un passage du planificateur ou « xgrowth
+// fetch ». Un relevé demandé par le bouton n'en profite pas : le studio
+// s'arrête sans attendre la fin des requêtes, et ce relevé est perdu comme lors
+// d'un arrêt brutal.
+//
+// Un seul relevé à la fois dans ce processus : comme LastPolled n'est écrit qu'à
+// la fin, un second relevé relirait sur X les mêmes sources. Un passage
+// automatique est donc sauté si un relevé tourne (les sources encore dues seront
+// vues au suivant) ; un relevé demandé (force) attend son tour, puis relit tout.
+// Un ctx annulé avant le début du relevé : ni lecture ni écriture.
 func (s *Studio) PollWatch(ctx context.Context, account string, force bool) []FetchResult {
+	if force {
+		select {
+		case s.polling <- struct{}{}:
+		case <-ctx.Done():
+			return nil
+		}
+	} else {
+		select {
+		case s.polling <- struct{}{}:
+		default:
+			return nil
+		}
+	}
+	defer func() { <-s.polling }()
+	// la place peut avoir été obtenue avec un ctx déjà annulé
+	if ctx.Err() != nil {
+		return nil
+	}
 	d := s.store.Snapshot()
 	var res []FetchResult
+	var reads []watchRead
 	for _, a := range d.Accounts {
 		if account != "" && !strings.EqualFold(a.Name, account) {
 			continue
@@ -1234,27 +1279,41 @@ func (s *Studio) PollWatch(ctx context.Context, account string, force bool) []Fe
 			}
 			r := FetchResult{Account: a.Name, Source: src}
 			if err != nil {
-				r.Error = xReadError(err)
-			} else {
-				r.Added = s.addItems(a.Name, src, ts, 20)
+				r.Error, ts = xReadError(err), nil
 			}
-			wid := w.ID
-			_ = s.store.Update(func(d *Data) error {
-				if acc := d.Account(a.Name); acc != nil {
-					for i := range acc.Watch {
-						if acc.Watch[i].ID == wid {
-							acc.Watch[i].LastPolled = s.now().UTC()
-						}
-					}
-				}
-				if r.Error != "" {
-					d.AddLog("error", "veille %s (%s) : %s", src, a.Name, r.Error)
-				}
-				return nil
-			})
+			reads = append(reads, watchRead{res: len(res), id: w.ID, tweets: ts, at: s.now().UTC()})
 			res = append(res, r)
 		}
 	}
+	if len(reads) == 0 {
+		return res
+	}
+	// d est ici l'état du moment, pas celui du début du relevé : seuls les
+	// contenus nouveaux, LastPolled et le journal changent. Une source retirée
+	// entre-temps (ou son compte) n'enregistre rien.
+	_ = s.store.Update(func(d *Data) error {
+		for _, rd := range reads {
+			r := &res[rd.res]
+			acc := d.Account(r.Account)
+			if acc == nil {
+				continue
+			}
+			followed := false
+			for i := range acc.Watch {
+				if acc.Watch[i].ID == rd.id {
+					acc.Watch[i].LastPolled, followed = rd.at, true
+				}
+			}
+			if !followed {
+				continue
+			}
+			r.Added = d.addTweets(acc.Name, r.Source, rd.tweets, 20, rd.at)
+			if r.Error != "" {
+				d.AddLog("error", "veille %s (%s) : %s", r.Source, acc.Name, r.Error)
+			}
+		}
+		return nil
+	})
 	return res
 }
 
@@ -1274,7 +1333,12 @@ func (s *Studio) ImportBookmarks(ctx context.Context, account string, n int) (Fe
 	if err != nil {
 		return FetchResult{}, err
 	}
-	return FetchResult{Account: a.Name, Source: "bookmarks", Added: s.addItems(a.Name, "bookmarks", ts, n)}, nil
+	r := FetchResult{Account: a.Name, Source: "bookmarks"}
+	_ = s.store.Update(func(d *Data) error {
+		r.Added = d.addTweets(a.Name, r.Source, ts, n, s.now())
+		return nil
+	})
+	return r, nil
 }
 
 func (s *Studio) AddItem(ctx context.Context, account, ref string) (*Item, error) {
