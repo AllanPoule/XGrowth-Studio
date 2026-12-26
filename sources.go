@@ -436,6 +436,18 @@ type newsMark struct {
 	account, handle, source string
 	ids                     []string
 	day                     string // jour du compte où l'actualité a été rédigée
+
+	drafts []string // brouillons du fil
+	saved  bool     // ils ont été écrits dans data.json, même s'ils sont supprimés depuis
+	drops  int      // Store.Drops quand ils n'étaient qu'en mémoire
+}
+
+// lost : les brouillons ont disparu avant d'être écrits, remplacés par le
+// data.json d'un autre processus. Ils sont ajoutés en une seule fois : s'il en
+// reste un, tous ont été écrits, et les absents ont été supprimés depuis.
+func (m newsMark) lost(d *Data, drops int) bool {
+	return !m.saved && m.drops != drops &&
+		!slices.ContainsFunc(m.drafts, func(id string) bool { return d.Post(id) != nil })
 }
 
 func (m newsMark) apply(d *Data, x *SourceState) {
@@ -502,8 +514,44 @@ func (s *Studio) saveNews(account string, add ...newsMark) error {
 	return err
 }
 
+// settleNews, une fois data.json écrit, retire les notes d'un compte dont les
+// brouillons sont perdus : l'actualité reste à rédiger, après l'attente de
+// l'essai déjà compté. Rend le nombre de notes encore dues, et faux si
+// data.json est de nouveau en attente d'écriture.
+func (s *Studio) settleNews(account string) (owed int, ok bool) {
+	s.news.mu.Lock()
+	defer s.news.mu.Unlock()
+	var kept, lost []newsMark
+	s.store.View(func(d *Data) {
+		if ok = !s.store.unsaved; !ok {
+			return
+		}
+		for _, m := range s.news.marks[account] {
+			if m.lost(d, s.store.drops) {
+				lost = append(lost, m)
+				continue
+			}
+			m.saved = true
+			kept = append(kept, m)
+		}
+	})
+	if !ok {
+		return 0, false
+	}
+	if len(kept) == 0 {
+		delete(s.news.marks, account)
+	} else {
+		s.news.marks[account] = kept
+	}
+	for _, m := range lost {
+		s.aiLog("warn", "actualité de %s pour @%s : brouillons perdus pendant une panne d'écriture, elle n'est pas notée comme rédigée", m.source, m.handle)
+	}
+	return len(kept), true
+}
+
 // flushNews réessaie les notes dues, une fois leurs brouillons écrits, et rend
-// les comptes dont une note reste due : l'IA ne doit pas y être rappelée.
+// les comptes dont une note reste due : l'IA ne doit pas y être rappelée. Une
+// note dont les brouillons sont perdus est abandonnée (settleNews).
 func (s *Studio) flushNews() map[string]bool {
 	s.news.mu.Lock()
 	var accounts []string
@@ -517,7 +565,12 @@ func (s *Studio) flushNews() map[string]bool {
 	}
 	failing := s.store.SaveFailing()
 	for _, a := range accounts {
-		if failing || s.saveNews(a) != nil {
+		if failing {
+			blocked[a] = true
+			continue
+		}
+		owed, ok := s.settleNews(a)
+		if !ok || (owed > 0 && s.saveNews(a) != nil) {
 			blocked[a] = true
 		}
 	}
@@ -626,11 +679,15 @@ func (s *Studio) DraftNews(ctx context.Context) []NewsResult {
 				})
 				break
 			}
-			mark := newsMark{account: a.Name, handle: a.Handle, source: source, ids: ids, day: day}
+			mark := newsMark{account: a.Name, handle: a.Handle, source: source, ids: ids, day: day, saved: err == nil}
+			for _, p := range ps {
+				mark.drafts = append(mark.drafts, p.ID)
+			}
 			if err != nil {
 				// des brouillons rendus avec une erreur : l'IA a répondu, c'est
 				// l'enregistrement qui a échoué
 				r.Error = "brouillons non enregistrés : data.json ne s'écrit pas"
+				mark.drops = s.store.Drops() // avant de vérifier qu'ils sont en mémoire
 				if s.store.Snapshot().Post(ps[0].ID) == nil {
 					break // même pas gardés en mémoire : rien à noter
 				}
@@ -639,9 +696,7 @@ func (s *Studio) DraftNews(ctx context.Context) []NewsResult {
 			}
 			count++
 			r.Drafted++
-			for _, p := range ps {
-				r.Posts = append(r.Posts, p.ID)
-			}
+			r.Posts = append(r.Posts, mark.drafts...)
 			if err != nil || s.saveNews(a.Name, mark) != nil {
 				break
 			}

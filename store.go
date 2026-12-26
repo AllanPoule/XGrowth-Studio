@@ -362,6 +362,9 @@ type Store struct {
 	// par une écriture ratée, un fichier absent ou une migration à la
 	// relecture ; levé seulement par une écriture réussie.
 	unsaved bool
+	// drops : fois où des changements en mémoire, pas encore écrits, ont été
+	// remplacés par un data.json qu'un autre processus a écrit.
+	drops int
 	// sum : empreinte du contenu de data.json, tel que lu ou écrit en dernier.
 	sum [sha256.Size]byte
 	// noFsync saute le fsync des écritures de ce Store. Faux par défaut
@@ -435,6 +438,13 @@ func OpenStore(dir string) (*Store, error) {
 // Dir est le dossier de données de ce studio.
 func (s *Store) Dir() string { return filepath.Dir(s.path) }
 
+// Drops est le nombre de fois où des changements en mémoire ont été perdus.
+func (s *Store) Drops() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.drops
+}
+
 func (s *Store) flock(how int) error { return syscall.Flock(int(s.lock.Fd()), how) }
 
 // reload relit data.json s'il a été modifié par un autre processus.
@@ -460,6 +470,9 @@ func (s *Store) reload() error {
 	}
 	if d.Settings.MinGapMinutes == 0 && d.Settings.MaxItemsPerRun == 0 {
 		d.Settings = defaultSettings()
+	}
+	if s.data != nil && s.unsaved {
+		s.drops++
 	}
 	if migrate(d) {
 		s.unsaved = true
