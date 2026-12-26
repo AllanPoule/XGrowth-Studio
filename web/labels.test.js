@@ -71,15 +71,15 @@ test("cartes sélectionnables (.pcard) : helper selectCard, aria-pressed, groupe
 test("panneaux repliables : helper toggleDisclosure, aria-expanded et aria-controls sur validate-at, acc-toggle et camp-new", () => {
   const s = fs.readFileSync("web/app.js", "utf8");
   assert.match(s, /function toggleDisclosure\(/);
-  assert.match(s, /<button type="button"[^>]*data-act="validate-at"[^>]*aria-expanded="false"[^>]*aria-controls="at-\$\{esc\(p\.id\)\}"/);
-  assert.match(s, /<div id="at-\$\{esc\(p\.id\)\}"/);
+  assert.match(s, /<button type="button"[^>]*data-act="validate-at"[^>]*aria-expanded="false"[^>]*aria-controls="at-box-\$\{esc\(p\.id\)\}"/);
+  assert.match(s, /<div id="at-box-\$\{esc\(p\.id\)\}"/);
   const accToggles = [...s.matchAll(/<button type="button"[^>]*data-act="acc-toggle"[^>]*aria-expanded="false"[^>]*aria-controls="acc-body-\$\{esc\(a\.name\)\}"/g)];
   assert.equal(accToggles.length, 2);
   const accBodies = [...s.matchAll(/<div id="acc-body-\$\{esc\(a\.name\)\}" class="acc-body hidden">/g)];
   assert.equal(accBodies.length, 2);
   assert.match(s, /<button type="button"[^>]*data-act="camp-new"[^>]*aria-expanded="false"[^>]*aria-controls="camp-new"/);
   assert.match(s, /<div id="camp-new" class="hidden"><\/div>/);
-  assert.match(s, /"validate-at"\(b\) \{\s*toggleDisclosure\(b\)/);
+  assert.match(s, /"validate-at"\(b\) \{[^}]*toggleDisclosure\(b\)/);
   assert.match(s, /"acc-toggle"\(b\) \{\s*toggleDisclosure\(b\)/);
   assert.match(s, /"camp-new"\(b\) \{[^}]*toggleDisclosure\(b\)/);
 });

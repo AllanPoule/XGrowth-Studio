@@ -307,7 +307,7 @@ test("messages : jamais deux identiques empilés, trois erreurs au plus", () => 
   for (let i = 0; i < 3; i++) toast("Serveur injoignable", true);
   assert.deepEqual(list(), ["Serveur injoignable"]);
   toast("Enregistré"); toast("Enregistré");
-  assert.deepEqual(list(), ["Serveur injoignable", "Enregistré"]);
+  assert.deepEqual(list(), ["Enregistré", "Serveur injoignable"]);
   toast("Erreur 2", true); toast("Erreur 3", true); toast("Erreur 4", true);
   assert.deepEqual(list(), ["Enregistré", "Erreur 2", "Erreur 3", "Erreur 4"]);
   assert.equal(d.querySelectorAll("#toasts .toast.err").length, 3);
@@ -345,16 +345,41 @@ test("messages : le bouton Fermer ferme et rend le focus au message suivant, pui
   assert.equal(d.activeElement.id, "view");
 });
 
-test("messages : une erreur est annoncée (role=alert) et ne part pas seule, un succès part après 6 s", () => {
+test("messages : une erreur est annoncée tout de suite et ne part pas seule, un succès part après 6 s", () => {
   const { d, toast, list, timers } = toasts();
   toast("Erreur", true);
   assert.equal(timers.length, 0);
-  assert.equal(d.querySelector(".toast.err").getAttribute("role"), "alert");
   toast("Fait");
   assert.deepEqual(timers.map(t => t.ms), [6000]);
-  assert.equal(d.querySelector(".toast:not(.err)").hasAttribute("role"), false);
+  // la zone annonce, le message ne porte plus de rôle à lui : sinon il serait lu deux fois
+  const zone = sel => d.querySelector(sel).closest("[aria-live]");
+  assert.deepEqual([zone(".toast.err").getAttribute("role"), zone(".toast.err").getAttribute("aria-live")], ["alert", "assertive"]);
+  assert.deepEqual([zone(".toast:not(.err)").getAttribute("role"), zone(".toast:not(.err)").getAttribute("aria-live")], ["status", "polite"]);
+  for (const t of d.querySelectorAll(".toast")) assert.equal(t.hasAttribute("role"), false);
+  // seul le message ajouté est lu, pas toute la pile
+  for (const z of d.querySelectorAll("#toasts [aria-live]")) assert.equal(z.getAttribute("aria-atomic"), "false");
   timers[0].f();
   assert.deepEqual(list(), ["Erreur"]);
+});
+
+test("messages : Échap ferme le plus récent, quelle que soit sa zone", () => {
+  const { d, toast, list } = toasts();
+  toast("Erreur 1", true); toast("Fait"); toast("Erreur 2", true); toast("Fini");
+  assert.deepEqual(list(), ["Fait", "Fini", "Erreur 1", "Erreur 2"]);
+  for (const left of [["Fait", "Erreur 1", "Erreur 2"], ["Fait", "Erreur 1"], ["Erreur 1"], []]) {
+    d.press("Escape");
+    assert.deepEqual(list(), left);
+  }
+});
+
+test("messages : le même texte n'est jamais dans les deux zones, et le focus passe d'une zone à l'autre", () => {
+  const { d, toast, list, close } = toasts();
+  toast("Image refusée"); toast("Image refusée", true);
+  assert.deepEqual(list(), ["Image refusée"]);
+  assert.ok(d.querySelector("#toasts-assertive .toast"), "le dernier reçu reste");
+  toast("Fait"); close(0).focus(); d.pressEnter();
+  assert.deepEqual(list(), ["Image refusée"]);
+  assert.ok(d.activeElement === close(0), "focus au message de l'autre zone");
 });
 
 // Assistant : chaque réponse du serveur attend release().
@@ -415,6 +440,23 @@ test("assistant : pendant l'envoi, « Passer », « Retour » et la liste des ci
   await a.release();
   assert.equal(a.count("/api/accounts"), 2);
   assert.equal(a.wizard.w.step, 6);
+});
+
+test("assistant, étape 5 : « Retirer » pendant l'envoi ne retire rien, la liste envoyée est celle qui était affichée", async () => {
+  const a = wizardApp({ step: 5, watch: 2 });
+  a.d.click(a.next());
+  const btn = a.d.querySelector('[data-act="ob-unwatch"][data-i="0"]');
+  a.d.click(btn);
+  assert.equal(btn.tagName, "BUTTON", "un bouton natif ne change pas l'adresse");
+  assert.equal(btn.getAttribute("type"), "button");
+  assert.deepEqual(a.wizard.w.watch.map(t => t.value), ["cible0", "cible1"]);
+  assert.equal(a.d.querySelectorAll('[data-act="ob-unwatch"]').length, 2);
+  await a.release();
+  assert.deepEqual(a.calls.filter(c => c.url === "/api/watch").map(c => c.body.value), ["cible0", "cible1"]);
+  // hors envoi, le même lien retire bien la cible
+  const b = wizardApp({ step: 5, watch: 2 });
+  b.d.click(b.d.querySelector('[data-act="ob-unwatch"][data-i="0"]'));
+  assert.deepEqual(b.wizard.w.watch.map(t => t.value), ["cible1"]);
 });
 
 test("assistant, étape 4 : deux appuis n'avancent que d'une étape", async () => {
