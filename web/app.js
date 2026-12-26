@@ -318,7 +318,8 @@ async function refresh(snap) { S = await api("/api/state"); syncNote(""); render
 function syncNote(msg) { const el = $("#sync-note"); if (el && el.textContent !== msg) el.textContent = msg }
 
 // ------------------------------------------------------------------ formats
-const fmtDate = (t, opts = { dateStyle: "medium", timeStyle: "short" }) => t ? new Intl.DateTimeFormat("fr-FR", opts).format(new Date(t)) : "";
+// formats mémorisés dans web/tz.js ; le fuseau est toujours donné, sinon un format gardé resterait sur l'ancien
+const fmtDate = (t, opts = { dateStyle: "medium", timeStyle: "short" }) => t ? TZ.format("fr-FR", { timeZone: TZ.browserZone(), ...opts }).format(new Date(t)) : "";
 const rtf = new Intl.RelativeTimeFormat("fr", { numeric: "auto" });
 function rel(t) {
   if (!t) return "";
@@ -329,7 +330,8 @@ function rel(t) {
   if (a < 86400 * 30) return rtf.format(Math.round(s / 86400), "day");
   return fmtDate(t, { dateStyle: "medium" });
 }
-const nf = n => new Intl.NumberFormat("fr-FR", { notation: n >= 10000 ? "compact" : "standard", maximumFractionDigits: 1 }).format(n || 0);
+const [nfStandard, nfCompact] = ["standard", "compact"].map(notation => new Intl.NumberFormat("fr-FR", { notation, maximumFractionDigits: 1 }));
+const nf = n => (n >= 10000 ? nfCompact : nfStandard).format(n || 0);
 const acct = n => (S.accounts || []).find(a => a.name === n);
 const handleOf = n => acct(n)?.handle || n;
 // contexte de compte, commun à tout le studio : un compte, ou « tous » ("*"), mémorisé
@@ -1128,7 +1130,7 @@ function vPublished(v) {
     const last = ps.filter(p => p.views != null).slice(0, 20).reverse(), maxV = Math.max(1, ...last.map(p => p.views));
     const minV = last.length ? Math.min(...last.map(p => p.views)) : 0, topV = last.length ? Math.max(...last.map(p => p.views)) : 0;
     const chartLabel = `Vues des ${last.length} derniers posts : de ${nf(minV)} à ${nf(topV)} vues`;
-    const post = id => S.posts.find(x => x.id === id);
+    const byId = new Map(S.posts.map(x => [x.id, x])), post = id => byId.get(id);
     $("#statbody").innerHTML = `
     <p class="small muted">${t.posts} post${t.posts > 1 ? "s" : ""} publié${t.posts > 1 ? "s" : ""} sur la période, ${t.measured} mesuré${t.measured > 1 ? "s" : ""}${t.neverMeasured ? `, ${t.neverMeasured} jamais relevé${t.neverMeasured > 1 ? "s" : ""}` : ""}. Dernier relevé : ${st.lastMeasure ? fmtDate(st.lastMeasure, { dateStyle: "short", timeStyle: "short" }) : NA}.</p>
     <div class="kpis"><div class="kpi"><div class="k">Vues</div><div class="v">${nOrNA(t.views)}</div></div><div class="kpi"><div class="k">J'aime</div><div class="v">${nOrNA(t.likes)}</div></div>
