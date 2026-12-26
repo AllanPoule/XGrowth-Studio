@@ -131,6 +131,8 @@ let P = null;            // fournisseurs d'IA détectés
 // textes modifiés non enregistrés, gardés dans le navigateur (un par brouillon) jusqu'à l'enregistrement
 const EDIT_KEY = "xg.edit.";
 const editBases = Object.create(null);
+// brouillon -> { version, open } : version écrite par l'IA pendant qu'une frappe était gardée à l'écran ; part avec elle
+const aiReady = new Map();
 const edits = new Proxy({}, {
   set(o, id, v) {
     if (v === undefined) {
@@ -144,7 +146,7 @@ const edits = new Proxy({}, {
     try { localStorage.setItem(EDIT_KEY + id, JSON.stringify({ text: v, base: editBases[id] })) } catch {}
     return true;
   },
-  deleteProperty(o, id) { delete o[id]; delete editBases[id]; try { localStorage.removeItem(EDIT_KEY + id) } catch {} return true },
+  deleteProperty(o, id) { delete o[id]; delete editBases[id]; aiReady.delete(id); try { localStorage.removeItem(EDIT_KEY + id) } catch {} return true },
 });
 let editsRestored = false;
 function restoreEdits() {
@@ -222,6 +224,26 @@ function keptEdit(p) {
   if (isDraft(p) || t === undefined || t === p.text) return "";
   return `<details class="tw-why blk kept-edit" data-kept="${esc(p.id)}"${keptOpen.has(p.id) ? " open" : ""}><summary data-id="${esc(p.id)}"><b>Retouche non enregistrée</b> : gardée dans ce navigateur, elle n'est pas dans ce post.</summary><div class="pre-wrap mt-6">${esc(t)}</div>
     <div class="row mt-6"><button type="button" class="btn sm ghost danger" data-act="edit-drop" data-id="${esc(p.id)}" aria-label="${esc(`Abandonner la retouche du post « ${excerpt(p.text)} »`)}">Abandonner la retouche</button></div></details>`;
+}
+// Frappe gardée alors que l'IA a écrit une nouvelle version : la carte le dit et montre cette version, sans toucher au champ.
+const AI_KEPT = "Votre frappe est gardée à l'écran, la version de l'IA est prête.";
+const aiHidden = p => isDraft(p) && aiReady.get(p.id)?.version === p.version && edits[p.id] !== undefined && edits[p.id] !== p.text;
+function aiKept(p) {
+  if (!aiHidden(p)) return "";
+  const id = esc(p.id), open = !!aiReady.get(p.id).open;
+  return `<div class="tw-why blk"><div class="row"><span>${AI_KEPT}</span><span class="spacer"></span><button type="button" class="btn sm" data-act="ai-show" data-id="${id}" aria-expanded="${open}" aria-controls="ai-${id}">Voir la version de l'IA</button></div>
+    <div id="ai-${id}"${open ? "" : ' class="hidden"'}><div class="sample pre-wrap mt-6">${esc(p.text)}</div>
+      <div class="row mt-6"><span class="spacer"></span><button type="button" class="btn sm" data-act="ai-take" data-id="${id}">Remplacer ma frappe par cette version</button></div></div></div>`;
+}
+// Action après laquelle le serveur garde un texte écrit par l'IA. Une frappe faite avant ou pendant reste dans le champ :
+// le message le dit, aussi quand elle arrive après la réponse, pendant le rechargement.
+async function aiWrite(b, ask, done, opts) {
+  const id = b.dataset.id, typed = r => id in edits && edits[id] !== r.text;
+  let told = false;
+  const r = await run(b, async () => { const p = await ask(id); aiReady.set(id, { version: p.version }); return p },
+    p => (told = typed(p)) ? `${done}. ${AI_KEPT}` : done, opts);
+  if (!typed(r)) aiReady.delete(id);
+  else if (!told) toast(AI_KEPT);
 }
 let busy = false;
 let dirty = false;      // formulaire modifié et pas encore enregistré : pas de rafraîchissement automatique
@@ -742,7 +764,7 @@ function tweetCard(p, mode) {
       <div class="tw-head"><b>${esc(a?.displayName || h)}</b><span class="h">${li ? esc(h) : "@" + esc(h)}</span><span class="h small">${when}</span><span class="spacer"></span>${linePill(p)}${p.postType ? `<span class="pill">${esc(typeLabel(p.account, p.postType))}</span>` : ""}${KIND[p.kind] ? `<span class="pill">${KIND[p.kind]}</span>` : ""}${statusPill(p.status)}</div>
       ${target}
       ${editable ? `<textarea aria-label="Texte du post" class="tw-edit" data-edit="${esc(p.id)}" rows="4"${aria}>${esc(text)}</textarea>` : `<div class="tw-text">${markPlaceholders(text)}</div>`}
-      ${keptEdit(p)}
+      ${keptEdit(p)}${editable ? aiKept(p) : ""}
       ${editable || placeholders(text).length ? `<div class="tw-err"${editable ? ` id="ph-${esc(p.id)}"` : ""}${placeholders(text).length ? "" : " hidden"}>${phText(text)}</div>` : ""}
       <div class="tw-meta">${editable ? `${ring(n, max)}<span class="cnt ${over ? "over" : ""}" id="cnt-${esc(p.id)}" data-cnt="${esc(p.id)}">${cntText(n, max)}</span>` : ""}
         ${p.mediaFile ? `<span class="pill">🖼 image jointe</span>` : p.mediaPath ? `<span class="pill">🖼 ${esc(p.mediaPath.split("/").pop())}</span>` : ""}
@@ -1751,6 +1773,17 @@ const actions = {
     postCard(id)?.focus();
     toast("Retouche abandonnée : le post n'a pas changé");
   },
+  "ai-show"(b) { const r = aiReady.get(b.dataset.id), open = toggleDisclosure(b); if (r) r.open = open },
+  // la frappe n'existe que dans ce navigateur : seul ce clic, confirmé, l'efface
+  async "ai-take"(b) {
+    const id = b.dataset.id, p = S.posts.find(x => x.id === id);
+    if (!p || !aiHidden(p)) { render(); return toast("Rien n'est remplacé : le texte a changé depuis", true) }
+    if (!confirm("Remplacer votre frappe par la version de l'IA ? Le texte que vous avez tapé, gardé seulement dans ce navigateur, sera effacé.")) return;
+    delete edits[id];
+    render();
+    postCard(id)?.focus();
+    toast("Version de l'IA affichée");
+  },
   async restore(b) {
     if (!confirm("Restaurer cette version ? Elle devient la version courante ; l'actuelle reste dans l'historique.")) return;
     // le texte local n'est abandonné qu'une fois la version restaurée par le serveur
@@ -1763,7 +1796,7 @@ const actions = {
   async rewrite(b) {
     const id = b.dataset.id, el = $(`[data-fb="${id}"]`), fb = el.value.trim();
     if (!fb) return setFieldError(el, "Écrivez d'abord ce qu'il faut changer");
-    await run(b, () => pushThen(id, "rewrite", { feedback: fb }), "Réécrit", { wait: "Réécriture…" });
+    await aiWrite(b, () => pushThen(id, "rewrite", { feedback: fb }), "Réécrit", { wait: "Réécriture…" });
   },
   async "li-reply-draft"(b) {
     const el = $("#rp-target"), target = el.value.trim(), url = $("#rp-url").value.trim();
@@ -1785,7 +1818,7 @@ const actions = {
     out.innerHTML = r.hooks.length ? `<div class="small muted">Choisissez une première ligne, ou aucune (rien ne change sans « Appliquer ») :</div>${r.hooks.map(h => `<div class="row mt-4"><span class="fx-1">${esc(h)}</span><button class="btn sm" data-act="li-hook-apply" data-id="${esc(id)}" data-hook="${esc(h)}">Appliquer</button></div>`).join("")}` : `<div class="small muted">Aucune accroche proposée.</div>`;
     announce(r.hooks.length ? `${r.hooks.length} accroche(s) proposée(s) sous le brouillon` : "Aucune accroche proposée");
   },
-  async "li-hook-apply"(b) { await run(b, () => api(`/api/posts/${b.dataset.id}/hooks/apply`, { hook: b.dataset.hook }), "Accroche appliquée : contrôle anti-tics à relancer") },
+  async "li-hook-apply"(b) { await aiWrite(b, id => api(`/api/posts/${id}/hooks/apply`, { hook: b.dataset.hook }), "Accroche appliquée : contrôle anti-tics à relancer") },
   async "li-humanize"(b) {
     const id = b.dataset.id;
     const r = await run(b, () => pushThen(id, "humanize"), null, { wait: "Humanizer…", noReload: true }), out = liOut(id);
@@ -1798,7 +1831,7 @@ const actions = {
   },
   async "li-humanize-apply"(b) {
     const text = b.closest("[data-li-out]").dataset.text;
-    await run(b, () => api(`/api/posts/${b.dataset.id}/humanize/apply`, { text }), "Version appliquée : contrôle anti-tics à relancer");
+    await aiWrite(b, id => api(`/api/posts/${id}/humanize/apply`, { text }), "Version appliquée : contrôle anti-tics à relancer");
   },
   async "li-audit"(b) {
     const id = b.dataset.id;
