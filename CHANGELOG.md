@@ -125,6 +125,8 @@ dernière version.
 - **Relevé de veille interrompu** : les sources qui n'ont pas été lues restent à relever au passage suivant, au lieu
   d'attendre tout leur intervalle, et le journal n'annonce plus d'erreur de X pour elles. Une vraie erreur de X, délai
   dépassé compris, est toujours notée.
+- **`xgrowth <commande> --help` et `-h`** affichent l'aide, sans rien lancer ni écrire. `serve --help` démarrait un vrai
+  serveur avec son planificateur, et `run --help` le planificateur. Après `--`, `--help` reste du texte.
 - **Tri par l'IA** : quand le nombre de vues d'un contenu est inconnu, il n'est plus envoyé à l'IA, qui lisait 0. Un vrai
   0 est toujours envoyé.
 - **Un seul relevé de veille à la fois** : un passage automatique saute la veille si un relevé est déjà en cours, au lieu

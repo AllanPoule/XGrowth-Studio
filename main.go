@@ -71,7 +71,7 @@ func writeEnvelope(e envelope) {
 
 var boolFlags = map[string]bool{
 	"pretty": true, "now": true, "quote": true, "draft": true, "premium": true, "auto-triage": true,
-	"auto-draft": true, "no-scheduler": true, "help": true, "no-auth": true,
+	"auto-draft": true, "no-scheduler": true, "help": true, "h": true, "no-auth": true,
 	"auto-synthesis": true, "auto-perf-analysis": true, "automated": true, "ideas-enabled": true,
 	"ideas-auto-draft": true, "ignore": true, "comment": true,
 	// Option retirée, sans effet : elle reste connue comme option sans valeur,
@@ -186,7 +186,8 @@ func main() {
 	cmd := os.Args[1]
 	a := parseArgs(os.Args[2:])
 	pretty = a.boolean("pretty")
-	if cmd == "help" || cmd == "--help" || cmd == "-h" {
+	// avant toute commande : « serve --help » ne doit rien lancer ni écrire
+	if cmd == "help" || cmd == "--help" || cmd == "-h" || a.has("help") || a.has("h") {
 		fmt.Print(usageText)
 		return
 	}
@@ -1297,4 +1298,6 @@ VALIDATION ET PUBLICATION (rien ne part sans validation signée)
                                          studio web + planificateur (mot de passe exigé ; XGROWTH_CHANGELOG_DIR pour les changelogs locaux)
   password                               change le mot de passe du studio (stdin ou XGROWTH_NEW_PASSWORD)
   log [-n 50] | version
+  help | <commande> --help | <commande> -h
+                                         cette aide, sans rien lancer ni écrire (après « -- », --help est du texte)
 `
