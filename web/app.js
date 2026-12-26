@@ -342,6 +342,19 @@ function announce(msg) {
   requestAnimationFrame(() => { el.textContent = msg });
 }
 
+// Zones qui défilent (semaine, tableaux) : au clavier, on n'y entre que si elles débordent. Mesuré après affichage,
+// puis à chaque changement de taille ; l'arrêt reste en place tant que la zone a le focus.
+function syncScrollers() {
+  for (const el of $$("[data-scroll]")) {
+    if (el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1) el.tabIndex = 0;
+    else if (el !== document.activeElement) el.removeAttribute("tabindex");
+  }
+}
+window.addEventListener("resize", syncScrollers);
+document.addEventListener("toggle", syncScrollers, true); // « toggle » ne remonte pas : écouté à la descente
+document.addEventListener("focusout", e => { if (e.target.dataset?.scroll !== undefined) syncScrollers() });
+const scroller = label => `data-scroll role="region" aria-label="${esc(label)}"`;
+
 // aria-pressed des boutons .seg, reflet de la classe « on » (tenu à jour à chaque rendu ou clic)
 function syncSeg(root = document) {
   root.querySelectorAll(".seg button").forEach(b => {
@@ -665,6 +678,7 @@ function render(fallbackSnap) {
   (views[r] || vHome)($("#view"));
   $("#view").insertAdjacentHTML("afterbegin", liBanner());
   restoreFieldErrors();
+  syncScrollers();
   focusRestore(snap, routeChanged);
 }
 
@@ -1080,7 +1094,7 @@ function vCalendar(v) {
     : tweetCard(p, "planned");
   v.innerHTML = `<div class="head"><div><h1>Calendrier</h1><p>${planned.length} post${planned.length > 1 ? "s" : ""} planifié${planned.length > 1 ? "s" : ""} pour ${isLI(a.name) ? "" : "@"}${esc(a.handle || a.name)}. <span class="tzlabel" title="Les jours et les heures suivent le fuseau du compte, pas celui de votre navigateur">Heures : ${esc(TZ.zoneLabel(zone))}${zone !== TZ.browserZone() ? ` · votre navigateur : ${esc(TZ.zoneLabel(TZ.browserZone()))}` : ""}</span></p></div>
     <div class="row">${S.accounts.length > 1 ? ctxSelect(false, "cal-acc") : ""}${lineFilter()}<button class="btn sm" data-act="week" data-d="-1" aria-label="Semaine précédente">${I.arrowL}</button><button class="btn sm" data-act="week" data-d="0">Cette semaine</button><button class="btn sm" data-act="week" data-d="1" aria-label="Semaine suivante">${I.arrowR}</button><button class="btn sm" data-act="publish-due">${I.send} Publier ce qui est dû</button></div></div>
-    <div class="week">${days.map(k => `<div class="day ${k === today ? "today" : ""}" data-dropday="${k}"><div class="d">${TZ.dayLabel(k)}<b>${TZ.dayNum(k)}</b></div>
+    <div class="week" ${scroller("Calendrier de la semaine")}>${days.map(k => `<div class="day ${k === today ? "today" : ""}" data-dropday="${k}"><div class="d">${TZ.dayLabel(k)}<b>${TZ.dayNum(k)}</b></div>
       ${evs.filter(e => e.day === k).sort((x, y) => x.t - y.t).map(ev).join("")}</div>`).join("")}</div>
     <h2>File de publication</h2>${planned.length ? `<p class="hint mt-n6">Glissez un post sur un jour pour le caler au premier créneau libre de ce jour, ou dans la file pour changer l'ordre. Au clavier ou sur mobile : les boutons ‹ › d'un post changent son jour, ↑ ↓ changent son rang dans la file.</p>
       <div data-dropqueue>${planned.map(q).join("")}</div>` : empty(I.cal, "Rien de planifié", "Les posts validés apparaissent ici.")}`;
@@ -1151,7 +1165,7 @@ function itemCard(i) {
     ${sugg || st ? `<div class="ic-pills">${sugg}${st}</div>` : ""}
     <div class="ic-text">${esc(i.text)}</div>
     ${stoppedNote(i)}
-    <div class="small muted">${metricGlyph("♥", "J'aime")} ${nf(i.likes)} · ${metricGlyph("👁", "Vues")} ${nf(i.views)}${url ? ` · <a href="${esc(url)}" target="_blank" rel="noopener">Ouvrir sur X</a>` : ""}</div>
+    <div class="small muted">${metricGlyph("♥", "J'aime")} ${nf(i.likes)} · ${metricGlyph("👁", "Vues")} ${hasViews(i) ? nf(i.views) : NA}${url ? ` · <a href="${esc(url)}" target="_blank" rel="noopener">Ouvrir sur X</a>` : ""}</div>
     ${i.reason ? `<div class="tw-why ic-why">${I.bulb}<span>${esc(i.reason)}${i.angle ? ` — <b>angle :</b> ${esc(i.angle)}` : ""}</span></div>` : ""}
     <div class="ic-actions">
       <button class="btn primary sm" data-act="item-draft" data-id="${esc(i.id)}" data-acc="${esc(i.account)}">${I.spark} En faire un post</button>
@@ -1165,7 +1179,7 @@ function itemCard(i) {
 }
 
 // Une donnée absente s'affiche « indisponible », jamais 0 (null côté serveur).
-const NA = `<span class="muted" title="Mesure absente, ce n'est pas un zéro">indisponible</span>`;
+const NA = `<span class="muted na" title="Mesure absente, ce n'est pas un zéro">indisponible</span>`;
 const nOrNA = n => n == null ? NA : nf(n);
 const pctOrNA = n => n == null ? NA : n.toFixed(1) + " %";
 const STAT_DAYS = [["7", "7 derniers jours"], ["30", "30 derniers jours"], ["90", "90 derniers jours"], ["0", "Tout l'historique"]];
@@ -1178,7 +1192,7 @@ function statFresh(p) {
 
 function statCompare(title, groups) {
   if (!groups?.length) return "";
-  return `<div class="card tbl-wrap"><table><thead><tr><th scope="col">${esc(title)}</th><th scope="col" class="num">Posts</th><th scope="col" class="num">Eng. médian</th><th scope="col" class="num">Vues</th></tr></thead><tbody>
+  return `<div class="card tbl-wrap" ${scroller("Comparaison : " + title)}><table><thead><tr><th scope="col">${esc(title)}</th><th scope="col" class="num">Posts</th><th scope="col" class="num">Eng. médian</th><th scope="col" class="num">Vues</th></tr></thead><tbody>
     ${groups.map(g => `<tr><td>${esc(g.label)}</td><td class="num">${g.posts}</td><td class="num">${pctOrNA(g.medianEngagement)}${g.withEngagement && g.withEngagement < g.posts ? ` <span class="small muted">(${g.withEngagement}/${g.posts})</span>` : ""}</td><td class="num">${nOrNA(g.views)}${g.views != null && g.viewsPosts < g.posts ? ` <span class="small muted">(${g.viewsPosts}/${g.posts})</span>` : ""}</td></tr>`).join("")}</tbody></table></div>`;
 }
 
@@ -1214,8 +1228,9 @@ function vPublished(v) {
     <h2>Comparaisons</h2><p class="small muted">${esc(st.note)}</p>
     ${statCompare("Type de post", st.compare.kind)}${statCompare("Longueur", st.compare.length)}${statCompare("Visuel", st.compare.media)}${statCompare("Origine", st.compare.origin)}
     <h2>Abonnés</h2>${st.followers.length ? statFollowers(st.followers) : `<p>${NA}</p>`}
-    <h2>Historique</h2>${ps.length ? `<div class="card tbl-wrap"><table><thead><tr><th scope="col">Date</th><th scope="col">Post</th><th scope="col" class="num">Vues</th><th scope="col" class="num">${metricGlyph("♥", "J'aime")}</th><th scope="col" class="num">${metricGlyph("↻", "Reposts")}</th><th scope="col" class="num">Eng.</th><th scope="col">Dernier relevé</th></tr></thead><tbody>
+    <h2>Historique</h2>${ps.length ? `<div class="card tbl-wrap" ${scroller("Historique des publications")}><table><thead><tr><th scope="col">Date</th><th scope="col">Post</th><th scope="col" class="num">Vues</th><th scope="col" class="num">${metricGlyph("♥", "J'aime")}</th><th scope="col" class="num">${metricGlyph("↻", "Reposts")}</th><th scope="col" class="num">Eng.</th><th scope="col">Dernier relevé</th></tr></thead><tbody>
       ${ps.map(p => { const u = post(p.id) ? tweetURL(post(p.id)) : ""; return `<tr><td class="small muted nowrap">${fmtDate(p.publishedAt, { dateStyle: "short", timeStyle: "short" })}</td><td>${u ? `<a href="${esc(u)}" target="_blank" rel="noopener">` : ""}${esc(p.text)}${u ? "</a>" : ""}</td><td class="num">${nOrNA(p.views)}</td><td class="num">${nOrNA(p.likes)}</td><td class="num">${nOrNA(p.retweets)}</td><td class="num">${pctOrNA(p.engagementPct)}</td><td class="small nowrap">${statFresh(p)}</td></tr>` }).join("")}</tbody></table></div>` : empty(I.chart, "Aucune publication sur cette période", "Changez de période ou de compte, ou publiez : les statistiques apparaîtront ici.")}`;
+    syncScrollers();
   }).catch(e => { if (seq === statSeq && $("#statbody")) $("#statbody").innerHTML = `<p class="muted">Statistiques indisponibles : ${esc(e.message)}</p>` });
 }
 
@@ -1364,8 +1379,8 @@ function rulesBlock() {
     <div class="row mt-8"><label class="toggle"><input type="checkbox" data-setting="autoPerfAnalysis" ${S.settings.autoPerfAnalysis ? "checked" : ""}><span class="sw"></span>Analyse hebdomadaire des performances</label>
       <span class="spacer"></span><span class="small muted">Les règles de performance restent à valider.</span>
       <button class="btn sm" data-act="perf-analyze">${I.spark} Analyser les performances</button></div>
-    ${live.length ? `<table class="mt-12"><thead><tr><th>Portée</th><th>Règle</th><th>Actions</th></tr></thead><tbody>${live.map(row).join("")}</tbody></table>` : `<p class="hint">Aucune règle apprise pour l'instant.</p>`}
-    ${old.length ? `<details class="tune mt-10"><summary>Règles refusées ou retirées (${old.length})</summary><table><thead><tr><th>Portée</th><th>Règle</th><th>Actions</th></tr></thead><tbody>${old.map(row).join("")}</tbody></table></details>` : ""}`;
+    ${live.length ? `<div class="tbl-wrap mt-12" ${scroller("Règles apprises")}><table><thead><tr><th>Portée</th><th>Règle</th><th>Actions</th></tr></thead><tbody>${live.map(row).join("")}</tbody></table></div>` : `<p class="hint">Aucune règle apprise pour l'instant.</p>`}
+    ${old.length ? `<details class="tune mt-10"><summary>Règles refusées ou retirées (${old.length})</summary><div class="tbl-wrap" ${scroller("Règles refusées ou retirées")}><table><thead><tr><th>Portée</th><th>Règle</th><th>Actions</th></tr></thead><tbody>${old.map(row).join("")}</tbody></table></div></details>` : ""}`;
 }
 
 // ---- bilans:begin
@@ -1459,7 +1474,7 @@ function vSettings(v) {
       ${feedbackList()}
       ${rulesBlock()}</div>
     <h2>Journal</h2>
-    <div class="card log-box"><table><thead><tr><th>Date</th><th>Niveau</th><th>Message</th></tr></thead><tbody>${(S.log || []).slice().reverse().map(e => `<tr><td class="small muted nowrap">${fmtDate(e.at, { dateStyle: "short", timeStyle: "short" })}</td><td><span class="pill ${e.level === "error" ? "bad" : ""}">${e.level}</span></td><td class="small">${esc(e.message)}</td></tr>`).join("") || `<tr><td colspan="3" class="muted">Rien pour l'instant.</td></tr>`}</tbody></table></div>`;
+    <div class="card log-box" ${scroller("Journal")}><table><thead><tr><th>Date</th><th>Niveau</th><th>Message</th></tr></thead><tbody>${(S.log || []).slice().reverse().map(e => `<tr><td class="small muted nowrap">${fmtDate(e.at, { dateStyle: "short", timeStyle: "short" })}</td><td><span class="pill ${e.level === "error" ? "bad" : ""}">${e.level}</span></td><td class="small">${esc(e.message)}</td></tr>`).join("") || `<tr><td colspan="3" class="muted">Rien pour l'instant.</td></tr>`}</tbody></table></div>`;
   $$("[data-setting]", v).forEach(i => i.onchange = () => run(null, () => api("/api/settings", { [i.dataset.setting]: i.type === "number" ? Number(i.value) : i.checked }), "Réglage enregistré"));
   $$("[data-fb-cat]", v).forEach(sel => sel.onchange = () => run(null, () => api(`/api/learnings/${sel.dataset.fbCat}`, { category: sel.value }), "Catégorie enregistrée"));
   $$("[data-timing-mode]", v).forEach(sel => sel.onchange = () => {
@@ -1753,7 +1768,7 @@ const actions = {
   async "item-draft"(b) { await run(b, () => api("/api/draft", { account: b.dataset.acc, item: b.dataset.id, n: 2 }), "Brouillons ajoutés à « À valider »", { wait: "Écriture…" }) },
   async "item-reply"(b) { await run(b, () => api("/api/reply", { account: b.dataset.acc, ref: b.dataset.tid }), "Réponse ajoutée à « À valider »", { wait: "Écriture…" }) },
   async "item-quote"(b) { await run(b, () => api("/api/reply", { account: b.dataset.acc, ref: b.dataset.tid, quote: true }), "Citation ajoutée à « À valider »", { wait: "Écriture…" }) },
-  async metrics(b) { await run(b, () => api("/api/metrics", {}), r => `${r.updated} post(s) mis à jour`) },
+  async metrics(b) { await run(b, () => api("/api/metrics", {}), r => `${r.updated} post(s) mis à jour${r.notFound ? ` · ${r.notFound} introuvable(s) sur X` : ""}`) },
   async pick(b) { S.ai = { provider: b.dataset.p, model: "" }; render() },
   async "ai-refresh"(b) { P = await run(b, () => api("/api/providers?refresh=1"), "Détection terminée", { noReload: true }); render() },
   async "ai-test"(b) {
