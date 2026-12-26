@@ -17,7 +17,7 @@ function open(posts = [draft("p1", "texte un"), draft("p2", "texte deux")]) {
   const server = { state: state(posts), onState: null };
   const app = loadStudio({
     hash: "#/queue",
-    names: ["edits", "editBases", "pushEdit", "render", "run", "api", "actions", "store", "location"],
+    names: ["edits", "editBases", "pushEdit", "render", "run", "api", "actions", "store", "location", "window"],
     api: url => {
       if (url === "/api/reddit") return server.reddit || {};
       if (url === "/api/sources") return {};
@@ -218,6 +218,134 @@ test("un écran d'accès ou une fenêtre ouverts pendant la requête ne sont pas
 
   assert.equal(app.stateCalls(), 1, "la requête est bien partie");
   assert.ok(app.$("#assistant"));
+});
+
+const DOWN = "Le serveur ne répond pas. Votre texte est conservé : réessayez dans un instant.";
+const OFFLINE = "Le serveur ne répond pas : les données affichées datent. Nouvel essai automatique.";
+const toasts = app => app.document.querySelectorAll("#toasts .toast-msg").map(t => t.textContent);
+const unreachable = () => Promise.reject(new TypeError("Failed to fetch"));
+// remplace fetch par une panne réseau réelle (rejet), pas par une réponse 500
+function cut(app, respond = unreachable) {
+  const real = app.window.fetch;
+  app.window.fetch = (url, opt) => { app.calls.push({ url }); return respond(url, opt); };
+  return () => { app.window.fetch = real; };
+}
+
+test("serveur injoignable : api() répond en français, jamais avec le message du navigateur", async () => {
+  const app = open();
+  const reply = (status, json) => async () => ({ status, json });
+  const badJSON = async () => { throw Object.assign(new Error("Unexpected token <"), { name: "SyntaxError" }); };
+  for (const respond of [unreachable, reply(502, badJSON), reply(503, badJSON), reply(504, badJSON), reply(200, async () => { throw new TypeError("network error"); })]) {
+    cut(app, respond);
+    await assert.rejects(app.api("/api/state"), { message: DOWN });
+    await assert.rejects(app.api("/api/posts/p1/reject", {}), { message: DOWN });
+  }
+  cut(app, reply(200, badJSON));
+  await assert.rejects(app.api("/api/state"), { message: "réponse invalide du serveur (200)" });
+});
+
+test("« Enregistrer » hors ligne : message en français, texte conservé", async () => {
+  const app = open();
+  app.type(app.area("p1"), "ma retouche");
+  cut(app);
+  await assert.rejects(app.run(null, () => app.pushEdit("p1")));
+
+  assert.deepEqual(toasts(app), [DOWN]);
+  assert.equal(app.edits.p1, "ma retouche");
+  assert.equal(app.area("p1").value, "ma retouche");
+});
+
+test("« Restaurer » hors ligne : le texte non enregistré reste", async () => {
+  const app = open();
+  app.type(app.area("p1"), "ma retouche");
+  app.blur();
+  cut(app);
+  await assert.rejects(app.actions.restore({ dataset: { id: "p1", idx: "0" }, getAttribute: () => null, setAttribute() {}, removeAttribute() {}, innerHTML: "", textContent: "" }));
+  assert.equal(app.edits.p1, "ma retouche");
+});
+
+test("relèves en échec : la mention vient au deuxième échec, sans message répété, puis part au retour", async () => {
+  const app = open();
+  const restore = cut(app);
+  await app.tick();
+  assert.equal(app.note(), "", "un échec isolé ne dit rien");
+  await app.tick();
+  assert.equal(app.note(), OFFLINE);
+  const node = app.$("#sync-note").childNodes[0];
+  await app.tick();
+  await app.tick();
+  assert.ok(app.$("#sync-note").childNodes[0] === node, "la mention n'est pas réécrite, donc pas annoncée de nouveau");
+  assert.deepEqual(toasts(app), [], "aucun message par relève");
+
+  restore();
+  await app.tick();
+  assert.equal(app.note(), "");
+  assert.deepEqual(toasts(app), ["Le serveur répond de nouveau"]);
+  await app.tick();
+  assert.deepEqual(toasts(app), ["Le serveur répond de nouveau"]);
+});
+
+test("tant que tout va bien, aucun message ; un état reçu par une action retire aussi la mention", async () => {
+  const app = open();
+  await app.tick();
+  assert.deepEqual(toasts(app), [], "aucun « de nouveau » sans panne");
+
+  const restore = cut(app);
+  await app.tick();
+  await app.tick();
+  restore();
+  await app.api("/api/state"); // hors relève
+  assert.equal(app.note(), "");
+  assert.deepEqual(toasts(app), ["Le serveur répond de nouveau"]);
+});
+
+test("un succès entre deux échecs remet le compte à zéro", async () => {
+  const app = open();
+  let restore = cut(app);
+  await app.tick();
+  restore();
+  await app.tick();
+  cut(app);
+  await app.tick();
+  assert.equal(app.note(), "");
+});
+
+test("serveur muet puis saisie : la relève voit le retour sans toucher à S ni à l'écran", async () => {
+  const app = open();
+  const restore = cut(app);
+  await app.tick();
+  await app.tick();
+  const ta = app.area("p1");
+  ta.focus();
+  await app.tick();
+  assert.equal(app.note(), OFFLINE, "toujours muet : la mention reste");
+  assert.equal(app.stateCalls(), 3);
+
+  restore();
+  app.server.state = state([draft("p1", "autre", 2)]);
+  await app.tick();
+  assert.ok(app.area("p1") === ta, "aucun rendu");
+  assert.equal(app.note(), PAUSE);
+  app.type(ta, "complété");
+  assert.equal(app.editBases.p1, 1);
+});
+
+test("une session expirée pendant la relève n'est pas comptée comme une panne", async () => {
+  const app = open();
+  cut(app, async url => ({ status: url === "/api/state" ? 401 : 200, json: async () => ({ ok: url !== "/api/state", data: {} }) }));
+  await app.tick();
+  app.$("#root").innerHTML = '<div id="view"></div>';
+  await app.tick();
+  assert.equal(app.note(), "");
+});
+
+test("la relève a une échéance : sans réponse, elle ne bloque pas les suivantes", async () => {
+  const app = open();
+  let signal;
+  app.window.AbortSignal = AbortSignal;
+  cut(app, async (url, opt) => { signal = opt.signal; throw new Error("coupé"); });
+  await app.tick();
+  assert.ok(signal instanceof AbortSignal);
 });
 
 test("la mention de la relève est dans la page servie", () => {

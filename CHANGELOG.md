@@ -10,6 +10,9 @@ dernière version.
 - **Un brouillon non enregistré ne fige plus l'écran** : les compteurs et les autres posts continuent de se mettre à
   jour, le texte saisi reste affiché et garde sa version d'origine. Rien n'est redessiné pendant la saisie ni pendant
   une action, et une réponse partie avant une action est ignorée. Quand la mise à jour est retenue, l'écran le dit.
+- **Serveur injoignable** : un message en français remplace celui du navigateur. Après deux mises à jour en échec,
+  l'écran dit que les données datent, puis retire la mention quand le serveur répond. « Restaurer » ne jette plus le
+  texte non enregistré quand la demande échoue.
 
 ### Règles apprises
 - **Plus d'acceptation d'office** : l'interrupteur « Appliquer d'office les règles proposées » et l'option

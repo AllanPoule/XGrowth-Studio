@@ -149,6 +149,18 @@ let dirty = false;       // formulaire modifié et pas encore enregistré : pas 
 document.addEventListener("input", e => { if (e.target.closest("#view") && (!(e.target.dataset.edit in edits) || e.target.closest("[data-fresh]"))) dirty = true });
 let writes = 0;          // avance au départ et au retour de chaque écriture : une relève partie avant est périmée
 let writing = 0;         // écritures en cours
+const DOWN_MSG = "Le serveur ne répond pas. Votre texte est conservé : réessayez dans un instant.";
+const OFFLINE_NOTE = "Le serveur ne répond pas : les données affichées datent. Nouvel essai automatique.";
+let pollFailures = 0;    // relèves en échec d'affilée
+let offline = false;     // la mention OFFLINE_NOTE est affichée
+// un état reçu, par la relève ou par une action : retire la mention et le dit une seule fois
+function serverBack() {
+  pollFailures = 0;
+  if (!offline) return;
+  offline = false;
+  syncNote("");
+  toast("Le serveur répond de nouveau");
+}
 
 const PROVIDER_STYLE = {
   "claude-code": { c: "p-claude-code", l: "CC" },
@@ -163,16 +175,23 @@ async function api(path, body, extra) {
   const write = body !== undefined;
   if (write) { writes++; writing++ }
   let r;
+  // jamais le message du navigateur (« Failed to fetch »)
   try { r = await fetch(path, { credentials: "same-origin", ...opt, ...extra }) }
+  catch { throw new Error(DOWN_MSG) }
   finally { if (write) { writes++; writing-- } }
   let e;
-  try { e = await r.json() } catch { throw new Error("réponse invalide du serveur (" + r.status + ")") }
+  try { e = await r.json() } catch (x) {
+    // connexion coupée en cours de réponse, ou relais qui ne joint pas le studio : même phrase
+    if (x?.name !== "SyntaxError" || [502, 503, 504].includes(r.status)) throw new Error(DOWN_MSG);
+    throw new Error("réponse invalide du serveur (" + r.status + ")");
+  }
   if (r.status === 401 && !path.startsWith("/api/auth/")) { boot(); throw new Error("session expirée") }
   if (!e.ok) { const err = new Error(e.error?.message || "erreur"); err.data = e.data; throw err }
   if (path === "/api/state" && e.data) {
     // toujours des listes, même vides : l'interface les parcourt sans test
     for (const k of ["accounts", "posts", "items", "learnings", "rules", "log", "calendar"]) if (!Array.isArray(e.data[k])) e.data[k] = [];
     e.data.settings ||= {};
+    serverBack();
   }
   return e.data;
 }
@@ -1515,7 +1534,8 @@ const actions = {
   },
   async restore(b) {
     if (!confirm("Restaurer cette version ? Elle devient la version courante ; l'actuelle reste dans l'historique.")) return;
-    await run(b, async () => { delete edits[b.dataset.id]; return api(`/api/posts/${b.dataset.id}/restore`, { index: +b.dataset.idx }) }, "Version restaurée");
+    // le texte local n'est abandonné qu'une fois la version restaurée par le serveur
+    await run(b, async () => { const r = await api(`/api/posts/${b.dataset.id}/restore`, { index: +b.dataset.idx }); delete edits[b.dataset.id]; return r }, "Version restaurée");
   },
   async reject(b) {
     const id = b.dataset.id, reason = $(`[data-fb="${id}"]`).value.trim() || prompt("Pourquoi ? (facultatif, l'IA en tiendra compte)") || "";
@@ -2356,12 +2376,20 @@ let polling = false; // une seule relève à la fois
 // Un brouillon non enregistré ne retient pas la relève : son texte et sa version de base restent dans `edits`.
 async function poll() {
   if (polling || !S || busy || document.hidden || $(".overlay")) return;
-  if (typing() || dirty) return syncNote(PAUSE_NOTE);
+  // serveur muet : la relève interroge quand même, pour voir son retour ; S reste protégé au retour
+  if ((typing() || dirty) && !offline) return syncNote(PAUSE_NOTE);
   polling = true;
   const seen = writes;
   try {
-    // sans échéance, une requête restée sans réponse arrêterait toutes les relèves suivantes
-    const next = await api("/api/state", undefined, { signal: globalThis.AbortSignal?.timeout(20000) });
+    let next;
+    try {
+      // sans échéance, une requête restée sans réponse arrêterait toutes les relèves suivantes
+      next = await api("/api/state", undefined, { signal: globalThis.AbortSignal?.timeout(20000) });
+    } catch (e) {
+      // un seul échec peut être un aléa : la mention vient au deuxième. Une session expirée n'en est pas un.
+      if (e.message !== "session expirée" && ++pollFailures >= 2) { offline = true; syncNote(OFFLINE_NOTE) }
+      return;
+    }
     // tout est revérifié au retour, avant de toucher à S : une action ou une saisie a pu commencer entre-temps
     if (writes !== seen || writing || busy || $(".overlay")) return;
     if (typing() || dirty) return syncNote(PAUSE_NOTE);
