@@ -470,38 +470,42 @@ test("Intl.DateTimeFormat et Intl.NumberFormat sont mémoïsés dans app.js et t
     RelativeTimeFormat: Intl.RelativeTimeFormat,
   };
 
-  const app = loadApp({ intlOverride: CountingIntl });
+  // Vérification de tz.js + app.js avec le même Intl instrumenté (fmtDate délègue à TZ.format)
+  const tzCtx = vm.createContext({
+    Intl: CountingIntl,
+    Date,
+    Map,
+    JSON,
+    Array,
+    Number,
+    Promise,
+    module: { exports: {} },
+  });
+  vm.runInContext(TZ_SRC, tzCtx, { filename: "web/tz.js" });
+  const TZ = tzCtx.module.exports;
+
+  const app = loadApp({ intlOverride: CountingIntl, tzOverride: TZ });
   const baseNF = nfCount; // 2 instances créées au chargement (nfStandard, nfCompact)
-  const baseDTF = dtfCount;
+  // Chauffe le fuseau du navigateur et les deux jeux d'options dans le même tour
+  app.fmtDate("2026-12-19T10:00:00Z");
+  app.fmtDate("2026-12-19T10:00:00Z", { dateStyle: "short", timeStyle: "short" });
+  const afterWarmupDTF = dtfCount;
 
   for (let i = 0; i < 50; i++) {
     app.fmtDate("2026-12-19T10:00:00Z");
     app.fmtDate("2026-12-19T10:00:00Z", { dateStyle: "short", timeStyle: "short" });
     app.nf(i * 500);
   }
-  assert.equal(dtfCount - baseDTF, 2, "seulement 2 DateTimeFormat alloués pour 100 appels");
+  assert.equal(dtfCount - afterWarmupDTF, 0, "aucun DateTimeFormat supplémentaire alloué sur 100 appels fmtDate");
   assert.equal(nfCount - baseNF, 0, "aucun NumberFormat supplémentaire alloué");
 
-  // Vérification de tz.js dans un contexte dédié
-  let tzDTF = 0;
-  const tzCtx = vm.createContext({
-    Intl: { DateTimeFormat: function (...args) { tzDTF++; return new RealDTF(...args) } },
-    Date,
-    Map,
-    JSON,
-    Array,
-    Number,
-    module: { exports: {} },
-  });
-  vm.runInContext(TZ_SRC, tzCtx, { filename: "web/tz.js" });
-  const TZ = tzCtx.module.exports;
-  const startTzDTF = tzDTF;
+  const startTzDTF = dtfCount;
   for (let i = 0; i < 40; i++) {
     TZ.zoneOf({ timezone: "Europe/Paris" });
     TZ.dayLabel("2026-12-20");
     TZ.zoneLabel("Europe/Paris", Date.UTC(2026, 11, 20));
   }
-  assert.equal(tzDTF - startTzDTF, 2, "validZone et zoneLabel n'allouent qu'une fois par fuseau (dayLabel est pré-alloué)");
+  assert.equal(dtfCount - startTzDTF, 3, "validZone, dayLabel et zoneLabel n'allouent qu'une fois chacun pour 120 appels");
 });
 
 test("syncSeg n'observe plus document.body et met à jour aria-pressed à la demande", () => {
