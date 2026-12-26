@@ -144,7 +144,11 @@ async function pushEdit(id) {
 }
 let busy = false;
 let dirty = false;       // formulaire modifié et pas encore enregistré : pas de rafraîchissement automatique
-document.addEventListener("input", e => { if (e.target.closest("#view")) dirty = true });
+// Un brouillon gardé dans `edits` ne compte pas : un rendu le réaffiche tel quel. Sauf dans « Tout juste écrits »,
+// un bloc ajouté après le rendu, qu'un nouveau rendu ferait disparaître.
+document.addEventListener("input", e => { if (e.target.closest("#view") && (!(e.target.dataset.edit in edits) || e.target.closest("[data-fresh]"))) dirty = true });
+let writes = 0;          // avance au départ et au retour de chaque écriture : une relève partie avant est périmée
+let writing = 0;         // écritures en cours
 
 const PROVIDER_STYLE = {
   "claude-code": { c: "p-claude-code", l: "CC" },
@@ -154,9 +158,13 @@ const PROVIDER_STYLE = {
 };
 
 // ------------------------------------------------------------------ API
-async function api(path, body) {
+async function api(path, body, extra) {
   const opt = body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json", "X-XGrowth": "1" }, body: JSON.stringify(body) };
-  const r = await fetch(path, { credentials: "same-origin", ...opt });
+  const write = body !== undefined;
+  if (write) { writes++; writing++ }
+  let r;
+  try { r = await fetch(path, { credentials: "same-origin", ...opt, ...extra }) }
+  finally { if (write) { writes++; writing-- } }
   let e;
   try { e = await r.json() } catch { throw new Error("réponse invalide du serveur (" + r.status + ")") }
   if (r.status === 401 && !path.startsWith("/api/auth/")) { boot(); throw new Error("session expirée") }
@@ -279,7 +287,10 @@ async function run(btn, fn, okMsg, opts = {}) {
   }
 }
 
-async function refresh(snap) { S = await api("/api/state"); render(snap) }
+async function refresh(snap) { S = await api("/api/state"); syncNote(""); render(snap) }
+
+// Mention hors de #root : elle survit aux rendus, et n'est réécrite (donc annoncée) que si elle change.
+function syncNote(msg) { const el = $("#sync-note"); if (el && el.textContent !== msg) el.textContent = msg }
 
 // ------------------------------------------------------------------ formats
 const fmtDate = (t, opts = { dateStyle: "medium", timeStyle: "short" }) => t ? new Intl.DateTimeFormat("fr-FR", opts).format(new Date(t)) : "";
@@ -1486,7 +1497,7 @@ const actions = {
     if (route() === "queue") return render();
     render();
     const out = $("#gen-" + ctx);
-    if (out) out.innerHTML = `<h2>Tout juste écrits</h2>${ps.map(p => tweetCard(S.posts.find(x => x.id === p.id) || p, "edit")).join("")}`, vQueueBind();
+    if (out) out.innerHTML = `<div data-fresh><h2>Tout juste écrits</h2>${ps.map(p => tweetCard(S.posts.find(x => x.id === p.id) || p, "edit")).join("")}</div>`, vQueueBind();
   },
   async validate(b) { await doValidate(b, {}) },
   async now(b) { if (confirm("Publier ce post sur X dans la minute ?")) await doValidate(b, { now: true }) },
@@ -2160,7 +2171,7 @@ function vReddit(v) {
   if (sel) sel.onchange = e => { store.set("rdAcc", e.target.value); render(); }; // tout l'écran suit : listes, réglages, compteur
   vQueueBind();
   setTimeout(loadSources, 0);
-  if (!RDT) api("/api/reddit").then(r => { RDT = r; if (route() === "reddit" && !dirty) render() }).catch(() => {});
+  if (!RDT) api("/api/reddit").then(r => { RDT = r; if (route() === "reddit" && !dirty && !typing()) render() }).catch(() => {});
 }
 
 Object.assign(actions, {
@@ -2339,11 +2350,24 @@ Object.assign(actions, {
 });
 
 // ------------------------------------------------------------------ rafraîchissement
-setInterval(async () => {
-  if (!S || busy || document.hidden || $(".overlay")) return;
-  if (document.activeElement && /TEXTAREA|INPUT|SELECT/.test(document.activeElement.tagName)) return;
-  if (Object.keys(edits).length || dirty) return;
-  try { S = await api("/api/state"); render() } catch {}
-}, 25000);
+const typing = () => !!document.activeElement && /TEXTAREA|INPUT|SELECT/.test(document.activeElement.tagName);
+const PAUSE_NOTE = "Mise à jour en pause : saisie en cours ou non enregistrée.";
+let polling = false; // une seule relève à la fois
+// Un brouillon non enregistré ne retient pas la relève : son texte et sa version de base restent dans `edits`.
+async function poll() {
+  if (polling || !S || busy || document.hidden || $(".overlay")) return;
+  if (typing() || dirty) return syncNote(PAUSE_NOTE);
+  polling = true;
+  const seen = writes;
+  try {
+    // sans échéance, une requête restée sans réponse arrêterait toutes les relèves suivantes
+    const next = await api("/api/state", undefined, { signal: globalThis.AbortSignal?.timeout(20000) });
+    // tout est revérifié au retour, avant de toucher à S : une action ou une saisie a pu commencer entre-temps
+    if (writes !== seen || writing || busy || $(".overlay")) return;
+    if (typing() || dirty) return syncNote(PAUSE_NOTE);
+    S = next; syncNote(""); render();
+  } catch {} finally { polling = false }
+}
+setInterval(poll, 25000);
 
 boot();

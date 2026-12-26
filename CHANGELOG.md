@@ -6,6 +6,11 @@ dernière version.
 
 ## Non publié
 
+### Mise à jour automatique
+- **Un brouillon non enregistré ne fige plus l'écran** : les compteurs et les autres posts continuent de se mettre à
+  jour, le texte saisi reste affiché et garde sa version d'origine. Rien n'est redessiné pendant la saisie ni pendant
+  une action, et une réponse partie avant une action est ignorée. Quand la mise à jour est retenue, l'écran le dit.
+
 ### Règles apprises
 - **Plus d'acceptation d'office** : l'interrupteur « Appliquer d'office les règles proposées » et l'option
   `settings --rules-auto-accept` sont retirés. Toute règle proposée par l'IA attend que vous l'acceptiez. Un réglage
