@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"maps"
 	neturl "net/url"
-	"os"
 	"regexp"
 	"slices"
 	"sort"
@@ -53,9 +52,7 @@ func NewStudio(store *Store) *Studio {
 		ai:    NewAI,
 		now:   time.Now,
 		liCfg: liConfigFromEnv,
-		logf: func(format string, args ...any) {
-			fmt.Fprintf(os.Stderr, "xgrowth : "+format+"\n", args...)
-		},
+		logf:  stderrLogf,
 	}
 	// le backend LinkedIn lit ses jetons dans le dossier de données de CE studio
 	s.backendFor = func(a *Account) (XBackend, error) {

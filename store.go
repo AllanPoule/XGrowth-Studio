@@ -366,6 +366,15 @@ type Store struct {
 	// (durable) ; non exporté, aucune variable d'environnement ni drapeau :
 	// seuls des tests de simulation sur 24 h le posent.
 	noFsync bool
+	// backupDown : la sauvegarde du jour échoue (voir dailyBackup).
+	backupDown bool
+	// logf écrit dans le journal du processus (sortie d'erreur).
+	logf func(format string, args ...any)
+}
+
+// stderrLogf écrit une ligne sur la sortie d'erreur.
+func stderrLogf(format string, args ...any) {
+	fmt.Fprintf(os.Stderr, "xgrowth : "+format+"\n", args...)
 }
 
 // writeFile écrit path comme writeFileDurable, sauf si noFsync est posé.
@@ -388,7 +397,7 @@ func OpenStore(dir string) (*Store, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
-	s := &Store{path: filepath.Join(dir, "data.json")}
+	s := &Store{path: filepath.Join(dir, "data.json"), logf: stderrLogf}
 	lf, err := os.OpenFile(filepath.Join(dir, ".lock"), os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return nil, err
@@ -526,11 +535,29 @@ func (s *Store) write(skipSame bool) error {
 
 // dailyBackup fait la sauvegarde du jour si elle manque. Un échec n'invalide
 // pas l'écriture principale. Appelée aussi quand data.json n'est pas réécrit :
-// un studio au repos garde sa sauvegarde quotidienne.
+// un studio au repos garde sa sauvegarde quotidienne. Une sauvegarde en échec
+// est réessayée à chaque appel ; le journal du processus ne le dit qu'au début
+// de la panne et à son retour, sans chemin de fichier.
 func (s *Store) dailyBackup() {
-	if err := backupIfDue(filepath.Dir(s.path), time.Now()); err != nil {
-		fmt.Fprintln(os.Stderr, "xgrowth : sauvegarde impossible :", err)
+	err := backupIfDue(filepath.Dir(s.path), time.Now())
+	if down := err != nil; down != s.backupDown {
+		s.backupDown = down
+		if down {
+			s.logf("sauvegarde du jour impossible (%s), nouvel essai à chaque passage", errnoText(err))
+		} else {
+			s.logf("sauvegarde du jour rétablie")
+		}
 	}
+}
+
+// errnoText : la cause donnée par le système (« no space left on device »), sans
+// le chemin que contient l'erreur complète.
+func errnoText(err error) string {
+	var no syscall.Errno
+	if errors.As(err, &no) {
+		return no.Error()
+	}
+	return "cause inconnue"
 }
 
 // View donne un accès en lecture sous verrou.
