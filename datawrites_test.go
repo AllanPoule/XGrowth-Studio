@@ -160,6 +160,37 @@ func TestFailedWriteIsRetriedOnceByProbe(t *testing.T) {
 	}
 }
 
+// L'essai du disque utilise data.json.tmp, comme toute écriture : sans le verrou
+// entre processus, il remplacerait par des zéros le fichier qu'un autre
+// processus est sur le point de renommer en data.json.
+func TestDiskProbeWaitsForOtherProcessLock(t *testing.T) {
+	dir := t.TempDir()
+	s, other := openStore(t, dir), openStore(t, dir)
+	if err := other.flock(syscall.LOCK_EX); err != nil {
+		t.Fatal(err)
+	}
+	half := []byte("écriture en cours d'un autre processus")
+	if err := os.WriteFile(s.path+".tmp", half, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan bool, 1)
+	go func() { done <- s.SaveFailing() }()
+	select {
+	case <-done:
+		t.Fatal("essai fait pendant l'écriture d'un autre processus")
+	case <-time.After(200 * time.Millisecond):
+	}
+	if b, err := os.ReadFile(s.path + ".tmp"); err != nil || string(b) != string(half) {
+		t.Fatalf("fichier temporaire de l'autre processus modifié (err %v)", err)
+	}
+	if err := other.flock(syscall.LOCK_UN); err != nil {
+		t.Fatal(err)
+	}
+	if <-done {
+		t.Fatal("disque sain annoncé en panne")
+	}
+}
+
 // Écriture en attente, puis un autre processus écrit data.json : SaveFailing
 // relit d'abord le fichier et n'écrase pas ce qui vient d'arriver.
 func TestDiskProbeRereadsForeignWrite(t *testing.T) {

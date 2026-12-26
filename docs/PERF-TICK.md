@@ -6,6 +6,8 @@ Mesure seule : aucun code de production modifié. Machine : arm64, 4 cœurs, ext
 
 ## 1. Profil mesuré d'un Tick au repos (3 comptes, 30 posts)
 
+Mesures d'avant les sections 6 et 7 : `Snapshot` passait alors par du JSON.
+
 Commande (`benchstat` absent : moyennes à la main). Rejeu du 11/12/2026, `-count=3`, charge machine 5,6 à 6,8 (`uptime`, 4 cœurs) :
 
     go test -run '^$' -bench . -benchmem -count=3
@@ -105,5 +107,30 @@ changeait rien. Les comptes de la section 1 datent d'avant ce changement.
 | Octets écrits par le `Store` | 14,9 Mo | 8,4 Ko (2 essais et `scheduler.json`) |
 | Durée (une série de 25 passages, machine partagée) | 821 ms | 682 ms |
 
-Le reste de la durée est la copie des données en mémoire (`Snapshot`, copie de travail d'`Update`), inchangée ici.
+Le reste de la durée est surtout la copie des données en mémoire (`Snapshot`, copie de travail d'`Update`) : voir la
+section 7.
 Rejouer : `go test -run '^$' -bench TickIdleLarge -benchtime 25x .`
+
+## 7. Copie champ par champ et réponses compressées
+
+- **`Data.Clone`** remplace l'aller-retour JSON de `Snapshot` et de la copie de travail d'`Update`. Tout nouveau champ de
+  `Data` qui contient une liste, une carte ou un pointeur doit y être copié : `TestDataCloneCompleteness` remplit chaque
+  champ par réflexion et échoue si l'un d'eux est oublié ou partagé avec l'original.
+- **`gzipGET`** compresse les réponses JSON des requêtes GET, en plus des fichiers du studio, avec des compresseurs
+  réutilisés (`gzipWriters`). Les réponses JSON restent en `no-store`.
+- **Images des posts** : `ETag` et `private, no-cache`. Le navigateur redemande l'image à chaque fois et reçoit un 304
+  sans contenu si elle n'a pas changé ; la connexion est contrôlée avant.
+
+Données fictives, 26/12/2026, Go 1.27.5, une série de 12 appels, machine partagée (charge 5 à 7) : ordres de grandeur.
+
+| | Avant | Après |
+|---|---|---|
+| Passage au repos, 5 Mo (`BenchmarkTickIdleLarge`) | 710 ms | 84 ms |
+
+| `/api/state`, 1 000 posts (`BenchmarkStateLarge`) | Sans gzip | Avec gzip |
+|---|---|---|
+| Taille | 745 Ko | 235 Ko |
+| Durée côté serveur | 10 ms | 16 ms |
+
+La compression coûte donc environ 6 ms de calcul par réponse de cette taille.
+Rejouer : `go test -run '^$' -bench 'TickIdleLarge|StateLarge' -benchtime 12x .`

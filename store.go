@@ -11,8 +11,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -628,9 +630,10 @@ func (s *Store) update(fn func(d *Data) error, keepOnSaveError bool) error {
 		return err
 	}
 	// travaille sur une copie : si fn échoue, rien n'est modifié en mémoire
-	b, _ := json.Marshal(s.data)
-	work := &Data{}
-	_ = json.Unmarshal(b, work)
+	work := s.data.Clone()
+	if work == nil {
+		work = &Data{}
+	}
 	if err := fn(work); err != nil {
 		return err
 	}
@@ -646,17 +649,17 @@ func (s *Store) update(fn func(d *Data) error, keepOnSaveError bool) error {
 	return err
 }
 
-// Snapshot renvoie une copie profonde (via JSON) pour la lire sans verrou.
+// Snapshot renvoie une copie profonde pour la lire sans verrou.
 func (s *Store) Snapshot() *Data {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	_ = s.flock(syscall.LOCK_SH)
 	defer s.flock(syscall.LOCK_UN)
 	_ = s.reload()
-	b, _ := json.Marshal(s.data)
-	d := &Data{}
-	_ = json.Unmarshal(b, d)
-	return d
+	if s.data == nil {
+		return &Data{}
+	}
+	return s.data.Clone()
 }
 
 func newID(prefix string) string {
@@ -799,3 +802,167 @@ func validLinkedInLine(l string) bool {
 
 // isLinkedIn : le compte publie sur LinkedIn (tout autre compte est un compte X).
 func isLinkedIn(a *Account) bool { return a != nil && a.Platform == PlatformLinkedIn }
+
+// ---------------------------------------------------------------- copie profonde
+
+func clonePtr[T any](p *T) *T {
+	if p == nil {
+		return nil
+	}
+	v := *p
+	return &v
+}
+
+func cloneSettings(s Settings) Settings {
+	s.Competitors = slices.Clone(s.Competitors)
+	s.BannedPhrases = slices.Clone(s.BannedPhrases)
+	s.WatchSeenAt = clonePtr(s.WatchSeenAt)
+	s.Rules = slices.Clone(s.Rules)
+	s.PostTypes = slices.Clone(s.PostTypes)
+	s.LastSynthesisAt = clonePtr(s.LastSynthesisAt)
+	s.LastPerfAnalysisAt = clonePtr(s.LastPerfAnalysisAt)
+	s.PerfState = maps.Clone(s.PerfState)
+	return s
+}
+
+func cloneAccount(a Account) Account {
+	a.Slots = slices.Clone(a.Slots)
+	a.Topics = slices.Clone(a.Topics)
+	a.Watch = slices.Clone(a.Watch)
+	a.Sources.Reddit.Subs = slices.Clone(a.Sources.Reddit.Subs)
+	a.Sources.Reddit.Keywords = slices.Clone(a.Sources.Reddit.Keywords)
+	a.Sources.Reddit.Warmup = clonePtr(a.Sources.Reddit.Warmup)
+	a.Sources.Reddit.ChildNames = slices.Clone(a.Sources.Reddit.ChildNames)
+	a.Examples = slices.Clone(a.Examples)
+	a.PostTypes = slices.Clone(a.PostTypes)
+	a.Ideas.Themes = slices.Clone(a.Ideas.Themes)
+	a.Timing.Jitter = clonePtr(a.Timing.Jitter)
+	a.PausedAt = clonePtr(a.PausedAt)
+	return a
+}
+
+func clonePost(p Post) Post {
+	p.HandledAt = clonePtr(p.HandledAt)
+	p.ScheduledAt = clonePtr(p.ScheduledAt)
+	p.ValidatedAt = clonePtr(p.ValidatedAt)
+	p.PublishedAt = clonePtr(p.PublishedAt)
+	p.History = slices.Clone(p.History)
+	p.Metrics = clonePtr(p.Metrics)
+	p.TicCheckedAt = clonePtr(p.TicCheckedAt)
+	p.Tics = slices.Clone(p.Tics)
+	p.Warnings = slices.Clone(p.Warnings)
+	if p.Reddit != nil {
+		r := *p.Reddit
+		r.ChildNames = slices.Clone(r.ChildNames)
+		p.Reddit = &r
+	}
+	return p
+}
+
+func cloneItem(it Item) Item {
+	it.TriagedAt = clonePtr(it.TriagedAt)
+	return it
+}
+
+func cloneCampaign(c Campaign) Campaign {
+	if c.Pains != nil {
+		pains := make([]Pain, len(c.Pains))
+		for i, p := range c.Pains {
+			p.Searches = slices.Clone(p.Searches)
+			p.Matches = slices.Clone(p.Matches)
+			p.NonMatches = slices.Clone(p.NonMatches)
+			pains[i] = p
+		}
+		c.Pains = pains
+	}
+	return c
+}
+
+func cloneCandidate(c Candidate) Candidate {
+	c.DraftedAt = clonePtr(c.DraftedAt)
+	return c
+}
+
+func cloneInboxEntry(e InboxEntry) InboxEntry {
+	return e
+}
+
+func cloneRuleProposal(r RuleProposal) RuleProposal {
+	r.Evidence = slices.Clone(r.Evidence)
+	r.Signals = slices.Clone(r.Signals)
+	r.DecidedAt = clonePtr(r.DecidedAt)
+	r.ReviewAt = clonePtr(r.ReviewAt)
+	r.Examples = slices.Clone(r.Examples)
+	return r
+}
+
+func cloneIdea(i Idea) Idea {
+	i.DecidedAt = clonePtr(i.DecidedAt)
+	return i
+}
+
+func clonePtrSlice[T any](in []*T, fn func(T) T) []*T {
+	if in == nil {
+		return nil
+	}
+	out := make([]*T, len(in))
+	if len(in) == 0 {
+		return out
+	}
+	buf := make([]T, len(in))
+	for i, x := range in {
+		if x == nil {
+			continue
+		}
+		buf[i] = fn(*x)
+		out[i] = &buf[i]
+	}
+	return out
+}
+
+// Clone renvoie une copie profonde de Data sans sérialisation JSON.
+func (d *Data) Clone() *Data {
+	if d == nil {
+		return nil
+	}
+	out := &Data{
+		Version:          d.Version,
+		Settings:         cloneSettings(d.Settings),
+		Accounts:         clonePtrSlice(d.Accounts, cloneAccount),
+		Posts:            clonePtrSlice(d.Posts, clonePost),
+		Items:            clonePtrSlice(d.Items, cloneItem),
+		Campaigns:        clonePtrSlice(d.Campaigns, cloneCampaign),
+		Candidates:       clonePtrSlice(d.Candidates, cloneCandidate),
+		Inbox:            clonePtrSlice(d.Inbox, cloneInboxEntry),
+		RuleProposals:    clonePtrSlice(d.RuleProposals, cloneRuleProposal),
+		Ideas:            clonePtrSlice(d.Ideas, cloneIdea),
+		Followers:        slices.Clone(d.Followers),
+		FollowersTriedAt: maps.Clone(d.FollowersTriedAt),
+		Log:              slices.Clone(d.Log),
+		Auth:             d.Auth,
+		AITries:          maps.Clone(d.AITries),
+	}
+	out.Auth.Sessions = slices.Clone(d.Auth.Sessions)
+	if d.InboxState != nil {
+		m := make(map[string]*InboxState, len(d.InboxState))
+		for k, v := range d.InboxState {
+			if v == nil {
+				m[k] = nil
+				continue
+			}
+			cp := *v
+			cp.PostAt = maps.Clone(v.PostAt)
+			m[k] = &cp
+		}
+		out.InboxState = m
+	}
+	if d.Learnings != nil {
+		ls := make([]Learning, len(d.Learnings))
+		for i, l := range d.Learnings {
+			l.SynthesizedAt = clonePtr(l.SynthesizedAt)
+			ls[i] = l
+		}
+		out.Learnings = ls
+	}
+	return out
+}

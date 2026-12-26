@@ -381,3 +381,79 @@ func strconvQuote(s string) string {
 	b, _ := json.Marshal(s)
 	return string(b)
 }
+
+// Une image déjà reçue n'est pas renvoyée, mais l'accès est contrôlé à chaque
+// demande : rien ne se relit après la déconnexion.
+func TestMediaRevalidatedNotResent(t *testing.T) {
+	srv, store := testServer(t)
+	code, err := EnsureSetupCode(store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := &http.Client{Jar: &cookieJar{}, Transport: &http.Transport{DisableCompression: true}}
+	if st, m := call(t, c, "POST", srv.URL+"/api/auth/setup", `{"code":"`+code+`","password":"motdepasse-solide"}`); st != 200 {
+		t.Fatalf("installation : %d %v", st, m)
+	}
+	if err := store.Update(func(d *Data) error {
+		d.Accounts = append(d.Accounts, &Account{Name: "main", Handle: "@moi", Backend: "dryrun", Timezone: "UTC"})
+		d.Posts = append(d.Posts, &Post{ID: "p_1", Account: "main", Kind: "post", Text: "x", Status: StatusDraft})
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	u := srv.URL + "/api/posts/p_1/media-file"
+	upload := func(img []byte) {
+		t.Helper()
+		if st, m := call(t, c, "POST", u, string(img)); st != 200 {
+			t.Fatalf("envoi : %d %v", st, m)
+		}
+	}
+	get := func(etag string) (*http.Response, []byte) {
+		t.Helper()
+		req, _ := http.NewRequest("GET", u+"?v=x", nil)
+		req.Header.Set("Accept-Encoding", "gzip")
+		if etag != "" {
+			req.Header.Set("If-None-Match", etag)
+		}
+		r, err := c.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r, readBody(t, r)
+	}
+	headers := func(r *http.Response) {
+		t.Helper()
+		h := r.Header
+		if h.Get("Cache-Control") != "private, no-cache" || h.Get("Content-Security-Policy") != "default-src 'none'; sandbox" ||
+			h.Get("X-Content-Type-Options") != "nosniff" || h.Get("Content-Encoding") != "" || h.Get("Last-Modified") != "" {
+			t.Errorf("en-têtes (%d) : %v", r.StatusCode, h)
+		}
+	}
+
+	first := pngBytes(t)
+	upload(first)
+	r, body := get("")
+	etag := r.Header.Get("ETag")
+	if r.StatusCode != 200 || !bytes.Equal(body, first) || r.Header.Get("Content-Type") != "image/png" || len(etag) < 3 {
+		t.Fatalf("première demande : %d, %d octets, %v", r.StatusCode, len(body), r.Header)
+	}
+	headers(r)
+	if r, body = get(etag); r.StatusCode != 304 || len(body) != 0 || r.Header.Get("ETag") != etag {
+		t.Fatalf("image inchangée : %d, %d octets, %v", r.StatusCode, len(body), r.Header)
+	}
+	headers(r)
+
+	// image remplacée : l'ancienne empreinte ne vaut plus
+	upload(jpgBytes(t))
+	if r, body = get(etag); r.StatusCode != 200 || !bytes.Equal(body, jpgBytes(t)) || r.Header.Get("ETag") == etag {
+		t.Fatalf("image remplacée : %d, %d octets, %v", r.StatusCode, len(body), r.Header)
+	}
+	etag = r.Header.Get("ETag")
+
+	call(t, c, "POST", srv.URL+"/api/auth/logout", "")
+	for _, tag := range []string{"", etag, "*"} {
+		if r, _ := get(tag); r.StatusCode != 401 || r.Header.Get("ETag") != "" {
+			t.Errorf("après la déconnexion, If-None-Match %q : %d, %v", tag, r.StatusCode, r.Header)
+		}
+	}
+}

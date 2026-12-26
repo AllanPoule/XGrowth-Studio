@@ -336,6 +336,45 @@ func TestStoppedStudioDoesNotDelayMetrics(t *testing.T) {
 	}
 }
 
+// Un post qui passe les 14 jours pendant une panne garde ses deux tentatives de
+// rattrapage : l'attente après l'échec n'en consomme aucune.
+func TestWaitAfterFailureUsesNoCatchUp(t *testing.T) {
+	e := newEnv(t)
+	x := newLocalXAPI(t, e)
+	x.down = true
+	addPublished(t, e, "10", metricsWindow-30*time.Minute, nil, nil)
+	check := func(when string, calls, catchUps int) {
+		t.Helper()
+		if n := e.st.store.Snapshot().Post("10").MetricsCatchUps; x.calls["7710"] != calls || n != catchUps {
+			t.Fatalf("%s : %d appels et %d rattrapages comptés, attendu %d et %d", when, x.calls["7710"], n, calls, catchUps)
+		}
+	}
+	everyMinute(e, 45*time.Minute) // premier échec avant les 14 jours, puis attente au-delà
+	check("pendant l'attente", 1, 0)
+	everyMinute(e, 30*time.Minute)
+	check("attente finie", 2, 1)
+	everyMinute(e, 24*time.Hour)
+	check("un jour plus tard", 1+metricsCatchUpMax, metricsCatchUpMax)
+}
+
+// Le planificateur redemande une mesure toutes les 6 h, pas à chaque passage.
+func TestSchedulerRefreshesMetricsEverySixHours(t *testing.T) {
+	e := newEnv(t)
+	x := newLocalXAPI(t, e)
+	addPublished(t, e, "10", 48*time.Hour, &Metrics{Likes: 9, UpdatedAt: e.now}, nil)
+	start := e.now
+	for _, c := range []struct {
+		at   time.Duration
+		want int
+	}{{time.Minute, 0}, {6*time.Hour - time.Minute, 0}, {6 * time.Hour, 1}, {6*time.Hour + time.Minute, 1}, {12 * time.Hour, 2}} {
+		e.now = start.Add(c.at)
+		e.st.TickAI(context.Background())
+		if n := x.calls["7710"]; n != c.want {
+			t.Fatalf("après %v : %d appels, attendu %d", c.at, n, c.want)
+		}
+	}
+}
+
 func TestAddDeletedPostCreatesNoItem(t *testing.T) {
 	srv, e := tuningServer(t)
 	x := newLocalXAPI(t, e)
