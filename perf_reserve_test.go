@@ -5,6 +5,8 @@ package main
 
 import (
 	"errors"
+	"fmt"
+	"strings"
 	"testing"
 	"time"
 )
@@ -136,5 +138,43 @@ func TestPerfSecondAccountNotCalledWithoutReservation(t *testing.T) {
 	e.st.TickAI(t.Context())
 	if n := e.ai.count(); n != 2 || perfAccountDue(onDisk(t, e), "deux", e.now) {
 		t.Fatalf("au retour du disque : %d appel(s), attendu 2", n)
+	}
+}
+
+// Réservation refusée : une ligne au journal du processus, aucune ligne
+// d'analyse au journal du studio.
+func TestPerfRefusedReservationIsLoggedOnlyInProcess(t *testing.T) {
+	e := perfDueEnv(t)
+	full, lines := true, 0
+	nearlyFull(t, &full)
+	e.st.logf = func(f string, a ...any) {
+		if strings.Contains(fmt.Sprintf(f, a...), "essai non enregistré") {
+			lines++
+		}
+	}
+	e.st.TickAI(t.Context())
+	full = false
+	for _, l := range e.st.store.Snapshot().Log {
+		if strings.Contains(l.Message, "analyse des performances") {
+			t.Fatalf("analyse annoncée sans appel : %q", l.Message)
+		}
+	}
+	if lines != 1 || e.ai.count() != 0 {
+		t.Fatalf("%d ligne(s), %d appel(s), attendu 1 et 0", lines, e.ai.count())
+	}
+}
+
+// Un compte supprimé ne laisse pas sa réservation dans data.json.
+func TestRemoveAccountDropsPerfReservation(t *testing.T) {
+	e := perfDueEnv(t)
+	addPerfAccount(t, e, "deux")
+	if _, err := e.st.reserveAI(aiPerf, "main", nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.st.store.Update(func(d *Data) error { return d.RemoveAccount("main") }); err != nil {
+		t.Fatal(err)
+	}
+	if perfReserved(e.st.store.Snapshot()) {
+		t.Fatal("le compte supprimé garde sa réservation")
 	}
 }

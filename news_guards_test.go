@@ -1,13 +1,58 @@
 package main
 
 // Gardes autour de la rédaction des actualités : écritures inutiles de
-// sources.json.
+// sources.json, et rien n'est noté sans brouillon.
 
 import (
 	"os"
 	"testing"
 	"time"
 )
+
+// Deux fils prêts, data.json en panne pendant le premier : la note du premier
+// ne part pas avec l'essai d'écriture du second, avant ses brouillons.
+func TestNewsSecondThreadDoesNotWriteOwedMark(t *testing.T) {
+	e := newEnv(t)
+	e.st.logf = func(string, ...any) {}
+	e.newsFrom(t, "aaa", "n1")
+	e.newsFrom(t, "bbb", "n2")
+	calls := 0
+	e.ai.fail = func(string) error {
+		if calls++; calls == 1 {
+			breakSave(t, e.st.store.path)
+		}
+		return nil
+	}
+	e.st.DraftNews(t.Context())
+	if done := e.st.sourceStatesSnapshot().get("main").NewsDone; len(done) != 0 || calls != 1 {
+		t.Fatalf("posts notés avant l'écriture des brouillons : %v, %d appel(s)", done, calls)
+	}
+}
+
+// Brouillons rendus avec une erreur mais pas gardés en mémoire (data.json
+// illisible) : rien n'est noté comme traité ni compté.
+func TestNewsDraftsNotKeptAreNotMarked(t *testing.T) {
+	e := newEnv(t)
+	e.st.logf = func(string, ...any) {}
+	newsPosts(t, e, 2)
+	good, err := os.ReadFile(e.st.store.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.ai.fail = func(string) error {
+		_ = os.WriteFile(e.st.store.path, []byte("{"), 0o600)
+		return nil
+	}
+	r := e.st.DraftNews(t.Context())
+	if err := os.WriteFile(e.st.store.path, good, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	e.ai.fail = func(string) error { return errDown }
+	e.st.DraftNews(t.Context())
+	if done := e.st.sourceStatesSnapshot().get("main").NewsDone; len(done) != 0 || len(r) != 1 || r[0].Drafted != 0 || r[0].Error == "" {
+		t.Fatalf("actualité notée sans brouillon : %v, %+v", done, r)
+	}
+}
 
 // sourcesWritten lance un passage et dit s'il a écrit sources.json : une date
 // ancienne est posée avant, toute écriture la remplace.
