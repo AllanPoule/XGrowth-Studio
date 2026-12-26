@@ -65,6 +65,9 @@ dernière version.
   à refaire. Au repos, le planificateur le réécrivait en entier trois fois par minute ; il écrit maintenant un petit
   fichier d'essai, aussitôt retiré. La sauvegarde du jour est toujours faite, même sans changement.
 - **Panne d'écriture** : chaque passage du planificateur commence par un essai d'écriture ; tant qu'il échoue, ni
+- **Copie des données plus rapide** : chaque lecture et chaque changement copie les données en mémoire champ par champ,
+  au lieu de les écrire en JSON puis de les relire. Avec beaucoup de contenus, un passage du planificateur et
+  l'affichage de l'écran demandent moins de calcul.
   publication ni appel IA, et un post programmé reste programmé puis part une seule fois au retour du disque. La
   réservation d'un envoi n'est gardée que si elle est écrite, ce qui n'a pas pu être enregistré est réécrit sans
   rejouer l'opération, et la panne n'est signalée qu'à son début et à sa fin.

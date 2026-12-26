@@ -100,8 +100,8 @@ func benchWrite(b *testing.B, durable bool) {
 	}
 }
 
-// BenchmarkStoreUpdateNoop : Update complet (flock, reload, copie JSON de
-// travail, save avec fsync).
+// BenchmarkStoreUpdateNoop : Update sans changement (flock, reload, copie de
+// travail, empreinte ; pas d'écriture).
 func BenchmarkStoreUpdateNoop(b *testing.B) {
 	s, _ := benchStudio(b)
 	for b.Loop() {
@@ -111,7 +111,7 @@ func BenchmarkStoreUpdateNoop(b *testing.B) {
 	}
 }
 
-// BenchmarkStoreSnapshot : copie profonde par JSON (Marshal + Unmarshal).
+// BenchmarkStoreSnapshot : copie profonde des données (Data.Clone).
 func BenchmarkStoreSnapshot(b *testing.B) {
 	s, _ := benchStudio(b)
 	for b.Loop() {
