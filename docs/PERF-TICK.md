@@ -6,6 +6,8 @@ Mesure seule : aucun code de production modifié. Machine : arm64, 4 cœurs, ext
 
 ## 1. Profil mesuré d'un Tick au repos (3 comptes, 30 posts)
 
+Mesures d'avant les sections 6 et 7 : `Snapshot` passait alors par du JSON.
+
 Commande (`benchstat` absent : moyennes à la main). Rejeu du 11/12/2026, `-count=3`, charge machine 5,6 à 6,8 (`uptime`, 4 cœurs) :
 
     go test -run '^$' -bench . -benchmem -count=3
@@ -69,11 +71,66 @@ La variation de charge (5 à 6 fois les cœurs) dépasse l'écart attendu : **au
 
 ## 5. Panne d'écriture : garde en tête de chaque Tick
 
-`TickPublish` et `TickAI` commencent par `Store.SaveFailing`, une écriture à vide : `data.json` est réécrit tel quel.
+`TickPublish` et `TickAI` commencent par `Store.SaveFailing`, un essai d'écriture (section 6) : `data.json` lui-même
+s'il reste quelque chose à y écrire, un petit fichier sinon.
 
 - **Écriture refusée** : le passage s'arrête, ni publication ni appel IA. La mémoire garde ce qui n'a pas pu être écrit, et seule l'écriture est réessayée au passage suivant. Aucune opération n'est rejouée.
 - **Avant tout envoi**, la réservation du post passe par `Store.Reserve` : si elle n'est pas écrite, rien ne part et le post reste programmé, en mémoire comme sur le disque.
 - **Journal** : une ligne au début de la panne, une au retour. Jamais une par passage.
 - **Limite** : ce qui n'est qu'en mémoire est perdu si le processus s'arrête avant le retour du disque, ou remplacé si un autre processus écrit `data.json` avant le passage suivant. Un envoi parti dont le résultat n'a pas été écrit finit alors en `uncertain`, jamais relancé.
 
-Coût : 2 écritures durables de `data.json` en plus par Tick (une par boucle), que les mesures des sections 1 à 3 n'incluent pas. `BenchmarkTickIdle` (`-benchtime=100x -count=3`, 23/12/2026) : 17,5 à 19,4 ms avant la garde, 22,8 à 23,7 ms après, charge machine non contrôlée (7 à 8 pendant la seconde mesure).
+Coût de la première version, qui réécrivait `data.json` à chaque essai (avant la section 6) : 2 écritures durables de `data.json` en plus par Tick (une par boucle), que les mesures des sections 1 à 3 n'incluent pas. `BenchmarkTickIdle` (`-benchtime=100x -count=3`, 23/12/2026) : 17,5 à 19,4 ms avant la garde, 22,8 à 23,7 ms après, charge machine non contrôlée (7 à 8 pendant la seconde mesure).
+
+## 6. `data.json` n'est réécrit que s'il le faut
+
+Avant, un passage au repos réécrivait `data.json` trois fois : un essai en tête de chaque boucle, et un `Update` qui ne
+changeait rien. Les comptes de la section 1 datent d'avant ce changement.
+
+- **Essai du disque** (`Store.SaveFailing`) : si une écriture est due (`Store.unsaved` : écriture ratée, fichier absent,
+  migration à la relecture), `data.json` est réécrit. Sinon `probeWrite` écrit `data.json.tmp` (4 Ko), le synchronise, le
+  retire et synchronise le dossier, sous le verrou des écritures. C'est le fichier temporaire de toute écriture de
+  `data.json` : un reste d'arrêt brutal est écrasé, puis retiré.
+- **`Update`** compare l'empreinte SHA-256 du contenu à écrire à celle du dernier contenu lu ou écrit. Identique et
+  rien de dû : pas d'écriture. Les fonctions appelantes n'ont rien à déclarer.
+- **`Reserve`** écrit toujours : l'action externe attend une écriture réussie.
+- **Sauvegarde du jour** : vérifiée aussi quand `data.json` n'est pas réécrit.
+- **`sources.json`** : toujours écrit dans la transaction de `data.json`.
+- **Limite, disque presque plein** : le petit fichier peut passer alors que `data.json` ne passerait plus. La première
+  écriture ratée est gardée en mémoire (ou annulée pour `Reserve`, donc rien ne part), et l'essai suivant porte sur
+  `data.json` : la pause arrive au plus tard au passage suivant.
+
+`BenchmarkTickIdleLarge` (5 Mo de données fictives, aucune source suivie), par passage au repos :
+
+| | Avant | Après |
+|---|---|---|
+| Écritures complètes de `data.json` | 3 | 0 |
+| Octets écrits par le `Store` | 14,9 Mo | 8,4 Ko (2 essais et `scheduler.json`) |
+| Durée (une série de 25 passages, machine partagée) | 821 ms | 682 ms |
+
+Le reste de la durée est surtout la copie des données en mémoire (`Snapshot`, copie de travail d'`Update`) : voir la
+section 7.
+Rejouer : `go test -run '^$' -bench TickIdleLarge -benchtime 25x .`
+
+## 7. Copie champ par champ et réponses compressées
+
+- **`Data.Clone`** remplace l'aller-retour JSON de `Snapshot` et de la copie de travail d'`Update`. Tout nouveau champ de
+  `Data` qui contient une liste, une carte ou un pointeur doit y être copié : `TestDataCloneCompleteness` remplit chaque
+  champ par réflexion et échoue si l'un d'eux est oublié ou partagé avec l'original.
+- **`gzipGET`** compresse les réponses JSON des requêtes GET, en plus des fichiers du studio, avec des compresseurs
+  réutilisés (`gzipWriters`). Les réponses JSON restent en `no-store`.
+- **Images des posts** : `ETag` et `private, no-cache`. Le navigateur redemande l'image à chaque fois et reçoit un 304
+  sans contenu si elle n'a pas changé ; la connexion est contrôlée avant.
+
+Données fictives, 26/12/2026, Go 1.27.5, une série de 12 appels, machine partagée (charge 5 à 7) : ordres de grandeur.
+
+| | Avant | Après |
+|---|---|---|
+| Passage au repos, 5 Mo (`BenchmarkTickIdleLarge`) | 710 ms | 84 ms |
+
+| `/api/state`, 1 000 posts (`BenchmarkStateLarge`) | Sans gzip | Avec gzip |
+|---|---|---|
+| Taille | 745 Ko | 235 Ko |
+| Durée côté serveur | 10 ms | 16 ms |
+
+La compression coûte donc environ 6 ms de calcul par réponse de cette taille.
+Rejouer : `go test -run '^$' -bench 'TickIdleLarge|StateLarge' -benchtime 12x .`

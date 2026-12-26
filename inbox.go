@@ -430,20 +430,26 @@ func (s *Studio) pruneInbox() {
 }
 
 func (s *Studio) pruneInboxWith(snap *Data) bool {
-	if snap != nil {
-		if !inboxNeedsPrune(snap, s.now()) {
-			return false
-		}
-	} else {
-		var needed bool
-		s.store.View(func(d *Data) { needed = inboxNeedsPrune(d, s.now()) })
-		if !needed {
-			return false
+	unsaved := s.store.hasUnsaved()
+	if !unsaved {
+		if snap != nil {
+			if !inboxNeedsPrune(snap, s.now()) {
+				return false
+			}
+		} else {
+			var needed bool
+			s.store.View(func(d *Data) { needed = inboxNeedsPrune(d, s.now()) })
+			if !needed {
+				return false
+			}
 		}
 	}
 	pruned := false
 	_ = s.store.Update(func(d *Data) error {
 		if !inboxNeedsPrune(d, s.now()) {
+			if unsaved {
+				return nil // réessaie l'écriture en attente (Store.unsaved)
+			}
 			return errors.New("rien à faire")
 		}
 		cut := s.now().Add(-inboxKeepDays * 24 * time.Hour)

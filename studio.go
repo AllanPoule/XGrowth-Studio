@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"maps"
 	neturl "net/url"
-	"os"
 	"regexp"
 	"slices"
 	"sort"
@@ -43,6 +42,8 @@ type Studio struct {
 	saveDown atomic.Bool
 	// loopSaveDown : scheduler.json refuse l'écriture (protégé par loopSt.mu)
 	loopSaveDown bool
+	// news : actualités rédigées dont la note reste à écrire (sources.go)
+	news newsOwed
 }
 
 func NewStudio(store *Store) *Studio {
@@ -51,9 +52,7 @@ func NewStudio(store *Store) *Studio {
 		ai:    NewAI,
 		now:   time.Now,
 		liCfg: liConfigFromEnv,
-		logf: func(format string, args ...any) {
-			fmt.Fprintf(os.Stderr, "xgrowth : "+format+"\n", args...)
-		},
+		logf:  stderrLogf,
 	}
 	// le backend LinkedIn lit ses jetons dans le dossier de données de CE studio
 	s.backendFor = func(a *Account) (XBackend, error) {
@@ -1664,8 +1663,9 @@ func (s *Studio) TickPublish(ctx context.Context) map[string]any {
 	if !s.beginLoop(schedulerLoopPublish) {
 		return out
 	}
-	defer s.endLoop(schedulerLoopPublish)
-	if !s.diskReady() {
+	ready := s.diskReady()
+	defer s.endLoop(schedulerLoopPublish, ready)
+	if !ready {
 		return out
 	}
 	if r := s.PublishDue(ctx); len(r) > 0 {
@@ -1688,8 +1688,9 @@ func (s *Studio) TickAI(ctx context.Context) map[string]any {
 	if !s.beginLoop(schedulerLoopAI) {
 		return out
 	}
-	defer s.endLoop(schedulerLoopAI)
-	if !s.diskReady() {
+	ready := s.diskReady()
+	defer s.endLoop(schedulerLoopAI, ready)
+	if !ready {
 		return out
 	}
 	ctx = schedulerCtx(ctx)
@@ -1775,7 +1776,7 @@ func (s *Studio) TickAI(ctx context.Context) map[string]any {
 		// seuls les comptes dus sont analysés, chacun selon son propre état
 		// (perfAccountDue). En cas d'échec de l'IA, analyzePerformance a déjà
 		// journalisé l'erreur (par catégorie fixe) et le prochain essai dans
-		// son unique écriture.
+		// l'écriture de son résultat.
 		// Si c'est cette écriture qui a échoué, le journal de data.json ne peut
 		// pas le dire : l'échec va au journal du processus, avec un message
 		// fixe qui ne recopie pas l'erreur, et Tick continue : l'analyse est
@@ -1789,6 +1790,8 @@ func (s *Studio) TickAI(ctx context.Context) map[string]any {
 			out["perf"] = r
 		case errors.Is(err, errPerfSave):
 			s.logf("analyse des performances : échec de l'enregistrement dans data.json")
+		case errors.Is(err, errPerfReserve):
+			s.logf("analyse des performances : essai non enregistré, IA non appelée")
 		}
 	}
 	return out
