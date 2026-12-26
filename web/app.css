@@ -80,7 +80,15 @@ h3{font-size:15px;margin:0 0 4px}
 @keyframes spin{to{transform:rotate(360deg)}}
 input,textarea,select{width:100%;background:var(--bg2);border:1px solid var(--control-border);border-radius:var(--r2);padding:10px 12px;outline:none;transition:border-color .15s,box-shadow .15s}
 input:focus,textarea:focus,select:focus{border-color:var(--a1);box-shadow:0 0 0 3px rgba(139,92,246,.18)}
+input[aria-invalid="true"],select[aria-invalid="true"],textarea[aria-invalid="true"]{border-color:var(--bad);box-shadow:0 0 0 1px var(--bad)}
+input[aria-invalid="true"]:focus,select[aria-invalid="true"]:focus,textarea[aria-invalid="true"]:focus{border-color:var(--bad);box-shadow:0 0 0 3px var(--badbg);outline-color:var(--bad)}
 textarea{min-height:96px;resize:vertical;line-height:1.5}
+/* champ avec son libellé au-dessus ; celui qui s'étire passe à la ligne plutôt que d'être écrasé par ses voisins */
+.field-col{display:flex;flex-direction:column;gap:4px;min-width:0;max-width:100%}
+.field-col.fx-1{min-width:min(100%,240px)}
+.field-lbl{font-size:12px;font-weight:650;color:var(--ink2);line-height:1.25}
+.field-col select,.field-col input{max-width:100%}
+.row.row-end,.tw-actions.row-end{align-items:flex-end}
 label.l,div.l{display:block;font-size:12.5px;font-weight:600;color:var(--ink2);margin:14px 0 6px}
 .hint{font-size:12.5px;color:var(--muted);margin-top:5px}
 /* a11y : un lien dans un paragraphe ne se distingue pas par la seule couleur (Lighthouse link-in-text-block) ; h2 qui garde le rendu d'un h3 (ordre des titres h1 > h2) */
@@ -116,6 +124,8 @@ label.chip input[type=checkbox]{width:auto;margin:0;padding:0;accent-color:var(-
 .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px}
 .kpi{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:16px;position:relative;overflow:hidden}
 .kpi .v{font-size:28px;font-weight:760;letter-spacing:-.02em;margin-top:4px;font-variant-numeric:tabular-nums}
+/* « indisponible » tient entier dans une carte étroite */
+.kpi .v .na{font-size:16px;letter-spacing:normal;white-space:nowrap}
 .kpi .k{color:var(--muted);font-size:12.5px;font-weight:600}
 .kpi .s{font-size:12px;color:var(--faint)}
 .kpi.hero{border-color:transparent;background:linear-gradient(var(--panel),var(--panel)) padding-box,var(--grad) border-box;border:1px solid transparent}
@@ -146,7 +156,7 @@ label.chip input[type=checkbox]{width:auto;margin:0;padding:0;accent-color:var(-
 .ring .fg{stroke:var(--a2);transition:stroke-dashoffset .2s,stroke .2s}
 .ring.warn .fg{stroke:var(--warn)}.ring.over .fg{stroke:var(--bad)}
 .cnt{font-size:12.5px;color:var(--muted);font-variant-numeric:tabular-nums}.cnt.over{color:var(--bad);font-weight:700}
-.feedback{display:flex;gap:8px;margin-top:10px}
+.feedback{display:flex;align-items:flex-end;gap:8px;margin-top:10px}
 .feedback input{border-radius:999px;padding:8px 14px}
 
 /* ---------- composer */
@@ -154,7 +164,7 @@ label.chip input[type=checkbox]{width:auto;margin:0;padding:0;accent-color:var(-
 .composer.glow{border-color:transparent;background:linear-gradient(var(--panel),var(--panel)) padding-box,var(--grad) border-box;border:1px solid transparent}
 .composer textarea{border:0;background:transparent;padding:4px 0;font-size:17px;min-height:70px;box-shadow:none}
 .composer textarea:focus{box-shadow:none}
-.composer .bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;border-top:1px solid var(--line);padding-top:12px;margin-top:6px}
+.composer .bar{display:flex;align-items:flex-end;gap:10px;flex-wrap:wrap;border-top:1px solid var(--line);padding-top:12px;margin-top:6px}
 
 /* ---------- calendar */
 .week{display:grid;grid-template-columns:repeat(7,1fr);gap:8px}
@@ -229,7 +239,10 @@ tr:last-child td{border-bottom:0}
 #sync-note{position:fixed;left:50%;top:calc(8px + env(safe-area-inset-top));transform:translateX(-50%);z-index:35;width:max-content;max-width:calc(100vw - 32px);pointer-events:none;background:var(--panel);color:var(--ink2);border:1px solid var(--warn);border-radius:var(--r2);box-shadow:var(--shadow);padding:6px 12px;font-size:12.5px;text-align:center}
 #sync-note:empty{padding:0;border:0;box-shadow:none;background:none}
 /* ---------- toast */
-#toasts{position:fixed;right:20px;bottom:calc(20px + env(safe-area-inset-bottom));z-index:60;display:flex;flex-direction:column;gap:8px;max-width:min(420px,calc(100vw - 40px))}
+#toasts{position:fixed;right:20px;bottom:calc(20px + env(safe-area-inset-bottom));z-index:60;max-width:min(420px,calc(100vw - 40px))}
+/* deux zones d'annonce empilées : les messages polis au-dessus, les erreurs en dessous */
+#toasts-polite,#toasts-assertive{display:flex;flex-direction:column;gap:8px}
+#toasts-polite:not(:empty)+#toasts-assertive:not(:empty){margin-top:8px}
 .toast{background:var(--panel2);border:1px solid var(--line2);box-shadow:var(--shadow);border-radius:12px;padding:12px 14px;display:flex;gap:10px;align-items:flex-start;animation:pop .25s ease}
 .toast:focus-visible{outline:2px solid var(--a1);outline-offset:2px}
 .toast>svg{width:18px;height:18px;flex:none;margin-top:1px;color:var(--ok)}
@@ -396,9 +409,9 @@ a.a-block,a.a-block:hover{display:block;color:inherit;text-decoration:none}
 a.rm-x,a.rm-x:hover{color:var(--muted);text-decoration:underline}
 a.rm-x{display:inline-flex;align-items:center;justify-content:center;min-width:24px;min-height:24px;margin:-3px -6px -3px 2px}
 .m-hint{margin:-4px 0 12px}
-.card.tbl-wrap{padding:6px 8px;overflow-x:auto}
+.card.tbl-wrap{padding:6px 8px}
 /* bloc conteneur des .sr-only (position:absolute) : sans lui, ils sortent du défilement et élargissent la page */
-.tbl-wrap{position:relative}
+.tbl-wrap{position:relative;overflow-x:auto}
 .chart-bars{width:100%;height:140px}
 .nowrap{white-space:nowrap}
 /* lot 7 : vSettings + providerCards + rulesBlock + feedbackList. Logos fournisseur : couleurs reprises à l'identique de l'ancien PROVIDER_STYLE.bg ; le nom de classe vient de la table fermée PROVIDER_STYLE, jamais d'une donnée (brand.css .pcard .logo ne pose que border-radius). Utilitaires (0,1,0) : ni brand.css ni app.css n'ont de règle concurrente sur margin/width/white-space de ces éléments (h3 (0,0,1), td, table, input). */

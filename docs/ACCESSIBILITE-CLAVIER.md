@@ -152,7 +152,7 @@ Aucun constat propre à la vue : 33 arrêts, ordre cohérent, aucun piège. Segm
 
 | N° | Constat | Preuve / étapes | Gravité | Correctif minimal |
 |---|---|---|---|---|
-| P-1 | Sur mobile (390 px), deux conteneurs de tableaux (`div.card`) deviennent défilants et Chrome les met dans l'ordre de tabulation (2 arrêts de plus que les éléments interactifs : 21 atteints pour 19 focalisables) ; ils n'ont ni rôle ni nom | `#/published` à 390 px : arrêts 7 et 8 = `div.card « Type de post … »` et `div.card « Origine … »`. L'indicateur de focus est présent. À 1280 px : pas de tel arrêt. | mineur | Donner à ces conteneurs `role="region"` et un `aria-label` (« Performances par type de post », etc.). |
+| P-1 | **[Corrigé le 26/12/2026, voir plus bas]** Sur mobile (390 px), deux conteneurs de tableaux (`div.card`) deviennent défilants et Chrome les met dans l'ordre de tabulation (2 arrêts de plus que les éléments interactifs : 21 atteints pour 19 focalisables) ; ils n'ont ni rôle ni nom | `#/published` à 390 px : arrêts 7 et 8 = `div.card « Type de post … »` et `div.card « Origine … »`. L'indicateur de focus est présent. À 1280 px : pas de tel arrêt. | mineur | Donner à ces conteneurs `role="region"` et un `aria-label` (« Performances par type de post », etc.). |
 
 ### Contrôle
 
@@ -162,7 +162,7 @@ Aucun constat : 19 arrêts, ordre cohérent, aucun piège. Le titre `<h1>` est d
 
 | N° | Constat | Preuve / étapes | Gravité | Correctif minimal |
 |---|---|---|---|---|
-| S-1 | Le champ `#lt` (règle de voix « Ex. : jamais de question rhétorique en accroche ») n'a pour nom accessible que son `placeholder` (aucun `aria-label` ni `<label>`) | Réglages : contrôle des noms sur les 64 éléments : un seul sans nom hors `placeholder`, `<input id="lt" placeholder="Ex. : jamais de question rhétorique en accroche">`. | mineur | Ajouter `aria-label="Nouvelle règle de voix"`. |
+| S-1 | **[Corrigé le 26/12/2026, voir plus bas]** Le champ `#lt` (règle de voix « Ex. : jamais de question rhétorique en accroche ») n'a pour nom accessible que son `placeholder` (aucun `aria-label` ni `<label>`) | Réglages : contrôle des noms sur les 64 éléments : un seul sans nom hors `placeholder`, `<input id="lt" placeholder="Ex. : jamais de question rhétorique en accroche">`. | mineur | Ajouter `aria-label="Nouvelle règle de voix"`. |
 
 Sinon : 64 arrêts, aucun piège ; les interrupteurs répondent à Espace (vérifié sur « Appliquer d'office les règles proposées », retiré depuis : coché → décoché, focus conservé).
 
@@ -283,3 +283,25 @@ Chaque cas du sondage a été observé avec un re-rendu réel de `#root` (compte
 - **KB-3 corrigé.** Chaque message a un bouton « Fermer la notification », atteint par Tab. Échap ferme le dernier message ; si le menu mobile est ouvert, il se ferme d'abord et le message à l'appui suivant. Les erreurs restent jusqu'à leur fermeture, trois au plus (la plus ancienne laisse sa place), et un message identique remplace le précédent au lieu de s'empiler. Après fermeture, le focus va au message voisin, sinon à l'élément de départ, sinon à la vue.
 
 Tests : `web/focus.test.js` exécute ces parcours dans un petit DOM (`scripts/minidom.js`), sans navigateur ni lecteur d'écran.
+
+## Champs, annonces et zones qui défilent (26/12/2026)
+
+Mesuré dans un navigateur à 375 et 1366 px, sur les données fictives de `scripts/csp-rejeu.js`, avec en plus des règles, un journal et des mesures absentes injectés dans la page. Aucun lecteur d'écran réel n'a été utilisé.
+
+- **P-1 corrigé.** Chaque zone qui défile porte `role="region"` et un nom : « Calendrier de la semaine », « Comparaison : … », « Historique des publications », « Règles apprises », « Règles refusées ou retirées », « Journal ». Elle a `tabindex="0"` seulement si elle déborde, mesuré après l'affichage, au changement de taille de la fenêtre et à l'ouverture d'une section repliée. Une zone qui a le focus le garde, même si elle cesse de déborder.
+
+  | Zone | Arrêt à 375 px | Arrêt à 1366 px |
+  |---|---|---|
+  | Calendrier de la semaine | oui | non |
+  | Comparaison : Type de post, Origine | oui | non |
+  | Comparaison : Longueur, Visuel | non | non |
+  | Historique des publications | oui | non |
+  | Règles apprises | oui | oui (déborde de 5 px avec ces règles) |
+  | Journal (30 lignes) | oui | oui |
+
+- **S-1 corrigé.** `#lt` a un libellé visible, « Nouvelle leçon ». Les listes et champs nommés par un seul `aria-label` dans Créer, À valider, Veille, Reddit et Réponses LinkedIn ont aussi un libellé visible. Les filtres (compte affiché, période, ligne éditoriale) gardent leur `aria-label`.
+- **Erreurs de saisie.** Le message s'écrit sous le champ (`role="alert"`, `aria-describedby`, `aria-invalid`), qui prend le focus. Il part à la frappe. Après une mise à jour automatique, il est reposé sans être annoncé et sans prendre le focus.
+- **Messages.** Deux zones présentes dès le chargement : `#toasts-polite` et `#toasts-assertive`. Les doublons, le plafond de trois erreurs et le focus portent sur les deux ensemble ; Échap ferme toujours le message le plus récent.
+- **Annonces sans message affiché** (`#sr-status`) : résultat d'une aide LinkedIn, réussite d'un test de l'IA, passage de la limite de caractères. Toujours après un geste, jamais à l'affichage d'un écran ni pendant une mise à jour automatique.
+
+Tests : `web/fields.test.js`, `web/screens.test.js` et `web/focus.test.js`, tous lancés par `make test`.
