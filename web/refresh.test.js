@@ -18,10 +18,10 @@ function open(posts = [draft("p1", "texte un"), draft("p2", "texte deux")]) {
   const app = loadStudio({
     hash: "#/queue",
     names: ["edits", "editBases", "pushEdit", "render", "run", "api", "actions", "store", "location", "window", "dropMedia"],
-    api: url => {
+    api: (url, body) => {
       if (url === "/api/reddit") return server.reddit || {};
       if (url === "/api/sources") return {};
-      if (url !== "/api/state") return server.post || {};
+      if (url !== "/api/state") return server.onPost ? server.onPost(url, body) : server.post || {};
       const f = server.onState;
       server.onState = null;
       return f ? f() : structuredClone(server.state);
@@ -527,4 +527,96 @@ test("la relève a une échéance : sans réponse, elle ne bloque pas les suivan
 
 test("la mention de la relève est dans la page servie", () => {
   assert.match(fs.readFileSync(path.join(__dirname, "index.html"), "utf8"), /<div id="sync-note" role="status"><\/div>/);
+});
+
+// ---- faux conflit après une aide (KIN-1626) : le faux serveur refuse, comme le vrai, une version qui n'est plus la courante
+function versioned(app, post) {
+  app.server.state = liState(post.text, post.version);
+  const cur = () => app.server.state.posts[0];
+  app.server.onPost = (url, body) => {
+    if (!url.endsWith("/edit")) return { chars: 1, hookChars: 1, tics: [], suggestions: [] };
+    if (body.version !== cur().version) throw new Error("le texte a changé entre-temps : rechargez le brouillon avant d'enregistrer");
+    app.server.state = liState(body.text, cur().version + 1);
+    return structuredClone(cur());
+  };
+  app.setState(structuredClone(app.server.state));
+  app.render();
+  const act = name => app.actions[name](app.$(`[data-act="${name}"]`));
+  return { cur, act, sent: () => app.calls.filter(c => c.url.endsWith("/edit")).map(c => c.body.version) };
+}
+
+test("retouche, aide, nouvelle retouche, enregistrement : aucun conflit, et l'aide reste affichée", async () => {
+  const app = open([]), { cur, act, sent } = versioned(app, { text: "origine", version: 1 });
+  app.type(app.area("p1"), "première retouche");
+  await act("li-audit");
+  assert.match(app.$('[data-li-out="p1"]').innerHTML, /Audit/, "aucun rendu : le résultat de l'aide est là");
+  app.type(app.area("p1"), "seconde retouche");
+  await act("save");
+  assert.deepEqual(sent(), [1, 2]);
+  assert.equal(cur().text, "seconde retouche");
+  assert.deepEqual(toasts(app), ["Enregistré"]);
+  assert.equal(app.area("p1").value, "seconde retouche");
+});
+
+test("après une aide, un changement fait ailleurs est toujours refusé et rien n'est perdu", async () => {
+  const app = open([]), { cur, act, sent } = versioned(app, { text: "origine", version: 1 });
+  app.type(app.area("p1"), "première retouche");
+  await act("li-audit");
+  app.server.state = liState("écrit ailleurs", 3);
+  app.type(app.area("p1"), "seconde retouche");
+  await assert.rejects(act("save"));
+  assert.deepEqual(sent(), [1, 2]);
+  assert.equal(cur().text, "écrit ailleurs", "le texte de l'autre onglet n'est pas écrasé");
+  assert.match(toasts(app).join(), /Le brouillon a changé sur le serveur/);
+  assert.equal(app.area("p1").value, "seconde retouche");
+});
+
+// ---- texte affiché quand une retouche attend (KIN-1626)
+const KEPT = "Retouche non enregistrée";
+for (const [status, extra, screens] of [
+  ["draft", {}, ["queue", "home"]],
+  ["failed", {}, ["queue"]],
+  ["scheduled", { scheduledAt: "2026-01-02T10:00:00Z" }, ["calendar"]],
+  ["published", { publishedAt: "2026-01-02T10:00:00Z", campaignId: "c1" }, ["comments"]],
+]) {
+  const own = status === "draft" || status === "failed";
+  test(`post ${status} avec une retouche en attente : ${own ? "la retouche" : "le texte du serveur, et la retouche est signalée"}`, () => {
+    const app = open([draft("p1", "texte du serveur")]);
+    app.type(app.area("p1"), "ma <b>retouche</b>");
+    app.blur();
+    app.store.set("cf", "sent");
+    app.setState(state([{ ...draft("p1", "texte du serveur"), status, ...extra }]));
+    for (const screen of screens) {
+      app.go(screen);
+      const card = app.$('.tweet[data-id="p1"]'), text = card.querySelector("[data-edit]")?.value ?? card.querySelector(".tw-text").textContent;
+      assert.equal(text, own ? "ma <b>retouche</b>" : "texte du serveur", screen);
+      const note = card.querySelector(".kept-edit");
+      if (own) assert.ok(!note, screen);
+      else { assert.match(note.textContent, new RegExp(KEPT)); assert.equal(note.querySelector("div").textContent, "ma <b>retouche</b>"); }
+    }
+    assert.equal(app.edits.p1, "ma <b>retouche</b>", "la retouche reste dans le navigateur");
+  });
+}
+
+test("post planifié dont la retouche est identique au texte du serveur : rien à signaler", () => {
+  const app = open([draft("p1", "ancien")]);
+  app.type(app.area("p1"), "le même texte");
+  app.blur();
+  app.setState(state([{ ...draft("p1", "le même texte", 2), status: "scheduled", scheduledAt: "2026-01-02T10:00:00Z" }]));
+  app.go("calendar");
+  assert.ok(!app.$(".kept-edit"));
+});
+
+test("réponse Reddit marquée publiée ailleurs : le texte du serveur, et la retouche est signalée", () => {
+  const post = { ...draft("p1", "texte du serveur"), kind: "reddit_reply", reddit: { sub: "essai" } };
+  const app = open([post]);
+  app.store.set("rdf", "drafts");
+  app.go("reddit");
+  app.type(app.area("p1"), "ma retouche");
+  app.blur();
+  app.setState(state([{ ...post, status: "handled", handledAt: "2026-01-02T10:00:00Z" }]));
+  app.store.set("rdf", "done");
+  app.render();
+  assert.equal(app.$(".tw-text").textContent, "texte du serveur");
+  assert.match(app.$(".kept-edit").textContent, /ma retouche/);
 });

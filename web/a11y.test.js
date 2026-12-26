@@ -214,7 +214,7 @@ test("announce() vide puis écrit au frame suivant, gère les répétitions et a
   assert.equal(app.srAlert.textContent, "Erreur 2");
 });
 
-test("ai-test et ob-test annoncent le succès (polite) et l'échec (assertive), y compris après wizard.render()", async () => {
+test("ai-test et ob-test annoncent le succès (polite) et rendent l'échec en role='alert' sans doublon, y compris après wizard.render()", async () => {
   let testResp = { ok: true, provider: "claude-code", ms: 1200, sample: "Bonjour" };
   const app = loadApp({
     fetchHandler: async url => {
@@ -228,10 +228,13 @@ test("ai-test et ob-test annoncent le succès (polite) et l'échec (assertive), 
   app.flushFrames();
   assert.match(app.srStatus.textContent, /Claude Code répond en 1\.2 s/);
 
+  app.srStatus.textContent = "";
   testResp = { ok: false, provider: "claude-code", error: "clé manquante" };
   await app.actions["ai-test"](null);
   app.flushFrames();
-  assert.match(app.srAlert.textContent, /Échec du test IA : clé manquante/);
+  assert.match(app.aiOut.innerHTML, /role="alert">clé manquante</);
+  assert.equal(app.srStatus.textContent, "");
+  assert.equal(app.srAlert.textContent, "");
 
   // ob-test : vérifie que l'annonce a lieu après wizard.render()
   const order = [];
@@ -263,22 +266,22 @@ test("li-hooks, li-humanize, li-audit et li-tics annoncent un résumé concis en
 
   await app.actions["li-hooks"](btn);
   app.flushFrames();
-  assert.equal(app.srStatus.textContent, "2 accroches proposées");
+  assert.equal(app.srStatus.textContent, "2 accroche(s) proposée(s) sous le brouillon");
 
   await app.actions["li-humanize"](btn);
   app.flushFrames();
-  assert.equal(app.srStatus.textContent, "Version humanisée proposée (1 changement)");
+  assert.equal(app.srStatus.textContent, "Version proposée sous le brouillon, rien n'est appliqué");
 
   await app.actions["li-audit"](btn);
   app.flushFrames();
-  assert.equal(app.srStatus.textContent, "Audit terminé : 420 caractères, 1 tic, 1 suggestion");
+  assert.equal(app.srStatus.textContent, "Audit terminé : 1 suggestion(s), 1 tic(s) repéré(s)");
 
   await app.actions["li-tics"](btn);
   app.flushFrames();
-  assert.equal(app.srStatus.textContent, "Contrôle anti-tics terminé : aucun tic repéré.");
+  assert.equal(app.srStatus.textContent, "Contrôle terminé : aucun tic repéré");
 });
 
-test("vPublished annonce le chargement des stats (polite) et les erreurs (assertive)", async () => {
+test("vPublished reste muet au chargement initial et annonce les erreurs en assertive", async () => {
   let shouldFail = false;
   const app = loadApp({
     fetchHandler: async url => {
@@ -306,7 +309,7 @@ test("vPublished annonce le chargement des stats (polite) et les erreurs (assert
   app.vPublished(view);
   await new Promise(r => setImmediate(r));
   app.flushFrames();
-  assert.equal(app.srStatus.textContent, "Statistiques chargées : 3 posts publiés, 2 mesurés");
+  assert.equal(app.srStatus.textContent, "");
 
   shouldFail = true;
   app.vPublished(view);
@@ -354,12 +357,12 @@ test("tweetCard et bindDraftEditors affichent un indice textuel hors couleur, ba
   const overHtml = app.tweetCard({ id: "p1", account: "x1", text: "a".repeat(285), status: "draft" }, "edit");
   assert.match(overHtml, /aria-invalid="true"/);
   assert.match(overHtml, /aria-describedby="cnt-p1"/);
-  assert.match(overHtml, /id="cnt-p1" class="cnt over" data-cnt="p1">285 \/ 280 · limite dépassée \(\+5\)</);
+  assert.match(overHtml, /class="cnt over" id="cnt-p1" data-cnt="p1">285 \/ 280 · limite dépassée \(\+5\)</);
 
   const okHtml = app.tweetCard({ id: "p2", account: "x1", text: "court", status: "draft" }, "edit");
   assert.doesNotMatch(okHtml, /aria-invalid="true"/);
   assert.doesNotMatch(okHtml, /aria-describedby="cnt-p2"/);
-  assert.match(okHtml, /id="cnt-p2" class="cnt " data-cnt="p2">5 \/ 280</);
+  assert.match(okHtml, /class="cnt " id="cnt-p2" data-cnt="p2">5 \/ 280</);
 
   // Test interactif de bindDraftEditors
   const ringEl = { outerHTML: "" };
@@ -376,34 +379,34 @@ test("tweetCard et bindDraftEditors affichent un indice textuel hors couleur, ba
   taEl.value = "a".repeat(280);
   taEl.oninput();
   app.flushFrames();
-  assert.equal(app.srAlert.textContent, "");
+  assert.equal(app.srStatus.textContent, "");
   assert.equal(taEl.getAttribute("aria-invalid"), null);
   assert.equal(taEl.getAttribute("aria-describedby"), null);
   assert.equal(cntEl.textContent, "280 / 280");
 
-  // Franchissement de la limite (281) : annonce assertive une fois
+  // Franchissement de la limite (281) : annonce une fois
   taEl.value = "a".repeat(281);
   taEl.oninput();
   app.flushFrames();
-  assert.equal(app.srAlert.textContent, "Limite dépassée : 281 sur 280 caractères");
+  assert.equal(app.srStatus.textContent, "Limite dépassée : 281 caractères sur 280");
   assert.equal(taEl.getAttribute("aria-invalid"), "true");
   assert.equal(taEl.getAttribute("aria-describedby"), "cnt-p1");
   assert.equal(cntEl.textContent, "281 / 280 · limite dépassée (+1)");
   assert.equal(cntEl.classList.contains("over"), true);
 
   // Frappe supplémentaire au-delà de la limite (282) : PAS de nouvelle annonce
-  app.srAlert.textContent = "";
+  app.srStatus.textContent = "";
   taEl.value = "a".repeat(282);
   taEl.oninput();
   app.flushFrames();
-  assert.equal(app.srAlert.textContent, "");
+  assert.equal(app.srStatus.textContent, "");
   assert.equal(cntEl.textContent, "282 / 280 · limite dépassée (+2)");
 
-  // Retour sous la limite (275) : annonce polite une fois et retrait des attributs
+  // Retour sous la limite (275) : annonce une fois et retrait des attributs
   taEl.value = "a".repeat(275);
   taEl.oninput();
   app.flushFrames();
-  assert.equal(app.srStatus.textContent, "Limite respectée : 275 sur 280 caractères");
+  assert.equal(app.srStatus.textContent, "Limite respectée : 275 caractères sur 280");
   assert.equal(taEl.getAttribute("aria-invalid"), null);
   assert.equal(taEl.getAttribute("aria-describedby"), null);
   assert.equal(cntEl.textContent, "275 / 280");

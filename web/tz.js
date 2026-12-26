@@ -4,15 +4,30 @@
    deviner les jours ni les heures avec son propre fuseau. Les jours sont des
    chaînes « AAAA-MM-JJ » ; seul Intl convertit un instant en jour ou en heure. */
 (function (root) {
-  const browserZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
-  const validZone = z => { try { new Intl.DateTimeFormat("fr-FR", { timeZone: z }); return !!z } catch { return false } };
+  // Créer un format Intl coûte bien plus que s'en servir : un seul par langue et par options.
+  const fmtCache = new Map();
+  function format(lang, opts) {
+    const k = lang + JSON.stringify(opts);
+    let f = fmtCache.get(k);
+    if (!f) fmtCache.set(k, f = new Intl.DateTimeFormat(lang, opts));
+    return f;
+  }
+  // Le fuseau du navigateur peut changer page ouverte (voyage) : lu une fois par traitement, jamais gardé au-delà.
+  const validZone = z => { try { return !!z && !!format("fr-FR", { timeZone: z }) } catch { return false } };
+  let zoneNow = "";
+  function browserZone() {
+    if (!zoneNow) {
+      const z = Intl.DateTimeFormat().resolvedOptions().timeZone;
+      zoneNow = validZone(z) ? z : "UTC";
+      Promise.resolve().then(() => { zoneNow = "" });
+    }
+    return zoneNow;
+  }
   // fuseau d'un compte ; comme le serveur, celui de la machine à défaut
   const zoneOf = a => a && validZone(a.timezone) ? a.timezone : browserZone();
 
-  const fmtCache = {};
   function parts(t, zone, opts) {
-    const k = zone + JSON.stringify(opts);
-    const f = fmtCache[k] || (fmtCache[k] = new Intl.DateTimeFormat("en-CA", { timeZone: zone, hourCycle: "h23", ...opts }));
+    const f = format("en-CA", { timeZone: zone, hourCycle: "h23", ...opts });
     const o = {};
     for (const p of f.formatToParts(new Date(t))) o[p.type] = p.value;
     return o;
@@ -28,14 +43,14 @@
   const mondayOf = k => addDays(k, -((new Date(keyToUTC(k)).getUTCDay() + 6) % 7));
   // les sept jours (lundi → dimanche) de la semaine décalée de offset semaines
   const weekDays = (todayKey, offset = 0) => { const m = addDays(mondayOf(todayKey), 7 * offset); return [...Array(7)].map((_, i) => addDays(m, i)) };
-  const dayLabel = k => new Intl.DateTimeFormat("fr-FR", { timeZone: "UTC", weekday: "short" }).format(keyToUTC(k));
+  const dayLabel = k => format("fr-FR", { timeZone: "UTC", weekday: "short" }).format(keyToUTC(k));
   const dayNum = k => +k.slice(8);
   // « Europe/Paris (UTC+1) » à l'instant t : l'écart change avec l'heure d'été
   function zoneLabel(zone, t = Date.now()) {
-    const n = new Intl.DateTimeFormat("fr-FR", { timeZone: zone, timeZoneName: "shortOffset" }).formatToParts(new Date(t)).find(p => p.type === "timeZoneName")?.value || "";
+    const n = format("fr-FR", { timeZone: zone, timeZoneName: "shortOffset" }).formatToParts(new Date(t)).find(p => p.type === "timeZoneName")?.value || "";
     return `${zone} (${n.replace("GMT", "UTC")})`;
   }
 
-  const api = { browserZone, zoneOf, dayKeyIn, timeIn, addDays, mondayOf, weekDays, dayLabel, dayNum, zoneLabel };
+  const api = { format, browserZone, zoneOf, dayKeyIn, timeIn, addDays, mondayOf, weekDays, dayLabel, dayNum, zoneLabel };
   if (typeof module !== "undefined" && module.exports) module.exports = api; else root.TZ = api;
 })(typeof window !== "undefined" ? window : globalThis);

@@ -65,6 +65,7 @@ function matches(el, sel, scope = null) { return splitTop(sel, /,/).some(x => ma
 class El {
   constructor(doc, tag) { this._doc = doc; this.tagName = tag.toUpperCase(); this._attrs = new Map(); this.childNodes = []; this.parentElement = null; this._ls = {}; this.style = {} }
   get id() { return this.getAttribute("id") || "" }
+  set id(v) { this.setAttribute("id", v) }
   get className() { return this.getAttribute("class") || "" }
   set className(v) { this.setAttribute("class", v) }
   get classList() {
@@ -121,6 +122,13 @@ class El {
     else if (pos === "afterbegin") this.childNodes.unshift(...nodes);
     else throw new Error("position non gérée par minidom : " + pos);
   }
+  insertAdjacentElement(pos, el) {
+    if (pos !== "afterend") throw new Error("position non gérée par minidom : " + pos);
+    el.remove();
+    const p = this.parentElement;
+    p.childNodes.splice(p.childNodes.indexOf(this) + 1, 0, el);
+    el.parentElement = p;
+  }
   remove() {
     if (!this.parentElement) return;
     if (this.contains(this._doc.activeElement)) this._doc._active = null;
@@ -148,6 +156,9 @@ class El {
     this._doc.dispatch(this, "focusin", { relatedTarget: prev });
   }
 }
+
+// pas de mise en page : un test qui a besoin de tailles pose document.layout = el => ({ scrollWidth, clientWidth, … })
+for (const k of ["scrollWidth", "scrollHeight", "clientWidth", "clientHeight"]) Object.defineProperty(El.prototype, k, { get() { return this._doc.layout?.(this)?.[k] ?? 0 } });
 
 function parse(doc, html) {
   const top = { childNodes: [] }, stack = [top];
@@ -195,7 +206,9 @@ function createDocument() {
 // Charge web/app.js sans son démarrage. api(url, body) répond à la place du serveur ; names : variables rendues.
 function loadStudio({ api = () => ({}), names = [], hash = "" } = {}) {
   const document = createDocument(), noop = () => {}, calls = [], timers = [], intervals = [], windowListeners = [];
-  document.body.innerHTML = '<div id="root"></div><div id="toasts"><div id="toasts-polite" role="status" aria-live="polite"></div><div id="toasts-assertive" role="alert" aria-live="assertive"></div></div><div id="sr-status" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div><div id="sr-alert" class="sr-only" role="alert" aria-live="assertive" aria-atomic="true"></div><div id="sync-note" role="status"></div>';
+  // les zones d'annonce sont celles de la vraie page
+  document.body.innerHTML = fs.readFileSync(path.join(__dirname, "../web/index.html"), "utf8").match(/<body>([\s\S]*?)<script/)[1];
+  const frames = [];
   const m = new Map();
   const sandbox = {
     console, document, URLSearchParams, calls, timers,
@@ -213,6 +226,7 @@ function loadStudio({ api = () => ({}), names = [], hash = "" } = {}) {
       try { const data = await api(url, body); return { status: 200, json: async () => ({ ok: true, data }) } }
       catch (e) { return { status: 500, json: async () => ({ ok: false, error: { message: e.message } }) } }
     },
+    requestAnimationFrame: f => frames.push(f),
     setTimeout: noop, clearTimeout: noop, setInterval: (f, ms) => intervals.push({ f, ms }), clearInterval: noop, addEventListener: (t, f) => { windowListeners.push({ t, f }) }, scrollTo: noop, confirm: () => true,
   };
   // toast.js tourne hors du bac à sable : on enregistre ses minuteurs au lieu de les attendre
@@ -223,7 +237,8 @@ function loadStudio({ api = () => ({}), names = [], hash = "" } = {}) {
   const src = fs.readFileSync(path.join(__dirname, "../web/app.js"), "utf8"), cut = src.replace(/\bboot\(\);\s*$/, "");
   if (cut === src) throw new Error("boot() introuvable à la fin de web/app.js");
   vm.runInContext(cut + `\n;globalThis.__t = { ${names.join(", ")}, setState(s, p) { S = s; P = p || [] } };`, sandbox, { filename: "web/app.js" });
-  return { ...sandbox.__t, document, calls, timers, intervals, windowListeners };
+  // paint() : l'image suivante du navigateur
+  return { ...sandbox.__t, document, calls, timers, intervals, windowListeners, paint: () => { for (const f of frames.splice(0)) f() } };
 }
 
 module.exports = { createDocument, loadStudio, matches };
