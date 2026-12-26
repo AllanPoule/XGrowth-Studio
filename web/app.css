@@ -230,6 +230,9 @@ tr:last-child td{border-bottom:0}
 .notice{display:flex;gap:10px;padding:12px 14px;border-radius:12px;background:var(--warnbg);color:var(--ink2);font-size:13px}
 .notice svg{width:18px;height:18px;color:var(--warn);flex:none;margin-top:1px}
 
+/* ---------- mention de la relève (données retenues ou anciennes) : ne capte aucun clic */
+#sync-note{position:fixed;left:50%;top:calc(8px + env(safe-area-inset-top));transform:translateX(-50%);z-index:35;width:max-content;max-width:calc(100vw - 32px);pointer-events:none;background:var(--panel);color:var(--ink2);border:1px solid var(--warn);border-radius:var(--r2);box-shadow:var(--shadow);padding:6px 12px;font-size:12.5px;text-align:center}
+#sync-note:empty{padding:0;border:0;box-shadow:none;background:none}
 /* ---------- toast */
 #toasts{position:fixed;right:20px;bottom:calc(20px + env(safe-area-inset-bottom));z-index:60;display:flex;flex-direction:column;gap:8px;max-width:min(420px,calc(100vw - 40px))}
 .toast{background:var(--panel2);border:1px solid var(--line2);box-shadow:var(--shadow);border-radius:12px;padding:12px 14px;display:flex;gap:10px;align-items:flex-start;animation:pop .25s ease}
@@ -258,6 +261,12 @@ tr:last-child td{border-bottom:0}
   .main{padding:20px 16px calc(var(--mnav-h) + env(safe-area-inset-bottom) + 32px)}
   .mnav{position:fixed;bottom:0;left:0;right:0;z-index:30;display:flex;align-items:stretch;justify-content:space-around;min-height:var(--mnav-h);background:var(--bg2);border-top:1px solid var(--line);padding:6px 4px calc(6px + env(safe-area-inset-bottom))}
   #toasts{bottom:calc(76px + env(safe-area-inset-bottom))}
+  /* sous l'en-tête : en bas, un message d'erreur resté affiché la recouvrirait */
+  #sync-note{top:calc(var(--mtop-h) + env(safe-area-inset-top) + 8px)}
+  /* sous 16 px, Safari sur iPhone zoome à la prise de focus. !important : brand.css, chargé après, fixe des tailles plus petites */
+  input,textarea,select{font-size:16px!important}
+  /* le sélecteur de compte de l'en-tête, élargi par les 16 px, ne prend pas la place du nom du studio */
+  .mtop select{padding-inline:8px}
   .mnav a,.mnav .mnav-more{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;flex:1;min-width:0;font-size:11px;line-height:1.2;color:var(--muted);padding:4px 2px;border:0;background:none;margin:0;border-radius:10px;position:relative;text-decoration:none;cursor:pointer;white-space:nowrap}
   .mnav a svg,.mnav .mnav-more svg{width:22px;height:22px;flex:none}
   .mnav a.on,.mnav .mnav-more.on{color:var(--ink)}
@@ -353,6 +362,8 @@ mark.ph{background:var(--warnbg);color:var(--warn);border-radius:4px;padding:0 3
 .m-0{margin:0}
 .my-seg{margin:18px 0 12px}
 .w-auto{width:auto}
+/* un libellé de type long élargirait toute la page sur mobile */
+.type-sel{max-width:100%}
 .w-150{width:150px}
 .txt-bad{color:var(--bad)}
 /* lot 3 : cartes partagées (tweetCard, historyHTML, mediaBox, liTools). Icônes en svg.ico-* (0,1,1) après .tw-why svg ; .tw-why.blk (0,2,0) l'emporte sur .tw-why{display:flex} */

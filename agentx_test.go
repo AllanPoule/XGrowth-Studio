@@ -163,6 +163,8 @@ func runFauxAgentx(log string, argv []string) int {
 		return 1
 	}
 	switch call.Cmd {
+	case "tweet":
+		fmt.Printf(`{"ok":true,"data":{"id":%q,"text":"t"}}`+"\n", call.Target)
 	case "search", "posts", "thread", "bookmarks":
 		fmt.Println(`{"ok":true,"data":[{"id":"5","text":"t"}]}`)
 	default:

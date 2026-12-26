@@ -116,8 +116,11 @@ var loopLabels = map[string]string{schedulerLoopPublish: "Publication", schedule
 var loopOrder = []string{schedulerLoopPublish, schedulerLoopAI}
 
 type loopPass struct {
-	At       time.Time `json:"at"`
+	At       time.Time `json:"at"` // fin du dernier passage normal
 	EverySec int       `json:"everySec"`
+	// StoppedAt : dernier passage arrêté par la garde d'écriture (diskReady),
+	// effacé par le passage normal suivant.
+	StoppedAt time.Time `json:"stoppedAt,omitzero"`
 }
 
 type loopFile struct {
@@ -139,18 +142,32 @@ func (s *Studio) readLoops() map[string]loopPass {
 	return f.Loops
 }
 
-// recordLoop note l'heure de fin d'un passage (appelé par endLoop, loops.go),
-// dans un petit fichier à part
-// (scheduler.json) : l'état survit au redémarrage et se partage entre le
-// processus du planificateur et celui du studio, sans réécrire data.json à
-// chaque passage. Un échec d'écriture ne bloque jamais le planificateur.
+// recordLoop note l'heure de fin d'un passage normal (appelé par endLoop,
+// loops.go) dans un petit fichier à part, scheduler.json : l'état survit au
+// redémarrage et se partage entre le processus du planificateur et celui du
+// studio, sans toucher à data.json. Un échec d'écriture ne bloque jamais le
+// planificateur.
 func (s *Studio) recordLoop(name string, at time.Time) {
+	s.savePass(name, func(p *loopPass) { p.At, p.StoppedAt = at.UTC(), time.Time{} })
+}
+
+// recordStoppedLoop note un passage arrêté par la garde d'écriture. L'heure du
+// dernier passage normal ne bouge pas : si la panne dure, le centre de contrôle
+// signale la boucle comme trop ancienne.
+func (s *Studio) recordStoppedLoop(name string, at time.Time) {
+	s.savePass(name, func(p *loopPass) { p.StoppedAt = at.UTC() })
+}
+
+func (s *Studio) savePass(name string, fn func(p *loopPass)) {
 	every := s.every
 	if every <= 0 {
 		every = defaultEvery
 	}
 	loops := s.readLoops()
-	loops[name] = loopPass{At: at.UTC(), EverySec: int(every / time.Second)}
+	p := loops[name]
+	p.EverySec = int(every / time.Second)
+	fn(&p)
+	loops[name] = p
 	b, err := json.Marshal(loopFile{Loops: loops})
 	if err == nil {
 		err = s.store.writeFile(s.loopsPath(), b)
@@ -171,6 +188,9 @@ type LoopHealth struct {
 	EverySec int        `json:"everySec,omitempty"`
 	AgeSec   int        `json:"ageSec,omitempty"`
 	Stale    bool       `json:"stale"`
+	// StoppedAt : dernier passage arrêté parce que data.json refuse l'écriture ;
+	// absent dès qu'un passage normal a suivi.
+	StoppedAt *time.Time `json:"stoppedAt,omitempty"`
 }
 
 type LatePost struct {
@@ -265,13 +285,20 @@ func (s *Studio) loopStatuses(now time.Time) []LoopHealth {
 			continue
 		}
 		if p, ok := passes[name]; !ok || ls.LastEnd.After(p.At) {
-			passes[name] = loopPass{At: *ls.LastEnd, EverySec: int(s.every / time.Second)}
+			p.At, p.EverySec = *ls.LastEnd, int(s.every/time.Second)
+			if !p.StoppedAt.After(p.At) {
+				p.StoppedAt = time.Time{}
+			}
+			passes[name] = p
 		}
 	}
 	out := make([]LoopHealth, 0, len(loopOrder))
 	for _, name := range loopOrder {
 		ls := LoopHealth{Name: name, Label: loopLabels[name]}
 		p, ok := passes[name]
+		if !p.StoppedAt.IsZero() {
+			ls.StoppedAt = &p.StoppedAt
+		}
 		if !ok || p.At.IsZero() {
 			ls.Stale = true // jamais passé : le planificateur ne tourne pas
 			out = append(out, ls)

@@ -1,0 +1,530 @@
+"use strict";
+// node --test web/refresh.test.js : la relève automatique, exécutée pour de vrai (KIN-1568).
+// On compare deux nœuds avec assert.ok(a === b), jamais assert.equal : un échec afficherait tout le faux DOM.
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const { loadStudio } = require("../scripts/minidom.js");
+
+const PAUSE = "Mise à jour en pause : saisie en cours ou non enregistrée.";
+const draft = (id, text, version = 1) => ({ id, account: "moi", text, status: "draft", version, createdAt: "2026-01-01T10:00:00Z" });
+const state = posts => ({ accounts: [{ name: "moi", handle: "moi" }], posts, items: [], learnings: [], rules: [], log: [], calendar: [], settings: {} });
+
+// Studio ouvert sur « À valider ». server.state est ce que rend GET /api/state ; server.onState, s'il est posé,
+// répond à sa place et une seule fois (requête lente, action pendant la requête…).
+function open(posts = [draft("p1", "texte un"), draft("p2", "texte deux")]) {
+  const server = { state: state(posts), onState: null };
+  const app = loadStudio({
+    hash: "#/queue",
+    names: ["edits", "editBases", "pushEdit", "render", "run", "api", "actions", "store", "location", "window", "dropMedia"],
+    api: url => {
+      if (url === "/api/reddit") return server.reddit || {};
+      if (url === "/api/sources") return {};
+      if (url !== "/api/state") return server.post || {};
+      const f = server.onState;
+      server.onState = null;
+      return f ? f() : structuredClone(server.state);
+    },
+  });
+  app.document.hidden = false; // le faux DOM naît masqué, et un onglet masqué ne relève rien
+  app.setState(structuredClone(server.state));
+  app.render();
+  const $ = s => app.document.querySelector(s);
+  const area = id => $(`[data-edit="${id}"]`);
+  const type = (el, value) => { el.focus(); el.value = value; el.oninput?.({ target: el }); app.document.dispatch(el, "input"); };
+  const blur = () => { app.document._active = null; };
+  assert.equal(app.intervals.length, 1, "une seule relève programmée");
+  assert.equal(app.intervals[0].ms, 25000);
+  const tick = app.intervals[0].f;
+  const stateCalls = () => app.calls.filter(c => c.url === "/api/state").length;
+  const note = () => $("#sync-note").textContent;
+  const go = route => { app.location.hash = "#/" + route; app.render(); };
+  // comme un clic sur un lien du menu : l'adresse change, puis l'écouteur de app.js
+  const navigate = route => { app.location.hash = "#/" + route; for (const { t, f } of app.windowListeners) if (t === "hashchange") f(); };
+  return { ...app, server, $, area, type, blur, tick, stateCalls, note, go, navigate };
+}
+const deferred = () => { let resolve; const promise = new Promise(r => { resolve = r; }); return { promise, resolve }; };
+
+const AID = "Mise à jour en pause : le résultat d'une aide LinkedIn est affiché.";
+const liState = (text, version = 1) => ({ ...state([{ ...draft("p1", text, version), account: "li" }]), accounts: [{ name: "li", handle: "li", platform: "linkedin" }] });
+// Brouillon LinkedIn retouché, puis aide demandée : le serveur a enregistré la retouche (version 2).
+async function openWithAid(act) {
+  const app = open([]);
+  app.setState(liState("texte d'origine"));
+  app.render();
+  app.type(app.area("p1"), "ma retouche");
+  app.blur();
+  app.server.state = liState("ma retouche", 2);
+  app.server.post = { hooks: ["PROPOSITION"], text: "PROPOSITION", changes: [], chars: 11, hookChars: 11, suggestions: [{ area: "PROPOSITION", advice: "" }], tics: [{ severity: "haute", rule: "r", excerpt: "PROPOSITION" }] };
+  await app.actions[act](app.$(`[data-act="${act}"]`));
+  const out = () => app.$('[data-li-out="p1"]').innerHTML;
+  assert.match(out(), /PROPOSITION/);
+  return { ...app, out };
+}
+
+for (const act of ["li-hooks", "li-humanize", "li-audit", "li-tics"]) {
+  test(`${act} : la relève n'efface pas le résultat affiché, et la mention dit pourquoi`, async () => {
+    const app = await openWithAid(act);
+    const before = app.stateCalls();
+    await app.tick();
+
+    assert.match(app.out(), /PROPOSITION/);
+    assert.equal(app.stateCalls(), before, "aucune requête");
+    assert.equal(app.note(), AID);
+  });
+}
+
+test("aide affichée pendant une panne : la relève voit le retour du serveur sans effacer le résultat", async () => {
+  const app = await openWithAid("li-humanize");
+  app.blur();
+  // la panne commence avant l'aide : la relève interroge quand même
+  const box = app.$('[data-li-out="p1"]'), html = box.innerHTML;
+  box.innerHTML = "";
+  const restore = cut(app);
+  await app.tick();
+  await app.tick();
+  assert.equal(app.note(), OFFLINE);
+  box.innerHTML = html;
+  restore();
+  const before = app.stateCalls();
+  await app.tick();
+
+  assert.equal(app.stateCalls(), before + 1, "la requête est bien partie");
+  assert.match(app.out(), /PROPOSITION/);
+  assert.equal(app.note(), AID);
+});
+
+test("la relève repart quand la proposition est appliquée", async () => {
+  const app = await openWithAid("li-humanize");
+  await app.tick();
+  assert.equal(app.note(), AID);
+  app.server.state = liState("PROPOSITION", 3);
+  await app.actions["li-humanize-apply"](app.$('[data-act="li-humanize-apply"]'));
+  assert.equal(app.out(), "");
+  assert.equal(app.note(), "", "la mention part avec l'action, sans attendre la relève suivante");
+
+  app.server.state = liState("écrit ailleurs", 4);
+  await app.tick();
+  assert.equal(app.area("p1").value, "écrit ailleurs");
+});
+
+test("la relève repart quand l'écran est quitté, et la mention part aussitôt", async () => {
+  const app = await openWithAid("li-audit");
+  await app.tick();
+  assert.equal(app.note(), AID);
+  app.navigate("calendar");
+  assert.equal(app.note(), "");
+
+  const before = app.stateCalls();
+  await app.tick();
+  assert.equal(app.stateCalls(), before + 1);
+  assert.equal(app.note(), "");
+});
+
+test("quitter l'écran pendant une panne garde la mention des données anciennes", async () => {
+  const app = open();
+  cut(app);
+  await app.tick();
+  await app.tick();
+  app.navigate("calendar");
+  assert.equal(app.note(), OFFLINE);
+});
+
+test("avec un texte en attente, la relève met à jour les compteurs et les autres posts, sans toucher au texte ni à sa version de base", async () => {
+  const app = open();
+  app.type(app.area("p1"), "ma retouche non enregistrée");
+  app.blur();
+  // le serveur change aussi le post retouché, et en ajoute un
+  app.server.state = state([draft("p1", "texte réécrit ailleurs", 2), draft("p2", "texte deux, mis à jour", 2), draft("p3", "nouveau post")]);
+  await app.tick();
+
+  assert.equal(app.area("p1").value, "ma retouche non enregistrée");
+  assert.equal(app.editBases.p1, 1);
+  assert.equal(app.area("p2").value, "texte deux, mis à jour");
+  assert.equal(app.area("p3").value, "nouveau post");
+  assert.equal(app.$('.nav a[href="#/queue"] .count').textContent, "3");
+  assert.equal(app.note(), "");
+
+  await app.pushEdit("p1");
+  assert.deepEqual(app.calls.at(-1), { url: "/api/posts/p1/edit", body: { text: "ma retouche non enregistrée", version: 1, clear: false } });
+});
+
+test("aucun rendu pendant la saisie : le champ sélectionné retient la relève, et l'écran le dit", async () => {
+  const app = open();
+  const ta = app.area("p1");
+  app.type(ta, "en train d'écrire");
+  app.server.state = state([draft("p1", "autre", 2), draft("p2", "neuf", 2)]);
+  await app.tick();
+
+  assert.ok(app.area("p1") === ta, "le champ n'est pas reconstruit");
+  assert.equal(app.stateCalls(), 0);
+  assert.equal(app.note(), PAUSE);
+
+  app.blur();
+  await app.tick();
+  assert.ok(app.area("p1") !== ta, "la relève reprend après la saisie");
+  assert.equal(app.note(), "");
+});
+
+test("un formulaire modifié retient encore la relève, même sans champ sélectionné", async () => {
+  const app = open();
+  app.type(app.$("#who"), "Camille");
+  app.blur();
+  await app.tick();
+
+  assert.equal(app.stateCalls(), 0);
+  assert.equal(app.note(), PAUSE);
+});
+
+test("un brouillon retouché dans « Tout juste écrits » retient la relève : un rendu retirerait le bloc", async () => {
+  const app = open([]);
+  app.go("compose");
+  app.server.post = [{ id: "p9" }];
+  app.server.state = state([draft("p9", "post tout juste écrit")]);
+  await app.actions.generate(app.$('[data-act="generate"]'));
+  app.type(app.area("p9"), "ma retouche");
+  app.blur();
+  const before = app.stateCalls();
+  await app.tick();
+
+  assert.equal(app.stateCalls(), before);
+  assert.equal(app.area("p9").value, "ma retouche");
+});
+
+test("Reddit : le compteur arrivé en retard ne redessine pas pendant la saisie d'un brouillon", async () => {
+  const reddit = { ...draft("r1", "réponse"), kind: "reddit_reply", reddit: { sub: "test" } };
+  const app = open([reddit]), late = deferred();
+  app.server.reddit = late.promise;
+  app.go("reddit");
+  app.store.set("rdf", "drafts");
+  app.render();
+  const ta = app.area("r1");
+  app.type(ta, "réponse retouchée");
+  late.resolve({ accounts: [] });
+  await new Promise(r => setImmediate(r));
+
+  assert.ok(app.area("r1") === ta, "aucun rendu");
+});
+
+test("une seule requête d'état à la fois", async () => {
+  const app = open(), slow = deferred();
+  app.server.onState = () => slow.promise;
+  const first = app.tick();
+  await app.tick();
+  await app.tick();
+  assert.equal(app.stateCalls(), 1);
+
+  slow.resolve(app.server.state);
+  await first;
+  await app.tick();
+  assert.equal(app.stateCalls(), 2, "la relève suivante repart");
+});
+
+test("champ sélectionné pendant la requête : S n'est pas touché, l'enregistrement garde la version vue à l'écran", async () => {
+  const app = open(), slow = deferred();
+  app.server.onState = () => slow.promise;
+  const pending = app.tick();
+  const ta = app.area("p1");
+  ta.focus(); // clic sans frappe
+  slow.resolve(state([draft("p1", "TEXTE ÉCRIT AILLEURS", 2), draft("p2", "texte deux")]));
+  await pending;
+
+  assert.ok(app.area("p1") === ta, "aucun rendu");
+  assert.equal(app.note(), PAUSE);
+  app.type(ta, "texte un, complété");
+  assert.equal(app.editBases.p1, 1, "S porte encore la version affichée : le serveur verra le conflit");
+});
+
+test("action en cours au retour de la requête : la réponse est ignorée", async () => {
+  const app = open(), slow = deferred(), action = deferred();
+  app.server.onState = () => slow.promise;
+  const pending = app.tick();
+  const running = app.run(null, () => action.promise, null, { noReload: true });
+  slow.resolve(state([draft("p9", "réponse à ignorer")]));
+  await pending;
+
+  assert.equal(app.stateCalls(), 1, "la requête est bien partie");
+  assert.ok(app.area("p1"), "l'écran n'a pas changé");
+  assert.ok(!app.area("p9"));
+  action.resolve({});
+  await running;
+});
+
+test("onglet masqué ou action déjà en cours : aucune requête", async () => {
+  const app = open(), action = deferred();
+  app.document.hidden = true;
+  await app.tick();
+  app.document.hidden = false;
+  const running = app.run(null, () => action.promise, null, { noReload: true });
+  await app.tick();
+  assert.equal(app.stateCalls(), 0);
+  action.resolve({});
+  await running;
+});
+
+test("une relève partie avant une action de l'utilisateur est ignorée à son retour", async () => {
+  const app = open(), slow = deferred();
+  app.server.onState = () => slow.promise;
+  const stale = app.tick();
+  // l'action commence et se termine pendant la requête : ni busy ni saisie au retour
+  app.server.state = state([draft("p2", "texte deux")]);
+  await app.run(null, () => app.api("/api/posts/p1/reject", { reason: "" }));
+  assert.ok(!app.area("p1"), "le post rejeté a disparu");
+
+  slow.resolve(state([draft("p1", "texte un"), draft("p2", "texte deux")]));
+  await stale;
+  assert.ok(!app.area("p1"), "le post rejeté ne revient pas");
+});
+
+for (const [when, finishFirst] of [["finit avant son retour", true], ["est encore en cours à son retour", false]]) {
+  test(`une relève partie pendant une écriture est ignorée quand l'écriture ${when}`, async () => {
+    const app = open(), write = deferred(), slow = deferred();
+    app.server.post = write.promise;
+    const posting = app.api("/api/posts/p1/reject", { reason: "" }); // hors run() : busy reste faux
+    app.server.onState = () => slow.promise;
+    const stale = app.tick();
+    if (finishFirst) { write.resolve({}); await posting; }
+    slow.resolve(state([draft("p9", "état d'avant l'écriture")]));
+    await stale;
+
+    assert.equal(app.stateCalls(), 1, "la requête est bien partie");
+    assert.ok(!app.area("p9"));
+    write.resolve({});
+    await posting;
+  });
+}
+
+test("un écran d'accès ou une fenêtre ouverts pendant la requête ne sont pas recouverts", async () => {
+  const app = open(), slow = deferred();
+  app.server.onState = () => slow.promise;
+  const pending = app.tick();
+  app.$("#root").innerHTML = '<div class="overlay" id="assistant"></div>';
+  slow.resolve(app.server.state);
+  await pending;
+
+  assert.equal(app.stateCalls(), 1, "la requête est bien partie");
+  assert.ok(app.$("#assistant"));
+});
+
+const DOWN = "Le serveur ne répond pas. Votre texte est conservé : réessayez dans un instant.";
+const OFFLINE = "Le serveur ne répond pas : les données affichées datent. Nouvel essai automatique.";
+const toasts = app => app.document.querySelectorAll("#toasts .toast-msg").map(t => t.textContent);
+const unreachable = () => Promise.reject(new TypeError("Failed to fetch"));
+// remplace fetch par une panne réseau réelle (rejet), pas par une réponse 500
+function cut(app, respond = unreachable) {
+  const real = app.window.fetch;
+  app.window.fetch = (url, opt) => { app.calls.push({ url }); return respond(url, opt); };
+  return () => { app.window.fetch = real; };
+}
+
+const UNSURE = "Le serveur n'a pas confirmé l'action. Votre texte est conservé : vérifiez le résultat avant de recommencer.";
+const reply = (status, json) => async () => ({ status, json });
+const badJSON = async () => { throw Object.assign(new Error("Unexpected token <"), { name: "SyntaxError" }); };
+const outages = {
+  "connexion coupée": unreachable,
+  "réponse coupée en route": reply(200, async () => { throw new TypeError("network error"); }),
+  502: reply(502, badJSON), 503: reply(503, badJSON), 504: reply(504, badJSON),
+};
+const image = { size: 10 };
+
+for (const [name, respond] of Object.entries(outages)) {
+  test(`lecture sans réponse (${name}) : phrase en français, qui invite à réessayer`, async () => {
+    const app = open();
+    cut(app, respond);
+    await assert.rejects(app.api("/api/state"), { message: DOWN });
+  });
+
+  test(`écriture sans réponse (${name}) : l'action a pu réussir, on n'invite pas à la relancer`, async () => {
+    const app = open();
+    cut(app, respond);
+    await assert.rejects(app.api("/api/posts/p1/reject", {}), { message: UNSURE });
+  });
+
+  test(`connexion, installation et déconnexion sans réponse (${name}) : phrase d'une lecture`, async () => {
+    const app = open();
+    cut(app, respond);
+    for (const p of ["login", "setup", "logout"]) await assert.rejects(app.api("/api/auth/" + p, {}), { message: DOWN });
+  });
+
+  test(`envoi d'image sans réponse (${name}) : même phrase que les autres écritures`, async () => {
+    const app = open();
+    cut(app, respond);
+    await app.dropMedia("p1", image);
+    assert.deepEqual(toasts(app), [UNSURE]);
+  });
+}
+
+test("une réponse illisible sans panne garde son message", async () => {
+  const app = open();
+  cut(app, reply(200, badJSON));
+  await assert.rejects(app.api("/api/state"), { message: "réponse invalide du serveur (200)" });
+  await assert.rejects(app.api("/api/posts/p1/reject", {}), { message: "réponse invalide du serveur (200)" });
+});
+
+test("envoi d'image : le fichier part tel quel, « Image trop lourde » (413) et la session expirée gardent leur message", async () => {
+  const app = open();
+  let sent;
+  cut(app, async (url, opt) => { sent = { url, opt }; return { status: 413, json: badJSON }; });
+  await app.dropMedia("p1", image);
+  assert.deepEqual(toasts(app), ["Image trop lourde"]);
+  assert.equal(sent.url, "/api/posts/p1/media-file");
+  assert.equal(sent.opt.method, "POST");
+  assert.equal(sent.opt.credentials, "same-origin");
+  assert.ok(sent.opt.body === image);
+  assert.equal(JSON.stringify(sent.opt.headers), JSON.stringify({ "X-XGrowth": "1", "Content-Type": "application/octet-stream" }));
+
+  cut(app, async url => ({ status: url.endsWith("/media-file") ? 401 : 200, json: async () => ({ ok: !url.endsWith("/media-file"), data: {} }) }));
+  await app.dropMedia("p1", image);
+  assert.equal(toasts(app).at(-1), "session expirée");
+});
+
+test("envoi d'image : une relève partie avant est ignorée à son retour", async () => {
+  const app = open(), slow = deferred();
+  app.server.onState = () => slow.promise;
+  const stale = app.tick();
+  const real = app.window.fetch;
+  app.window.fetch = (url, opt) => url.endsWith("/media-file") ? reply(200, async () => ({ ok: true, data: {} }))() : real(url, opt);
+  app.server.state = state([{ ...draft("p1", "texte un", 2), mediaFile: "m.png" }]);
+  await app.dropMedia("p1", image);
+  assert.ok(app.$(".media-thumb"), "l'image est affichée");
+
+  slow.resolve(state([draft("p1", "texte un")]));
+  await stale;
+  assert.ok(app.$(".media-thumb"), "l'image reste affichée");
+});
+
+test("« Écrire vous-même » avec une image non confirmée : le message ne dit pas qu'elle est refusée", async () => {
+  const app = open();
+  app.go("compose");
+  app.server.post = { id: "p1" };
+  app.$("#manual").value = "mon texte";
+  app.$("#media").files = [image];
+  const real = app.window.fetch;
+  app.window.fetch = (url, opt) => url.endsWith("/media-file") ? unreachable() : real(url, opt);
+  await app.actions.manual(app.$('[data-act="manual"]'));
+  assert.ok(toasts(app).includes("Brouillon ajouté, image à vérifier : " + UNSURE));
+});
+
+test("« Enregistrer » hors ligne : message en français, texte conservé", async () => {
+  const app = open();
+  app.type(app.area("p1"), "ma retouche");
+  cut(app);
+  await assert.rejects(app.run(null, () => app.pushEdit("p1")));
+
+  assert.deepEqual(toasts(app), [UNSURE]);
+  assert.equal(app.edits.p1, "ma retouche");
+  assert.equal(app.area("p1").value, "ma retouche");
+});
+
+test("« Restaurer » hors ligne : le texte non enregistré reste", async () => {
+  const app = open();
+  app.type(app.area("p1"), "ma retouche");
+  app.blur();
+  cut(app);
+  await assert.rejects(app.actions.restore({ dataset: { id: "p1", idx: "0" }, getAttribute: () => null, setAttribute() {}, removeAttribute() {}, innerHTML: "", textContent: "" }));
+  assert.equal(app.edits.p1, "ma retouche");
+});
+
+test("relèves en échec : la mention vient au deuxième échec, sans message répété, puis part au retour", async () => {
+  const app = open();
+  const restore = cut(app);
+  await app.tick();
+  assert.equal(app.note(), "", "un échec isolé ne dit rien");
+  await app.tick();
+  assert.equal(app.note(), OFFLINE);
+  // on compte les écritures : deux textes identiques ne se distinguent pas une fois écrits
+  const el = app.$("#sync-note"), written = [], replace = el._replace;
+  el._replace = nodes => { written.push(nodes[0]); replace.call(el, nodes); };
+  await app.tick();
+  await app.tick();
+  assert.deepEqual(written, [], "la mention n'est pas réécrite, donc pas annoncée de nouveau");
+  assert.deepEqual(toasts(app), [], "aucun message par relève");
+
+  restore();
+  await app.tick();
+  assert.deepEqual(written, [""], "retirée une fois");
+  assert.deepEqual(toasts(app), ["Le serveur répond de nouveau"]);
+  // message fermé : un second, identique, remplacerait le premier sans se voir
+  app.document.click(app.$("#toasts .toast-close"));
+  assert.deepEqual(toasts(app), []);
+  await app.tick();
+  assert.deepEqual(toasts(app), [], "annoncé une seule fois");
+});
+
+test("un état rechargé par une action retire la mention de pause sans attendre la relève", async () => {
+  const app = open();
+  app.type(app.$("#who"), "Camille");
+  app.blur();
+  await app.tick();
+  assert.equal(app.note(), PAUSE);
+  await app.run(null, () => app.api("/api/posts/p1/reject", {}));
+  assert.equal(app.note(), "");
+});
+
+test("tant que tout va bien, aucun message ; un état reçu par une action retire aussi la mention", async () => {
+  const app = open();
+  await app.tick();
+  assert.deepEqual(toasts(app), [], "aucun « de nouveau » sans panne");
+
+  const restore = cut(app);
+  await app.tick();
+  await app.tick();
+  restore();
+  await app.api("/api/state"); // hors relève
+  assert.equal(app.note(), "");
+  assert.deepEqual(toasts(app), ["Le serveur répond de nouveau"]);
+});
+
+test("un succès entre deux échecs remet le compte à zéro", async () => {
+  const app = open();
+  let restore = cut(app);
+  await app.tick();
+  restore();
+  await app.tick();
+  cut(app);
+  await app.tick();
+  assert.equal(app.note(), "");
+});
+
+test("serveur muet puis saisie : la relève voit le retour sans toucher à S ni à l'écran", async () => {
+  const app = open();
+  const restore = cut(app);
+  await app.tick();
+  await app.tick();
+  const ta = app.area("p1");
+  ta.focus();
+  await app.tick();
+  assert.equal(app.note(), OFFLINE, "toujours muet : la mention reste");
+  assert.equal(app.stateCalls(), 3);
+
+  restore();
+  app.server.state = state([draft("p1", "autre", 2)]);
+  await app.tick();
+  assert.ok(app.area("p1") === ta, "aucun rendu");
+  assert.equal(app.note(), PAUSE);
+  app.type(ta, "complété");
+  assert.equal(app.editBases.p1, 1);
+});
+
+test("une session expirée pendant la relève n'est pas comptée comme une panne", async () => {
+  const app = open();
+  cut(app, async url => ({ status: url === "/api/state" ? 401 : 200, json: async () => ({ ok: url !== "/api/state", data: {} }) }));
+  await app.tick();
+  app.$("#root").innerHTML = '<div id="view"></div>';
+  await app.tick();
+  assert.equal(app.note(), "");
+});
+
+test("la relève a une échéance : sans réponse, elle ne bloque pas les suivantes", async () => {
+  const app = open();
+  let signal;
+  app.window.AbortSignal = AbortSignal;
+  cut(app, async (url, opt) => { signal = opt.signal; throw new Error("coupé"); });
+  await app.tick();
+  assert.ok(signal instanceof AbortSignal);
+});
+
+test("la mention de la relève est dans la page servie", () => {
+  assert.match(fs.readFileSync(path.join(__dirname, "index.html"), "utf8"), /<div id="sync-note" role="status"><\/div>/);
+});

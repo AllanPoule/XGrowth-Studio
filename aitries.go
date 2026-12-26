@@ -1,6 +1,7 @@
 package main
 
-// Essais automatiques de l'IA (tri, actualités, synthèse) : après un échec ou
+// Essais automatiques de l'IA (tri, actualités, synthèse ; l'analyse des
+// performances n'en prend que la réservation, voir aiPerf) : après un échec ou
 // une réponse incomplète, l'attente double. Un contenu n'est essayé que
 // aiMaxTries fois si l'IA répond sans résultat utilisable, et aiMaxLost fois si
 // elle ne répond pas. L'essai est écrit dans data.json avant l'appel : un
@@ -30,6 +31,10 @@ const (
 	aiTriage    = "triage"
 	aiNews      = "news"
 	aiSynthesis = "synthesis"
+	// aiPerf n'a qu'une file par compte, sans contenu : l'essai réservé avant
+	// l'appel est retiré dès que l'appel se termine, et l'attente après une
+	// erreur de l'IA reste celle de PerfState (perfRetryDelay).
+	aiPerf = "perf"
 )
 
 var (

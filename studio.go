@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"maps"
 	neturl "net/url"
-	"os"
 	"regexp"
 	"slices"
 	"sort"
@@ -43,6 +42,10 @@ type Studio struct {
 	saveDown atomic.Bool
 	// loopSaveDown : scheduler.json refuse l'écriture (protégé par loopSt.mu)
 	loopSaveDown bool
+	// news : actualités rédigées dont la note reste à écrire (sources.go)
+	news newsOwed
+	// polling : une seule place, prise par le relevé de veille en cours
+	polling chan struct{}
 }
 
 func NewStudio(store *Store) *Studio {
@@ -51,9 +54,9 @@ func NewStudio(store *Store) *Studio {
 		ai:    NewAI,
 		now:   time.Now,
 		liCfg: liConfigFromEnv,
-		logf: func(format string, args ...any) {
-			fmt.Fprintf(os.Stderr, "xgrowth : "+format+"\n", args...)
-		},
+		logf:  stderrLogf,
+
+		polling: make(chan struct{}, 1),
 	}
 	// le backend LinkedIn lit ses jetons dans le dossier de données de CE studio
 	s.backendFor = func(a *Account) (XBackend, error) {
@@ -1178,24 +1181,23 @@ func itemFromTweet(account, source string, t Tweet, now time.Time) *Item {
 	return &Item{ID: newID("i"), Account: account, Source: source, TweetID: t.ID,
 		URL:    fmt.Sprintf("https://x.com/%s/status/%s", t.Author.ScreenName, t.ID),
 		Author: t.Author.ScreenName, Text: t.Text, Likes: t.Metrics.Likes, Views: t.Metrics.Views,
-		Status: ItemPending, FetchedAt: now.UTC()}
+		ViewsKnown: t.Metrics.ViewsKnown || t.Metrics.Views > 0, Status: ItemPending, FetchedAt: now.UTC()}
 }
 
-func (s *Studio) addItems(account, source string, ts []Tweet, limit int) int {
+// addTweets ajoute à d les posts que le compte n'a pas encore, limit au plus,
+// et renvoie leur nombre. at est l'heure de leur lecture sur X.
+func (d *Data) addTweets(account, source string, ts []Tweet, limit int, at time.Time) int {
 	added := 0
-	_ = s.store.Update(func(d *Data) error {
-		for _, t := range ts {
-			if added >= limit {
-				break
-			}
-			if t.ID == "" || t.IsRetweet || strings.TrimSpace(t.Text) == "" || d.HasItemTweet(account, t.ID) {
-				continue
-			}
-			d.Items = append(d.Items, itemFromTweet(account, source, t, s.now()))
-			added++
+	for _, t := range ts {
+		if added >= limit {
+			break
 		}
-		return nil
-	})
+		if t.ID == "" || t.IsRetweet || strings.TrimSpace(t.Text) == "" || d.HasItemTweet(account, t.ID) {
+			continue
+		}
+		d.Items = append(d.Items, itemFromTweet(account, source, t, at))
+		added++
+	}
 	return added
 }
 
@@ -1206,10 +1208,52 @@ type FetchResult struct {
 	Error   string `json:"error,omitempty"`
 }
 
+// watchRead est la lecture d'une source, gardée jusqu'à la fin du relevé.
+type watchRead struct {
+	res    int // rang de son résultat dans la réponse de PollWatch
+	id     string
+	tweets []Tweet
+	at     time.Time
+}
+
 // PollWatch interroge les cibles de veille arrivées à échéance (toutes si force).
+//
+// Tout le relevé est enregistré en une seule écriture, à la fin : data.json est
+// réécrit en entier à chaque fois. Un arrêt brutal pendant le relevé perd donc
+// ce qui a été lu depuis son début ; ces sources restent dues et sont relues au
+// démarrage suivant. Si ctx est annulé, ce qui a été lu est enregistré : c'est
+// le cas d'un arrêt normal pendant un passage du planificateur ou « xgrowth
+// fetch ». Un relevé demandé par le bouton n'en profite pas : le studio
+// s'arrête sans attendre la fin des requêtes, et ce relevé est perdu comme lors
+// d'un arrêt brutal.
+//
+// Un seul relevé à la fois dans ce processus : comme LastPolled n'est écrit qu'à
+// la fin, un second relevé relirait sur X les mêmes sources. Un passage
+// automatique est donc sauté si un relevé tourne (les sources encore dues seront
+// vues au suivant) ; un relevé demandé (force) attend son tour, puis relit tout.
+// Un ctx annulé avant le début du relevé : ni lecture ni écriture.
 func (s *Studio) PollWatch(ctx context.Context, account string, force bool) []FetchResult {
+	if force {
+		select {
+		case s.polling <- struct{}{}:
+		case <-ctx.Done():
+			return nil
+		}
+	} else {
+		select {
+		case s.polling <- struct{}{}:
+		default:
+			return nil
+		}
+	}
+	defer func() { <-s.polling }()
+	// la place peut avoir été obtenue avec un ctx déjà annulé
+	if ctx.Err() != nil {
+		return nil
+	}
 	d := s.store.Snapshot()
 	var res []FetchResult
+	var reads []watchRead
 	for _, a := range d.Accounts {
 		if account != "" && !strings.EqualFold(a.Name, account) {
 			continue
@@ -1235,27 +1279,41 @@ func (s *Studio) PollWatch(ctx context.Context, account string, force bool) []Fe
 			}
 			r := FetchResult{Account: a.Name, Source: src}
 			if err != nil {
-				r.Error = xReadError(err)
-			} else {
-				r.Added = s.addItems(a.Name, src, ts, 20)
+				r.Error, ts = xReadError(err), nil
 			}
-			wid := w.ID
-			_ = s.store.Update(func(d *Data) error {
-				if acc := d.Account(a.Name); acc != nil {
-					for i := range acc.Watch {
-						if acc.Watch[i].ID == wid {
-							acc.Watch[i].LastPolled = s.now().UTC()
-						}
-					}
-				}
-				if r.Error != "" {
-					d.AddLog("error", "veille %s (%s) : %s", src, a.Name, r.Error)
-				}
-				return nil
-			})
+			reads = append(reads, watchRead{res: len(res), id: w.ID, tweets: ts, at: s.now().UTC()})
 			res = append(res, r)
 		}
 	}
+	if len(reads) == 0 {
+		return res
+	}
+	// d est ici l'état du moment, pas celui du début du relevé : seuls les
+	// contenus nouveaux, LastPolled et le journal changent. Une source retirée
+	// entre-temps (ou son compte) n'enregistre rien.
+	_ = s.store.Update(func(d *Data) error {
+		for _, rd := range reads {
+			r := &res[rd.res]
+			acc := d.Account(r.Account)
+			if acc == nil {
+				continue
+			}
+			followed := false
+			for i := range acc.Watch {
+				if acc.Watch[i].ID == rd.id {
+					acc.Watch[i].LastPolled, followed = rd.at, true
+				}
+			}
+			if !followed {
+				continue
+			}
+			r.Added = d.addTweets(acc.Name, r.Source, rd.tweets, 20, rd.at)
+			if r.Error != "" {
+				d.AddLog("error", "veille %s (%s) : %s", r.Source, acc.Name, r.Error)
+			}
+		}
+		return nil
+	})
 	return res
 }
 
@@ -1275,7 +1333,12 @@ func (s *Studio) ImportBookmarks(ctx context.Context, account string, n int) (Fe
 	if err != nil {
 		return FetchResult{}, err
 	}
-	return FetchResult{Account: a.Name, Source: "bookmarks", Added: s.addItems(a.Name, "bookmarks", ts, n)}, nil
+	r := FetchResult{Account: a.Name, Source: "bookmarks"}
+	_ = s.store.Update(func(d *Data) error {
+		r.Added = d.addTweets(a.Name, r.Source, ts, n, s.now())
+		return nil
+	})
+	return r, nil
 }
 
 func (s *Studio) AddItem(ctx context.Context, account, ref string) (*Item, error) {
@@ -1485,6 +1548,10 @@ func (s *Studio) TriagePending(ctx context.Context, account string, onlyAuto, dr
 // ---------------------------------------------------------------- statistiques
 
 const (
+	// metricsMaxAge : âge d'une mesure à partir duquel le planificateur la relève.
+	metricsMaxAge = 6 * time.Hour
+	// metricsRetryGap : attente du planificateur après une panne de lecture.
+	metricsRetryGap = time.Hour
 	// metricsWindow : au-delà, un post n'est plus relevé… sauf rattrapage.
 	metricsWindow = 14 * 24 * time.Hour
 	// metricsCatchUpMax : tentatives de rattrapage par post (réussies ou non).
@@ -1500,13 +1567,24 @@ func hasLateMetrics(p *Post) bool {
 	return p.Metrics != nil && p.PublishedAt != nil && !p.Metrics.UpdatedAt.Before(p.PublishedAt.Add(perfMinAge))
 }
 
+// metricsRetryDelay : attente du planificateur avant de redemander un post dont
+// la lecture a échoué. Un post introuvable, ou remplacé par un autre dans la
+// réponse, a peu de chances de revenir : délai normal. Le reste est une panne.
+func metricsRetryDelay(err error) time.Duration {
+	if errors.Is(err, errTweetNotFound) || errors.Is(err, errTweetOther) {
+		return metricsMaxAge
+	}
+	return metricsRetryGap
+}
+
 // RefreshMetrics relève les statistiques des posts publiés depuis 14 jours. Un
 // post plus ancien qui n'a jamais reçu de mesure tardive est relevé une
-// dernière fois (rattrapage), au plus metricsCatchUpMax fois.
-func (s *Studio) RefreshMetrics(ctx context.Context, maxAge time.Duration) (int, error) {
+// dernière fois (rattrapage), au plus metricsCatchUpMax fois. Un post
+// introuvable garde sa dernière mesure et est compté à part, sans erreur. Après
+// un échec, le planificateur attend (MetricsRetryAt) ; maxAge à 0 (« Rafraîchir »)
+// redemande tout de suite.
+func (s *Studio) RefreshMetrics(ctx context.Context, maxAge time.Duration) (updated, notFound int, lastErr error) {
 	d := s.store.Snapshot()
-	updated := 0
-	var lastErr error
 	for _, p := range d.Posts {
 		if p.Status != StatusPublished || p.TweetID == "" || strings.HasPrefix(p.TweetID, "dry-") || p.PublishedAt == nil {
 			continue
@@ -1529,6 +1607,9 @@ func (s *Studio) RefreshMetrics(ctx context.Context, maxAge time.Duration) (int,
 		if p.Metrics != nil && s.now().Sub(p.Metrics.UpdatedAt) < maxAge {
 			continue
 		}
+		if maxAge > 0 && s.now().Before(p.MetricsRetryAt) {
+			continue
+		}
 		a := d.Account(p.Account)
 		if a == nil || isLinkedIn(a) {
 			continue // LinkedIn : aucune mesure disponible (« indisponible », jamais 0)
@@ -1537,6 +1618,9 @@ func (s *Studio) RefreshMetrics(ctx context.Context, maxAge time.Duration) (int,
 		if err != nil {
 			lastErr = err
 			continue
+		}
+		if be.Name() == "dryrun" {
+			continue // simulation : aucune mesure réelle, celles d'avant restent
 		}
 		if catchUp {
 			// la tentative est comptée avant l'appel : un échec ne relance pas
@@ -1552,7 +1636,20 @@ func (s *Studio) RefreshMetrics(ctx context.Context, maxAge time.Duration) (int,
 		}
 		t, err := be.Tweet(ctx, p.TweetID)
 		if err != nil {
-			lastErr = err
+			if ctx.Err() == nil { // un arrêt du studio ne dit rien du post
+				id, retryAt := p.ID, s.now().Add(metricsRetryDelay(err)).UTC()
+				_ = s.store.Update(func(d *Data) error {
+					if x := d.Post(id); x != nil {
+						x.MetricsRetryAt = retryAt
+					}
+					return nil
+				})
+			}
+			if errors.Is(err, errTweetNotFound) {
+				notFound++
+			} else {
+				lastErr = err
+			}
 			continue
 		}
 		m := &Metrics{ViewsKnown: t.Metrics.ViewsKnown || t.Metrics.Views > 0, Likes: t.Metrics.Likes, Retweets: t.Metrics.Retweets, Replies: t.Metrics.Replies,
@@ -1565,12 +1662,13 @@ func (s *Studio) RefreshMetrics(ctx context.Context, maxAge time.Duration) (int,
 		_ = s.store.Update(func(d *Data) error {
 			if x := d.Post(id); x != nil {
 				x.Metrics = m
+				x.MetricsRetryAt = time.Time{}
 			}
 			return nil
 		})
 		updated++
 	}
-	return updated, lastErr
+	return updated, notFound, lastErr
 }
 
 // Tick est un passage complet (publication puis traitements IA), pour la
@@ -1609,8 +1707,9 @@ func (s *Studio) TickPublish(ctx context.Context) map[string]any {
 	if !s.beginLoop(schedulerLoopPublish) {
 		return out
 	}
-	defer s.endLoop(schedulerLoopPublish)
-	if !s.diskReady() {
+	ready := s.diskReady()
+	defer s.endLoop(schedulerLoopPublish, ready)
+	if !ready {
 		return out
 	}
 	if r := s.PublishDue(ctx); len(r) > 0 {
@@ -1633,8 +1732,9 @@ func (s *Studio) TickAI(ctx context.Context) map[string]any {
 	if !s.beginLoop(schedulerLoopAI) {
 		return out
 	}
-	defer s.endLoop(schedulerLoopAI)
-	if !s.diskReady() {
+	ready := s.diskReady()
+	defer s.endLoop(schedulerLoopAI, ready)
+	if !ready {
 		return out
 	}
 	ctx = schedulerCtx(ctx)
@@ -1650,7 +1750,7 @@ func (s *Studio) TickAI(ctx context.Context) map[string]any {
 	if r := s.DraftNews(ctx); len(r) > 0 {
 		out["news"] = r
 	}
-	if n, _ := s.RefreshMetrics(ctx, 6*time.Hour); n > 0 {
+	if n, _, _ := s.RefreshMetrics(ctx, metricsMaxAge); n > 0 {
 		out["metrics"] = n
 	}
 	if n, _ := s.RecordFollowers(ctx); n > 0 {
@@ -1672,7 +1772,7 @@ func (s *Studio) TickAI(ctx context.Context) map[string]any {
 		// seuls les comptes dus sont analysés, chacun selon son propre état
 		// (perfAccountDue). En cas d'échec de l'IA, analyzePerformance a déjà
 		// journalisé l'erreur (par catégorie fixe) et le prochain essai dans
-		// son unique écriture.
+		// l'écriture de son résultat.
 		// Si c'est cette écriture qui a échoué, le journal de data.json ne peut
 		// pas le dire : l'échec va au journal du processus, avec un message
 		// fixe qui ne recopie pas l'erreur, et Tick continue : l'analyse est
@@ -1686,6 +1786,8 @@ func (s *Studio) TickAI(ctx context.Context) map[string]any {
 			out["perf"] = r
 		case errors.Is(err, errPerfSave):
 			s.logf("analyse des performances : échec de l'enregistrement dans data.json")
+		case errors.Is(err, errPerfReserve):
+			s.logf("analyse des performances : essai non enregistré, IA non appelée")
 		}
 	}
 	return out
