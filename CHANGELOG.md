@@ -23,6 +23,12 @@ dernière version.
 
 - **Retouche d'un post déjà planifié ou publié** : la carte montre le texte du serveur, celui qui part ou qui est parti.
   La retouche non enregistrée est gardée et signalée, au lieu de prendre sa place.
+  « Abandonner la retouche » l'efface, après confirmation, et la note dépliée le reste après une mise à jour.
+- **Texte tapé pendant un enregistrement** : il n'est plus effacé quand l'enregistrement réussit. Il reste affiché et
+  gardé dans le navigateur, et l'enregistrement suivant part de la bonne version.
+- **« Choisir l'heure »** : le panneau reste ouvert, avec la date saisie, quand l'écran se met à jour.
+- **Performances et Calendrier** : le focus et le défilement des tableaux et de la semaine sont gardés à la mise à jour.
+  Les chiffres affichés restent en place en attendant les nouveaux, et l'écran le dit si la demande échoue.
 - **Aide LinkedIn puis nouvelle retouche** : enregistrer n'affiche plus un conflit alors que personne d'autre n'a touché
   au brouillon. Un vrai changement fait ailleurs est toujours refusé.
 
@@ -57,6 +63,16 @@ dernière version.
   un nom, et le clavier ne s'y arrête que s'ils débordent. Dans Réglages, le tableau des règles défile dans son cadre.
 - **« Indisponible »** tient entier dans les cartes de Performances, et remplace 0 dans la Veille quand les vues d'un post
   sont inconnues.
+- **Changer l'ordre des posts** : les mêmes boutons Monter et Descendre sur l'accueil et dans le Calendrier. Un post change
+  de place avec son voisin du même compte, le nom du bouton dit lequel, le focus le suit, et un second clic trop rapproché
+  est ignoré. Plus de message de réussite quand rien n'a changé, glisser-déposer compris. Ces boutons remplacent les
+  flèches du clavier du Calendrier.
+- **Choix annoncés** : les cartes (IA, connexion à X, rythme) et les barres de filtres disent leur nom et le choix en
+  cours, et les boutons qui ouvrent un panneau disent s'il est ouvert. Des liens sans adresse deviennent des boutons.
+- **État de l'IA** écrit en toutes lettres : « Installé », « Configuré », « État inconnu »… et plus « Disponible »,
+  qui promettait une réponse que rien ne vérifie.
+- **Installation, connexion et assistant** : un titre de page, un titre principal et une zone principale. L'assistant écrit
+  sa progression (« Étape 2 sur 7 : IA ») au lieu de la montrer seulement en couleur.
 
 ### Fiabilité
 - **Écrans plus rapides avec beaucoup de posts** : les formats de date et de nombre sont réutilisés, sans changer un seul
