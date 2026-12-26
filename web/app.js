@@ -178,7 +178,12 @@ async function pushEdit(id) {
     // suivante partirait d'une version périmée, refusée à tort. Un changement fait ailleurs garde un autre numéro.
     const i = S?.posts ? S.posts.findIndex(x => x.id === id) : -1;
     if (i >= 0 && r?.id === id && Number.isFinite(r.version)) S.posts[i] = r;
-    delete edits[id];
+    // tapé pendant la requête : gardé, et la suite part de la version qui vient d'être enregistrée
+    if (edits[id] === t) delete edits[id];
+    else if (id in edits) {
+      if (Number.isFinite(r?.version)) editBases[id] = r.version;
+      edits[id] = edits[id]; // réécrit la base dans le navigateur
+    }
     return r;
   } catch (err) {
     if (typeof err?.message === "string" && err.message.includes(STALE_ERR_MSG)) {
@@ -1715,7 +1720,10 @@ const actions = {
     const id = b.dataset.id;
     const r = await run(b, () => pushEdit(id), null, { noReload: true });
     if (r === null) return toast("Rien à enregistrer : le texte n'a pas changé");
-    toast("Enregistré"); await refresh();
+    toast(id in edits ? "Enregistré, sauf ce que vous avez tapé depuis" : "Enregistré");
+    S = await api("/api/state"); syncNote("");
+    // saisie en cours : elle est gardée, et un rendu ferait perdre le curseur
+    if (!(id in edits)) render();
   },
   // la retouche d'un post planifié ou publié n'est gardée que dans ce navigateur : seul ce clic, confirmé, l'efface
   async "edit-drop"(b) {

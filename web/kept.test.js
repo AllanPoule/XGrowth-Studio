@@ -73,6 +73,43 @@ test("un brouillon n'a pas ce bouton : sa retouche est dans le champ", () => {
   assert.ok(!app.$('[data-act="edit-drop"]'));
 });
 
+// ---- 14. frappe pendant un enregistrement
+test("ce qui est tapé pendant un enregistrement réussi est gardé, en mémoire et dans le navigateur, et repart de la bonne version", async () => {
+  let go; const app = open("queue", post(), { gate: () => new Promise(r => { go = r }) });
+  app.type("un");
+  const saving = app.click("save"); await settle();
+  app.type("un deux"); const area = app.d.activeElement;
+  go(); await saving;
+  assert.equal(app.server.posts[0].text, "un");
+  assert.equal(app.edits.p1, "un deux");
+  assert.deepEqual(app.stored(), { text: "un deux", base: 2 });
+  assert.ok(app.d.activeElement === area, "le champ n'est pas redessiné : le curseur y reste");
+  assert.deepEqual(app.toasts(), ["Enregistré, sauf ce que vous avez tapé depuis"]);
+  const again = app.click("save"); await settle(); go(); await again;
+  assert.deepEqual(app.sent(), [[1, "un"], [2, "un deux"]], "aucun conflit");
+  assert.equal(app.edits.p1, undefined);
+  assert.equal(app.stored(), null);
+  assert.equal(app.toasts().at(-1), "Enregistré");
+});
+
+test("ce qui est tapé pendant une validation est gardé, et signalé sur le post planifié", async () => {
+  let go; const app = open("queue", post(), { gate: () => new Promise(r => { go = r }) });
+  app.type("un");
+  const validating = app.click("validate"); await settle();
+  app.type("un deux"); go(); await validating;
+  assert.equal(app.server.posts[0].text, "un", "le texte validé est celui du clic");
+  app.location.hash = "#/calendar"; app.render();
+  assert.match(app.$(".kept-edit").textContent, /un deux/);
+});
+
+test("sans frappe pendant l'enregistrement, rien ne reste en attente et l'écran est redessiné", async () => {
+  const app = open("queue", post());
+  app.type("un"); const area = app.$('[data-edit="p1"]');
+  await app.click("save");
+  assert.equal(app.stored(), null);
+  assert.ok(app.$('[data-edit="p1"]') !== area);
+});
+
 // ---- 15. note dépliée
 test("la note dépliée le reste après une mise à jour, la note repliée aussi", () => {
   const app = open("calendar", post({ status: "scheduled", scheduledAt: "2026-01-02T10:00:00Z" })), note = () => app.$(".kept-edit");
