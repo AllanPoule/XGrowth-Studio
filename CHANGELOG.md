@@ -13,6 +13,8 @@ dernière version.
 - **Serveur injoignable** : un message en français remplace celui du navigateur. Après deux mises à jour en échec,
   l'écran dit que les données datent, puis retire la mention quand le serveur répond. « Restaurer » ne jette plus le
   texte non enregistré quand la demande échoue.
+- **Champs sur mobile** : sous 900 px, les champs, listes et zones de texte sont en 16 px, taille sous laquelle Safari
+  sur iPhone zoome à la prise de focus. Le zoom manuel reste permis. Non essayé sur un iPhone réel.
 
 ### Règles apprises
 - **Plus d'acceptation d'office** : l'interrupteur « Appliquer d'office les règles proposées » et l'option
