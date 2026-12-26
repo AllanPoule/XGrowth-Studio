@@ -6,12 +6,15 @@ package main
 
 import (
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -173,6 +176,9 @@ type Post struct {
 	MetricsCatchUps int `json:"metricsCatchUps,omitempty"`
 	// MetricsCatchUpAt : date de la dernière tentative de rattrapage (espacement).
 	MetricsCatchUpAt time.Time `json:"metricsCatchUpAt,omitempty"`
+	// MetricsRetryAt : après un relevé en échec, pas de relevé automatique avant
+	// cette date (voir metricsRetryDelay). Effacée par un relevé réussi.
+	MetricsRetryAt time.Time `json:"metricsRetryAt,omitzero"`
 
 	// LinkedIn : contrôle anti-tics d'IA, obligatoire avant la validation. Il
 	// porte sur le texte courant (empreinte) et tombe à la moindre modification.
@@ -190,21 +196,24 @@ type Post struct {
 }
 
 type Item struct {
-	ID        string    `json:"id"`
-	Account   string    `json:"account"`
-	Source    string    `json:"source"` // watch:user:x | watch:search:q | bookmarks | manual
-	TweetID   string    `json:"tweetId"`
-	URL       string    `json:"url"`
-	Author    string    `json:"author"`
-	Text      string    `json:"text"`
-	Likes     int       `json:"likes"`
-	Views     int       `json:"views"`
-	Status    string    `json:"status"`
-	Score     float64   `json:"score"`
-	Reason    string    `json:"reason,omitempty"`
-	Angle     string    `json:"angle,omitempty"`
-	FetchedAt time.Time `json:"fetchedAt"`
-	PostedAt  time.Time `json:"postedAt,omitzero"` // date du contenu d'origine, quand la source la donne (Reddit)
+	ID      string `json:"id"`
+	Account string `json:"account"`
+	Source  string `json:"source"` // watch:user:x | watch:search:q | bookmarks | manual
+	TweetID string `json:"tweetId"`
+	URL     string `json:"url"`
+	Author  string `json:"author"`
+	Text    string `json:"text"`
+	Likes   int    `json:"likes"`
+	Views   int    `json:"views"`
+	// ViewsKnown : comme dans Metrics. Sans lui, Views == 0 veut dire
+	// « indisponible », ce qui est aussi le cas des contenus plus anciens.
+	ViewsKnown bool      `json:"viewsKnown,omitempty"`
+	Status     string    `json:"status"`
+	Score      float64   `json:"score"`
+	Reason     string    `json:"reason,omitempty"`
+	Angle      string    `json:"angle,omitempty"`
+	FetchedAt  time.Time `json:"fetchedAt"`
+	PostedAt   time.Time `json:"postedAt,omitzero"` // date du contenu d'origine, quand la source la donne (Reddit)
 	// Le tri par l'IA ne fait que suggérer : seul l'utilisateur change Status
 	// (sauf les brouillons automatiques, qui passent le contenu en « drafted »).
 	Suggestion string     `json:"suggestion,omitempty"` // keep | skip
@@ -256,7 +265,6 @@ type Settings struct {
 	Rules           []string   `json:"rules,omitempty"`          // règles d'écriture communes
 	PostTypes       []PostType `json:"postTypes,omitempty"`      // types de posts communs
 	Prompts         AIPrompts  `json:"prompts,omitzero"`         // consignes communes par demande
-	RulesAutoAccept bool       `json:"rulesAutoAccept"`          // applique d'office les règles proposées
 	AutoSynthesis   bool       `json:"autoSynthesis"`            // synthèse hebdomadaire des retours
 	RuleReviewDays  int        `json:"ruleReviewDays,omitempty"` // échéance de réexamen des règles en place (0 = 90 jours)
 	LastSynthesisAt *time.Time `json:"lastSynthesisAt,omitempty"`
@@ -353,10 +361,28 @@ type Store struct {
 	mu      sync.Mutex
 	data    *Data
 	modTime time.Time
+	// unsaved : data.json est à réécrire, même si plus rien ne change. Posé
+	// par une écriture ratée, un fichier absent ou une migration à la
+	// relecture ; levé seulement par une écriture réussie.
+	unsaved bool
+	// drops : fois où des changements en mémoire, pas encore écrits, ont été
+	// remplacés par un data.json qu'un autre processus a écrit.
+	drops int
+	// sum : empreinte du contenu de data.json, tel que lu ou écrit en dernier.
+	sum [sha256.Size]byte
 	// noFsync saute le fsync des écritures de ce Store. Faux par défaut
 	// (durable) ; non exporté, aucune variable d'environnement ni drapeau :
 	// seuls des tests de simulation sur 24 h le posent.
 	noFsync bool
+	// backupDown : la sauvegarde du jour échoue (voir dailyBackup).
+	backupDown bool
+	// logf écrit dans le journal du processus (sortie d'erreur).
+	logf func(format string, args ...any)
+}
+
+// stderrLogf écrit une ligne sur la sortie d'erreur.
+func stderrLogf(format string, args ...any) {
+	fmt.Fprintf(os.Stderr, "xgrowth : "+format+"\n", args...)
 }
 
 // writeFile écrit path comme writeFileDurable, sauf si noFsync est posé.
@@ -379,7 +405,7 @@ func OpenStore(dir string) (*Store, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
-	s := &Store{path: filepath.Join(dir, "data.json")}
+	s := &Store{path: filepath.Join(dir, "data.json"), logf: stderrLogf}
 	lf, err := os.OpenFile(filepath.Join(dir, ".lock"), os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return nil, err
@@ -415,12 +441,20 @@ func OpenStore(dir string) (*Store, error) {
 // Dir est le dossier de données de ce studio.
 func (s *Store) Dir() string { return filepath.Dir(s.path) }
 
+// Drops est le nombre de fois où des changements en mémoire ont été perdus.
+func (s *Store) Drops() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.drops
+}
+
 func (s *Store) flock(how int) error { return syscall.Flock(int(s.lock.Fd()), how) }
 
 // reload relit data.json s'il a été modifié par un autre processus.
 func (s *Store) reload() error {
 	st, err := os.Stat(s.path)
 	if errors.Is(err, os.ErrNotExist) {
+		s.unsaved = true
 		return nil
 	}
 	if err != nil {
@@ -440,8 +474,13 @@ func (s *Store) reload() error {
 	if d.Settings.MinGapMinutes == 0 && d.Settings.MaxItemsPerRun == 0 {
 		d.Settings = defaultSettings()
 	}
-	migrate(d)
-	s.data, s.modTime = d, st.ModTime()
+	if s.data != nil && s.unsaved {
+		s.drops++
+	}
+	if migrate(d) {
+		s.unsaved = true
+	}
+	s.data, s.modTime, s.sum = d, st.ModTime(), sha256.Sum256(b)
 	return nil
 }
 
@@ -480,10 +519,26 @@ func migrate(d *Data) bool {
 	return true
 }
 
-func (s *Store) save() error {
+// save écrit data.json, même si rien n'a changé.
+func (s *Store) save() error { return s.write(false) }
+
+// saveIfChanged est save, sans l'écriture quand data.json a déjà ce contenu et
+// qu'aucune écriture n'est due. À appeler sous le verrou, après reload.
+func (s *Store) saveIfChanged() error { return s.write(true) }
+
+// write écrit data.json. Tant que ce n'est pas fait, l'écriture reste due.
+func (s *Store) write(skipSame bool) error {
+	owed := s.unsaved
+	s.unsaved = true
 	b, err := json.MarshalIndent(s.data, "", "  ")
 	if err != nil {
 		return err
+	}
+	sum := sha256.Sum256(b)
+	if skipSame && !owed && sum == s.sum {
+		s.unsaved = false
+		s.dailyBackup()
+		return nil
 	}
 	if err := s.writeFile(s.path, b); err != nil {
 		return err
@@ -491,11 +546,36 @@ func (s *Store) save() error {
 	if st, err := os.Stat(s.path); err == nil {
 		s.modTime = st.ModTime()
 	}
-	// sauvegarde du jour : un échec n'invalide pas l'écriture principale
-	if err := backupIfDue(filepath.Dir(s.path), time.Now()); err != nil {
-		fmt.Fprintln(os.Stderr, "xgrowth : sauvegarde impossible :", err)
-	}
+	s.unsaved, s.sum = false, sum
+	s.dailyBackup()
 	return nil
+}
+
+// dailyBackup fait la sauvegarde du jour si elle manque. Un échec n'invalide
+// pas l'écriture principale. Appelée aussi quand data.json n'est pas réécrit :
+// un studio au repos garde sa sauvegarde quotidienne. Une sauvegarde en échec
+// est réessayée à chaque appel ; le journal du processus ne le dit qu'au début
+// de la panne et à son retour, sans chemin de fichier.
+func (s *Store) dailyBackup() {
+	err := backupIfDue(filepath.Dir(s.path), time.Now())
+	if down := err != nil; down != s.backupDown {
+		s.backupDown = down
+		if down {
+			s.logf("sauvegarde du jour impossible (%s), nouvel essai à chaque passage", errnoText(err))
+		} else {
+			s.logf("sauvegarde du jour rétablie")
+		}
+	}
+}
+
+// errnoText : la cause donnée par le système (« no space left on device »), sans
+// le chemin que contient l'erreur complète.
+func errnoText(err error) string {
+	var no syscall.Errno
+	if errors.As(err, &no) {
+		return no.Error()
+	}
+	return "cause inconnue"
 }
 
 // View donne un accès en lecture sous verrou.
@@ -518,16 +598,23 @@ func (s *Store) View(fn func(d *Data)) {
 // une panne de l'IA) et ne le refait pas tant que le disque refuse l'écriture.
 // Ce qui n'est qu'en mémoire est perdu si le processus s'arrête avant une
 // écriture réussie. Le planificateur réessaie cette écriture à chaque passage
-// (SaveFailing), sans rejouer fn.
+// (SaveFailing), sans rejouer fn ; l'Update suivant la réessaie aussi, même si
+// sa fonction ne change rien. Hors de ce cas, un Update qui ne change rien
+// n'écrit pas data.json.
 func (s *Store) Update(fn func(d *Data) error) error { return s.update(fn, true) }
 
 // Reserve est Update pour ce qui précède une action externe (réservation d'un
 // post avant son envoi) : si l'écriture échoue, rien ne change en mémoire non
-// plus. L'action n'a pas lieu, le post reste donc tel qu'il était.
+// plus. L'action n'a pas lieu, le post reste donc tel qu'il était. Reserve écrit
+// toujours : l'action attend une écriture réussie, même sans changement.
 func (s *Store) Reserve(fn func(d *Data) error) error { return s.update(fn, false) }
 
-// SaveFailing réécrit l'état tel qu'il est (écriture à vide) et dit si cela
-// échoue. Une réussite enregistre du même coup ce qui n'était qu'en mémoire.
+// SaveFailing dit si le disque refuse l'écriture. S'il reste quelque chose à
+// écrire (unsaved), data.json est réécrit : une réussite enregistre du même
+// coup ce qui n'était qu'en mémoire. Sinon un petit fichier suffit à l'essai
+// (probeWrite). Un disque presque plein peut accepter ce petit fichier et
+// refuser data.json : la première écriture ratée pose unsaved, et l'essai
+// suivant porte sur data.json lui-même.
 func (s *Store) SaveFailing() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -538,7 +625,14 @@ func (s *Store) SaveFailing() bool {
 	if err := s.reload(); err != nil {
 		return true
 	}
-	return s.save() != nil
+	if s.unsaved {
+		return s.save() != nil
+	}
+	if err := probeWrite(s.path, !s.noFsync); err != nil {
+		return true
+	}
+	s.dailyBackup()
+	return false
 }
 
 func (s *Store) update(fn func(d *Data) error, keepOnSaveError bool) error {
@@ -552,32 +646,36 @@ func (s *Store) update(fn func(d *Data) error, keepOnSaveError bool) error {
 		return err
 	}
 	// travaille sur une copie : si fn échoue, rien n'est modifié en mémoire
-	b, _ := json.Marshal(s.data)
-	work := &Data{}
-	_ = json.Unmarshal(b, work)
+	work := s.data.Clone()
+	if work == nil {
+		work = &Data{}
+	}
 	if err := fn(work); err != nil {
 		return err
 	}
 	prev := s.data
 	s.data = work
+	if keepOnSaveError {
+		return s.saveIfChanged()
+	}
 	err := s.save()
-	if err != nil && !keepOnSaveError {
+	if err != nil {
 		s.data = prev
 	}
 	return err
 }
 
-// Snapshot renvoie une copie profonde (via JSON) pour la lire sans verrou.
+// Snapshot renvoie une copie profonde pour la lire sans verrou.
 func (s *Store) Snapshot() *Data {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	_ = s.flock(syscall.LOCK_SH)
 	defer s.flock(syscall.LOCK_UN)
 	_ = s.reload()
-	b, _ := json.Marshal(s.data)
-	d := &Data{}
-	_ = json.Unmarshal(b, d)
-	return d
+	if s.data == nil {
+		return &Data{}
+	}
+	return s.data.Clone()
 }
 
 func newID(prefix string) string {
@@ -687,7 +785,7 @@ func (d *Data) RemoveAccount(name string) error {
 			perfSeedState(d)
 			d.Accounts = append(d.Accounts[:i], d.Accounts[i+1:]...)
 			delete(d.Settings.PerfState, perfKey(a.Name))
-			for _, kind := range []string{aiTriage, aiNews} {
+			for _, kind := range []string{aiTriage, aiNews, aiPerf} {
 				delete(d.AITries, aiQueueKey(kind, a.Name))
 			}
 			if len(d.Settings.PerfState) == 0 {
@@ -720,3 +818,167 @@ func validLinkedInLine(l string) bool {
 
 // isLinkedIn : le compte publie sur LinkedIn (tout autre compte est un compte X).
 func isLinkedIn(a *Account) bool { return a != nil && a.Platform == PlatformLinkedIn }
+
+// ---------------------------------------------------------------- copie profonde
+
+func clonePtr[T any](p *T) *T {
+	if p == nil {
+		return nil
+	}
+	v := *p
+	return &v
+}
+
+func cloneSettings(s Settings) Settings {
+	s.Competitors = slices.Clone(s.Competitors)
+	s.BannedPhrases = slices.Clone(s.BannedPhrases)
+	s.WatchSeenAt = clonePtr(s.WatchSeenAt)
+	s.Rules = slices.Clone(s.Rules)
+	s.PostTypes = slices.Clone(s.PostTypes)
+	s.LastSynthesisAt = clonePtr(s.LastSynthesisAt)
+	s.LastPerfAnalysisAt = clonePtr(s.LastPerfAnalysisAt)
+	s.PerfState = maps.Clone(s.PerfState)
+	return s
+}
+
+func cloneAccount(a Account) Account {
+	a.Slots = slices.Clone(a.Slots)
+	a.Topics = slices.Clone(a.Topics)
+	a.Watch = slices.Clone(a.Watch)
+	a.Sources.Reddit.Subs = slices.Clone(a.Sources.Reddit.Subs)
+	a.Sources.Reddit.Keywords = slices.Clone(a.Sources.Reddit.Keywords)
+	a.Sources.Reddit.Warmup = clonePtr(a.Sources.Reddit.Warmup)
+	a.Sources.Reddit.ChildNames = slices.Clone(a.Sources.Reddit.ChildNames)
+	a.Examples = slices.Clone(a.Examples)
+	a.PostTypes = slices.Clone(a.PostTypes)
+	a.Ideas.Themes = slices.Clone(a.Ideas.Themes)
+	a.Timing.Jitter = clonePtr(a.Timing.Jitter)
+	a.PausedAt = clonePtr(a.PausedAt)
+	return a
+}
+
+func clonePost(p Post) Post {
+	p.HandledAt = clonePtr(p.HandledAt)
+	p.ScheduledAt = clonePtr(p.ScheduledAt)
+	p.ValidatedAt = clonePtr(p.ValidatedAt)
+	p.PublishedAt = clonePtr(p.PublishedAt)
+	p.History = slices.Clone(p.History)
+	p.Metrics = clonePtr(p.Metrics)
+	p.TicCheckedAt = clonePtr(p.TicCheckedAt)
+	p.Tics = slices.Clone(p.Tics)
+	p.Warnings = slices.Clone(p.Warnings)
+	if p.Reddit != nil {
+		r := *p.Reddit
+		r.ChildNames = slices.Clone(r.ChildNames)
+		p.Reddit = &r
+	}
+	return p
+}
+
+func cloneItem(it Item) Item {
+	it.TriagedAt = clonePtr(it.TriagedAt)
+	return it
+}
+
+func cloneCampaign(c Campaign) Campaign {
+	if c.Pains != nil {
+		pains := make([]Pain, len(c.Pains))
+		for i, p := range c.Pains {
+			p.Searches = slices.Clone(p.Searches)
+			p.Matches = slices.Clone(p.Matches)
+			p.NonMatches = slices.Clone(p.NonMatches)
+			pains[i] = p
+		}
+		c.Pains = pains
+	}
+	return c
+}
+
+func cloneCandidate(c Candidate) Candidate {
+	c.DraftedAt = clonePtr(c.DraftedAt)
+	return c
+}
+
+func cloneInboxEntry(e InboxEntry) InboxEntry {
+	return e
+}
+
+func cloneRuleProposal(r RuleProposal) RuleProposal {
+	r.Evidence = slices.Clone(r.Evidence)
+	r.Signals = slices.Clone(r.Signals)
+	r.DecidedAt = clonePtr(r.DecidedAt)
+	r.ReviewAt = clonePtr(r.ReviewAt)
+	r.Examples = slices.Clone(r.Examples)
+	return r
+}
+
+func cloneIdea(i Idea) Idea {
+	i.DecidedAt = clonePtr(i.DecidedAt)
+	return i
+}
+
+func clonePtrSlice[T any](in []*T, fn func(T) T) []*T {
+	if in == nil {
+		return nil
+	}
+	out := make([]*T, len(in))
+	if len(in) == 0 {
+		return out
+	}
+	buf := make([]T, len(in))
+	for i, x := range in {
+		if x == nil {
+			continue
+		}
+		buf[i] = fn(*x)
+		out[i] = &buf[i]
+	}
+	return out
+}
+
+// Clone renvoie une copie profonde de Data sans sérialisation JSON.
+func (d *Data) Clone() *Data {
+	if d == nil {
+		return nil
+	}
+	out := &Data{
+		Version:          d.Version,
+		Settings:         cloneSettings(d.Settings),
+		Accounts:         clonePtrSlice(d.Accounts, cloneAccount),
+		Posts:            clonePtrSlice(d.Posts, clonePost),
+		Items:            clonePtrSlice(d.Items, cloneItem),
+		Campaigns:        clonePtrSlice(d.Campaigns, cloneCampaign),
+		Candidates:       clonePtrSlice(d.Candidates, cloneCandidate),
+		Inbox:            clonePtrSlice(d.Inbox, cloneInboxEntry),
+		RuleProposals:    clonePtrSlice(d.RuleProposals, cloneRuleProposal),
+		Ideas:            clonePtrSlice(d.Ideas, cloneIdea),
+		Followers:        slices.Clone(d.Followers),
+		FollowersTriedAt: maps.Clone(d.FollowersTriedAt),
+		Log:              slices.Clone(d.Log),
+		Auth:             d.Auth,
+		AITries:          maps.Clone(d.AITries),
+	}
+	out.Auth.Sessions = slices.Clone(d.Auth.Sessions)
+	if d.InboxState != nil {
+		m := make(map[string]*InboxState, len(d.InboxState))
+		for k, v := range d.InboxState {
+			if v == nil {
+				m[k] = nil
+				continue
+			}
+			cp := *v
+			cp.PostAt = maps.Clone(v.PostAt)
+			m[k] = &cp
+		}
+		out.InboxState = m
+	}
+	if d.Learnings != nil {
+		ls := make([]Learning, len(d.Learnings))
+		for i, l := range d.Learnings {
+			l.SynthesizedAt = clonePtr(l.SynthesizedAt)
+			ls[i] = l
+		}
+		out.Learnings = ls
+	}
+	return out
+}

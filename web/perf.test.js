@@ -153,8 +153,8 @@ function loadApp({ fetchHandler, initialStorage = {}, tzOverride, intlOverride }
 
   const instrumented = APP_SRC.replace(/\bboot\(\);\s*$/, "") + `
 ;globalThis.__test = {
-  pollState,
-  pollPaused,
+  poll,
+  holdNote,
   stateFingerprint,
   vPublished,
   vCalendar,
@@ -212,7 +212,7 @@ function baseState(extra = {}) {
   };
 }
 
-test("pollState empêche deux requêtes /api/state concurrentes (in-flight guard)", async () => {
+test("poll empêche deux requêtes /api/state concurrentes (in-flight guard)", async () => {
   let resolveFetch;
   const app = loadApp({
     fetchHandler: () => new Promise(res => { resolveFetch = res }),
@@ -221,8 +221,8 @@ test("pollState empêche deux requêtes /api/state concurrentes (in-flight guard
   app.setRender(() => { renders++ });
   app.setState(baseState());
 
-  const p1 = app.pollState();
-  const p2 = app.pollState(); // doit être ignoré tant que p1 est en vol
+  const p1 = app.poll();
+  const p2 = app.poll(); // doit être ignoré tant que p1 est en vol
   assert.equal(app.calls.length, 1);
 
   resolveFetch({ status: 200, json: async () => ({ ok: true, data: baseState() }) });
@@ -231,14 +231,14 @@ test("pollState empêche deux requêtes /api/state concurrentes (in-flight guard
   assert.equal(renders, 0);
 
   // Une fois terminé, un nouvel appel repart bien.
-  const p3 = app.pollState();
+  const p3 = app.poll();
   assert.equal(app.calls.length, 2);
   resolveFetch({ status: 200, json: async () => ({ ok: true, data: baseState({ version: "2" }) }) });
   await p3;
   assert.equal(renders, 1);
 });
 
-test("pollState ignore render() quand l'état serveur est inchangé (y compris control.at et ageSec)", async () => {
+test("poll ignore render() quand l'état serveur est inchangé (y compris control.at et ageSec)", async () => {
   let tick = 0;
   const app = loadApp({
     fetchHandler: async (url) => {
@@ -262,17 +262,17 @@ test("pollState ignore render() quand l'état serveur est inchangé (y compris c
   app.setRender(() => { renders++ });
   app.setState(baseState());
 
-  await app.pollState();
-  await app.pollState();
+  await app.poll();
+  await app.poll();
   assert.equal(renders, 0, "aucun render() tant que l'état utile ne change pas");
   assert.equal(app.calls.filter(c => c.url.startsWith("/api/stats")).length, 0);
   assert.equal(app.calls.filter(c => c.url.startsWith("/api/sources")).length, 0);
 
-  await app.pollState();
+  await app.poll();
   assert.equal(renders, 1, "render() appelé dès qu'un vrai changement survient");
 });
 
-test("pollState se met en pause si hidden, overlay, champ focalisé, edits ou dirty", async () => {
+test("poll se met en pause si hidden, overlay, champ focalisé ou dirty", async () => {
   const app = loadApp({
     fetchHandler: async () => ({ status: 200, json: async () => ({ ok: true, data: baseState({ version: "next" }) }) }),
   });
@@ -280,31 +280,26 @@ test("pollState se met en pause si hidden, overlay, champ focalisé, edits ou di
   app.setState(baseState());
 
   app.doc.hidden = true;
-  await app.pollState();
+  await app.poll();
   assert.equal(app.calls.length, 0);
   app.doc.hidden = false;
 
   app.setOverlay({});
-  await app.pollState();
+  await app.poll();
   assert.equal(app.calls.length, 0);
   app.setOverlay(null);
 
   app.doc.activeElement = { tagName: "TEXTAREA" };
-  await app.pollState();
+  await app.poll();
   assert.equal(app.calls.length, 0);
   app.doc.activeElement = null;
 
-  app.edits.p1 = "brouillon en cours";
-  await app.pollState();
-  assert.equal(app.calls.length, 0);
-  delete app.edits.p1;
-
   app.setDirty(true);
-  await app.pollState();
+  await app.poll();
   assert.equal(app.calls.length, 0);
   app.setDirty(false);
 
-  await app.pollState();
+  await app.poll();
   assert.equal(app.calls.length, 1);
 });
 
