@@ -1224,9 +1224,9 @@ type watchRead struct {
 // démarrage suivant. Si ctx est annulé, le relevé s'arrête là : ce qui a été lu
 // est enregistré, et les autres sources, celle dont la lecture est coupée
 // comprise, restent dues, sans erreur au journal. C'est le cas d'un arrêt normal
-// pendant un passage du planificateur ou « xgrowth fetch ». Un relevé demandé par le bouton n'en profite pas : le studio
-// s'arrête sans attendre la fin des requêtes, et ce relevé est perdu comme lors
-// d'un arrêt brutal.
+// pendant un passage du planificateur ou « xgrowth fetch ». Un relevé demandé par
+// le bouton n'en profite pas : le studio s'arrête sans attendre la fin des
+// requêtes, et ce relevé est perdu comme lors d'un arrêt brutal.
 //
 // Un seul relevé à la fois dans ce processus : comme LastPolled n'est écrit qu'à
 // la fin, un second relevé relirait sur X les mêmes sources. Un passage

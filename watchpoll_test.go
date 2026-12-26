@@ -467,6 +467,9 @@ func TestTriageSendsOnlyKnownViews(t *testing.T) {
 		{"id":"ancien","author":"a","text":"T","likes":3,"views":7}]`), &items); err != nil {
 		t.Fatal(err)
 	}
+	for _, it := range items {
+		it.TweetID = "t-" + it.ID // des posts X
+	}
 	ai := &fakeAI{}
 	d := e.st.store.Snapshot()
 	if _, err := Triage(context.Background(), ai, d.Account("main"), d, items); err != nil {
@@ -475,6 +478,30 @@ func TestTriageSendsOnlyKnownViews(t *testing.T) {
 	for id, attr := range map[string]string{"inconnues": "", "zero": ` vues="0"`, "mesurees": ` vues="12"`, "ancien": ` vues="7"`} {
 		if want := "<contenu_x id=\"" + id + "\" auteur=\"a\" likes=\"3\"" + attr + ">\n"; !strings.Contains(ai.lastMsg, want) {
 			t.Errorf("%s : attendu %q dans la demande\n%s", id, want, ai.lastMsg)
+		}
+	}
+}
+
+// Seul un post X a des likes. Un changelog ou un fil Reddit n'en envoie pas, au
+// lieu d'un 0 jamais mesuré, et les étoiles GitHub portent leur nom.
+func TestTriageSendsOnlyMeasuredLikes(t *testing.T) {
+	now := time.Date(2026, 11, 18, 8, 0, 0, 0, time.UTC)
+	x := tw("1", "a", "T")
+	xItem := itemFromTweet("main", "watch:user:a", x, now)
+	xItem.ID = "x"
+	items := []*Item{xItem,
+		{ID: "reddit", Source: "reddit:selfhosted", Author: "a", Text: "T"},
+		{ID: "changelog", Source: "changelog", Author: "a", Text: "T"},
+		{ID: "github", Source: "github:moi", Author: "a", Text: "T", Likes: 42},
+	}
+	e := newEnv(t)
+	d := e.st.store.Snapshot()
+	if _, err := Triage(context.Background(), e.ai, d.Account("main"), d, items); err != nil {
+		t.Fatal(err)
+	}
+	for id, attr := range map[string]string{"x": ` likes="0"`, "reddit": "", "changelog": "", "github": ` etoiles="42"`} {
+		if want := "<contenu_x id=\"" + id + "\" auteur=\"a\"" + attr + ">\n"; !strings.Contains(e.ai.lastMsg, want) {
+			t.Errorf("%s : attendu %q dans la demande\n%s", id, want, e.ai.lastMsg)
 		}
 	}
 }
