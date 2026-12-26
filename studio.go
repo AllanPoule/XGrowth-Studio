@@ -1180,21 +1180,20 @@ func itemFromTweet(account, source string, t Tweet, now time.Time) *Item {
 		Status: ItemPending, FetchedAt: now.UTC()}
 }
 
-func (s *Studio) addItems(account, source string, ts []Tweet, limit int) int {
+// addTweets ajoute à d les posts que le compte n'a pas encore, limit au plus,
+// et renvoie leur nombre. at est l'heure de leur lecture sur X.
+func (d *Data) addTweets(account, source string, ts []Tweet, limit int, at time.Time) int {
 	added := 0
-	_ = s.store.Update(func(d *Data) error {
-		for _, t := range ts {
-			if added >= limit {
-				break
-			}
-			if t.ID == "" || t.IsRetweet || strings.TrimSpace(t.Text) == "" || d.HasItemTweet(account, t.ID) {
-				continue
-			}
-			d.Items = append(d.Items, itemFromTweet(account, source, t, s.now()))
-			added++
+	for _, t := range ts {
+		if added >= limit {
+			break
 		}
-		return nil
-	})
+		if t.ID == "" || t.IsRetweet || strings.TrimSpace(t.Text) == "" || d.HasItemTweet(account, t.ID) {
+			continue
+		}
+		d.Items = append(d.Items, itemFromTweet(account, source, t, at))
+		added++
+	}
 	return added
 }
 
@@ -1205,10 +1204,24 @@ type FetchResult struct {
 	Error   string `json:"error,omitempty"`
 }
 
+// watchRead est la lecture d'une source, gardée jusqu'à la fin du relevé.
+type watchRead struct {
+	res    int // rang de son résultat dans la réponse de PollWatch
+	id     string
+	tweets []Tweet
+	at     time.Time
+}
+
 // PollWatch interroge les cibles de veille arrivées à échéance (toutes si force).
+//
+// Tout le relevé est enregistré en une seule écriture, à la fin : data.json est
+// réécrit en entier à chaque fois. Un arrêt brutal pendant le relevé perd donc
+// ce qui a été lu depuis son début ; ces sources restent dues et sont relues au
+// démarrage suivant. Un arrêt demandé (ctx annulé) enregistre ce qui a été lu.
 func (s *Studio) PollWatch(ctx context.Context, account string, force bool) []FetchResult {
 	d := s.store.Snapshot()
 	var res []FetchResult
+	var reads []watchRead
 	for _, a := range d.Accounts {
 		if account != "" && !strings.EqualFold(a.Name, account) {
 			continue
@@ -1234,27 +1247,41 @@ func (s *Studio) PollWatch(ctx context.Context, account string, force bool) []Fe
 			}
 			r := FetchResult{Account: a.Name, Source: src}
 			if err != nil {
-				r.Error = xReadError(err)
-			} else {
-				r.Added = s.addItems(a.Name, src, ts, 20)
+				r.Error, ts = xReadError(err), nil
 			}
-			wid := w.ID
-			_ = s.store.Update(func(d *Data) error {
-				if acc := d.Account(a.Name); acc != nil {
-					for i := range acc.Watch {
-						if acc.Watch[i].ID == wid {
-							acc.Watch[i].LastPolled = s.now().UTC()
-						}
-					}
-				}
-				if r.Error != "" {
-					d.AddLog("error", "veille %s (%s) : %s", src, a.Name, r.Error)
-				}
-				return nil
-			})
+			reads = append(reads, watchRead{res: len(res), id: w.ID, tweets: ts, at: s.now().UTC()})
 			res = append(res, r)
 		}
 	}
+	if len(reads) == 0 {
+		return res
+	}
+	// d est ici l'état du moment, pas celui du début du relevé : seuls les
+	// contenus nouveaux, LastPolled et le journal changent. Une source retirée
+	// entre-temps (ou son compte) n'enregistre rien.
+	_ = s.store.Update(func(d *Data) error {
+		for _, rd := range reads {
+			r := &res[rd.res]
+			acc := d.Account(r.Account)
+			if acc == nil {
+				continue
+			}
+			followed := false
+			for i := range acc.Watch {
+				if acc.Watch[i].ID == rd.id {
+					acc.Watch[i].LastPolled, followed = rd.at, true
+				}
+			}
+			if !followed {
+				continue
+			}
+			r.Added = d.addTweets(acc.Name, r.Source, rd.tweets, 20, rd.at)
+			if r.Error != "" {
+				d.AddLog("error", "veille %s (%s) : %s", r.Source, acc.Name, r.Error)
+			}
+		}
+		return nil
+	})
 	return res
 }
 
@@ -1274,7 +1301,12 @@ func (s *Studio) ImportBookmarks(ctx context.Context, account string, n int) (Fe
 	if err != nil {
 		return FetchResult{}, err
 	}
-	return FetchResult{Account: a.Name, Source: "bookmarks", Added: s.addItems(a.Name, "bookmarks", ts, n)}, nil
+	r := FetchResult{Account: a.Name, Source: "bookmarks"}
+	_ = s.store.Update(func(d *Data) error {
+		r.Added = d.addTweets(a.Name, r.Source, ts, n, s.now())
+		return nil
+	})
+	return r, nil
 }
 
 func (s *Studio) AddItem(ctx context.Context, account, ref string) (*Item, error) {

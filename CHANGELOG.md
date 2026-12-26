@@ -64,6 +64,10 @@ dernière version.
 - **Moins d'écritures sur le disque** : `data.json` n'est réécrit que si son contenu change ou si une écriture ratée est
   à refaire. Au repos, le planificateur le réécrivait en entier trois fois par minute ; il écrit maintenant un petit
   fichier d'essai, aussitôt retiré. La sauvegarde du jour est toujours faite, même sans changement.
+- **Veille enregistrée en une fois** : un relevé écrit `data.json` une seule fois, à la fin, au lieu d'une ou deux fois par
+  source. Ce que vous changez pendant le relevé est gardé, et une source retirée entre-temps n'ajoute plus de contenu. Si
+  le studio s'arrête brutalement pendant un relevé, ses sources sont relues au démarrage suivant, sans doublon ; un arrêt
+  normal enregistre ce qui a été lu.
 - **Copie des données plus rapide** : chaque lecture et chaque changement copie les données en mémoire champ par champ,
   au lieu de les écrire en JSON puis de les relire. Avec beaucoup de contenus, un passage du planificateur et
   l'affichage de l'écran demandent moins de calcul.
