@@ -214,7 +214,7 @@ func TestLegacyDataJSONStillLoads(t *testing.T) {
 		t.Fatalf("ancien contenu perdu : %+v %+v", a, d.Settings)
 	}
 	if a.Goals != "" || a.Length != "" || len(a.PostTypes) != 0 || a.Prompts != (AIPrompts{}) || len(d.RuleProposals) != 0 ||
-		d.Settings.RulesAutoAccept || d.Settings.AutoSynthesis || d.Learnings[0].SynthesizedAt != nil {
+		d.Settings.AutoSynthesis || d.Learnings[0].SynthesizedAt != nil {
 		t.Fatal("les nouveaux réglages doivent être vides sur un ancien fichier")
 	}
 	// une écriture garde l'ancien contenu et n'ajoute pas de champs vides inutiles
@@ -309,16 +309,14 @@ func TestSynthesisTurnsFeedbackIntoRules(t *testing.T) {
 		t.Fatal("une règle retirée ne doit plus guider l'IA")
 	}
 
-	// application automatique : les nouvelles règles sont en place d'emblée
-	e.tune(t, nil, func(s *Settings) { s.RulesAutoAccept = true })
 	_ = e.st.store.Update(func(d *Data) error {
 		d.Learnings = append(d.Learnings, Learning{ID: "l_a", Account: "main", Text: "a", CreatedAt: e.now},
 			Learning{ID: "l_b", Account: "main", Text: "b", CreatedAt: e.now})
 		return nil
 	})
 	res, err = e.st.Synthesize(ctx, "main")
-	if err != nil || len(res.Proposed) == 0 || res.Proposed[0].Status != RuleAccepted {
-		t.Fatalf("application automatique : %+v %v", res, err)
+	if err != nil || len(res.Proposed) == 0 || res.Proposed[0].Status != RuleProposed {
+		t.Fatalf("seconde synthèse : %+v %v", res, err)
 	}
 	// une règle déjà connue n'est jamais reproposée
 	_ = e.st.store.Update(func(d *Data) error {
@@ -332,6 +330,51 @@ func TestSynthesisTurnsFeedbackIntoRules(t *testing.T) {
 	res, _ = e.st.Synthesize(ctx, "main")
 	if len(res.Proposed) != 0 {
 		t.Fatalf("règles en double proposées : %+v", res.Proposed)
+	}
+}
+
+// Remet dans data.json l'ancien réglage d'acceptation d'office, retiré depuis,
+// comme sur une instance installée avant.
+func legacyRulesAutoAccept(t *testing.T, e *env) {
+	t.Helper()
+	path := e.st.store.path
+	before, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var data map[string]any
+	if err := json.Unmarshal(b, &data); err != nil {
+		t.Fatal(err)
+	}
+	data["settings"].(map[string]any)["rulesAutoAccept"] = true
+	if b, err = json.Marshal(data); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// date différente : le store relit le fichier
+	later := before.ModTime().Add(time.Second)
+	if err := os.Chtimes(path, later, later); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Ce que le planificateur tire de l'IA n'est jamais accepté d'office.
+func mustStayProposed(t *testing.T, e *env) {
+	t.Helper()
+	rules := e.st.store.Snapshot().RuleProposals
+	if len(rules) == 0 {
+		t.Fatal("aucune règle proposée : le test ne prouverait rien")
+	}
+	for _, r := range rules {
+		if r.Status != RuleProposed || r.DecidedAt != nil || r.ReviewAt != nil {
+			t.Errorf("règle %q : %s, attendue seulement proposée", r.Text, r.Status)
+		}
 	}
 }
 
@@ -350,9 +393,11 @@ func TestWeeklySynthesisInTick(t *testing.T) {
 		t.Fatal("synthèse hebdomadaire désactivée par défaut")
 	}
 	e.tune(t, nil, func(s *Settings) { s.AutoSynthesis = true })
+	legacyRulesAutoAccept(t, e)
 	if _, ok := e.st.Tick(context.Background())["synthesis"]; !ok {
 		t.Fatal("synthèse attendue : activée, 3 retours en attente")
 	}
+	mustStayProposed(t, e)
 	add(3)
 	e.now = e.now.Add(6 * 24 * time.Hour)
 	if _, ok := e.st.Tick(context.Background())["synthesis"]; ok {
@@ -361,6 +406,94 @@ func TestWeeklySynthesisInTick(t *testing.T) {
 	e.now = e.now.Add(24 * time.Hour)
 	if _, ok := e.st.Tick(context.Background())["synthesis"]; !ok {
 		t.Fatal("synthèse attendue après 7 jours")
+	}
+}
+
+// Un data.json qui demandait l'acceptation d'office (réglage retiré) se
+// charge, la synthèse ne propose que des règles en attente et les règles déjà
+// en place ne bougent pas.
+func TestLegacyRulesAutoAcceptIgnored(t *testing.T) {
+	dir := t.TempDir()
+	// sans minGapMinutes ni maxItemsPerRun, tous les réglages du fichier
+	// seraient remplacés par ceux par défaut et le test ne prouverait rien
+	legacy := `{"version":3,"settings":{"aiProvider":"claude-code","minGapMinutes":77,"maxItemsPerRun":40,"rulesAutoAccept":true},
+"accounts":[{"name":"main","handle":"moi","backend":"dryrun","timezone":"UTC","slots":["09:00"],"dailyLimit":3,"watch":[]}],
+"posts":[],"items":[],"log":[],"auth":{},
+"learnings":[{"id":"l_a","account":"main","text":"trop long","createdAt":"2026-11-01T08:00:00Z"},
+{"id":"l_b","account":"main","text":"trop formel","createdAt":"2026-11-01T08:00:00Z"}],
+"ruleProposals":[{"id":"r_old","account":"main","text":"Phrases courtes.","rationale":"retours","evidence":["l_0"],"status":"accepted",
+"createdAt":"2026-11-01T08:00:00Z","decidedAt":"2026-11-02T08:00:00Z","reviewAt":"2027-01-31T08:00:00Z","examples":[{"text":"exemple fictif"}]}]}`
+	if err := os.WriteFile(filepath.Join(dir, "data.json"), []byte(legacy), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	store, err := OpenStore(dir)
+	if err != nil {
+		t.Fatalf("un ancien réglage à vrai doit se charger : %v", err)
+	}
+	if got := store.Snapshot().Settings.MinGapMinutes; got != 77 {
+		t.Fatalf("réglages du fichier non lus : minGapMinutes %d", got)
+	}
+	ai := &fakeAI{}
+	st := NewStudio(store)
+	st.ai = func(Settings) AI { return ai }
+	accepted := func(s *Store) string {
+		b, err := json.Marshal(s.Snapshot().RuleProposal("r_old"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	before := accepted(store)
+	mustContain(t, "règle en place chargée", before, `"status":"accepted"`, `"decidedAt":"2026-11-02T08:00:00Z"`, `"reviewAt":"2027-01-31T08:00:00Z"`)
+
+	res, err := st.Synthesize(t.Context(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ai.calls != 1 || len(res.Proposed) == 0 {
+		t.Fatalf("la synthèse doit proposer des règles : %d appel(s), %+v", ai.calls, res)
+	}
+	reloaded, err := OpenStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := reloaded.Snapshot()
+	if len(d.RuleProposals) != 1+len(res.Proposed) {
+		t.Fatalf("règles enregistrées : %d", len(d.RuleProposals))
+	}
+	for _, r := range d.RuleProposals {
+		if r.ID != "r_old" && (r.Status != RuleProposed || r.DecidedAt != nil || r.ReviewAt != nil) {
+			t.Errorf("règle %q : %s, attendue seulement proposée", r.Text, r.Status)
+		}
+	}
+	if rules := d.RulesFor("main"); strings.Join(rules, "|") != "Phrases courtes." {
+		t.Errorf("seule l'ancienne règle guide l'IA : %v", rules)
+	}
+	if after := accepted(reloaded); after != before {
+		t.Errorf("règle en place modifiée :\n%s\n%s", before, after)
+	}
+}
+
+// L'option retirée reste sans effet et ne prend pas la valeur qui la suit.
+func TestCLIRemovedRulesAutoAcceptFlag(t *testing.T) {
+	e := newEnv(t)
+	for _, flag := range []string{"--rules-auto-accept", "--rules-auto-accept=true"} {
+		e.tune(t, nil, func(s *Settings) { s.AutoSynthesis, s.Prompts.Reply = false, "" })
+		code, out := runCommand(t, func() {
+			cmdSettings(e.st.store, parseArgs([]string{flag, "--auto-synthesis", flag, "--reply-prompt", "Court."}))
+		})
+		if code != 0 || out["ok"] != true {
+			t.Fatalf("%s : code %d, %v", flag, code, out)
+		}
+		if _, present := out["data"].(map[string]any)["rulesAutoAccept"]; present {
+			t.Errorf("%s : réglage retiré encore renvoyé", flag)
+		}
+		if s := e.st.store.Snapshot().Settings; !s.AutoSynthesis || s.Prompts.Reply != "Court." {
+			t.Errorf("%s : les options voisines doivent s'appliquer : %v %q", flag, s.AutoSynthesis, s.Prompts.Reply)
+		}
+	}
+	if strings.Contains(usageText, "rules-auto-accept") {
+		t.Error("l'aide propose encore l'option retirée")
 	}
 }
 
@@ -382,12 +515,14 @@ func TestAPITuningSettingsAndRules(t *testing.T) {
 	e.now = time.Now().UTC()
 
 	// réglages communs : fusion partielle, normalisation, validation
+	// (rulesAutoAccept, réglage retiré : une page restée ouverte peut encore
+	// l'envoyer, il est ignoré)
 	st, m := call(t, c, "POST", srv.URL+"/api/settings", `{"rules":["- Une règle\n- Une autre"],"prompts":{"reply":"  Court.  "},"postTypes":[{"label":"Coulisses","share":50,"prompt":"Du vrai."}],"rulesAutoAccept":true}`)
 	if st != 200 {
 		t.Fatalf("réglages refusés : %v", m)
 	}
 	s := e.st.store.Snapshot().Settings
-	if len(s.Rules) != 2 || s.Prompts.Reply != "Court." || s.PostTypes[0].Key != "coulisses" || !s.RulesAutoAccept || s.MinGapMinutes != 60 {
+	if len(s.Rules) != 2 || s.Prompts.Reply != "Court." || s.PostTypes[0].Key != "coulisses" || s.MinGapMinutes != 60 {
 		t.Fatalf("réglages enregistrés : %+v", s)
 	}
 	if st, _ := call(t, c, "POST", srv.URL+"/api/settings", `{"prompts":{"ideas":"Autre"}}`); st != 200 {
@@ -434,8 +569,11 @@ func TestAPITuningSettingsAndRules(t *testing.T) {
 	}
 	proposed := m["data"].(map[string]any)["proposed"].([]any)
 	id := proposed[0].(map[string]any)["id"].(string)
-	if proposed[0].(map[string]any)["status"] != RuleAccepted {
-		t.Fatal("rulesAutoAccept : la règle doit être appliquée d'office")
+	if proposed[0].(map[string]any)["status"] != RuleProposed {
+		t.Fatal("rulesAutoAccept envoyé : la règle doit quand même rester proposée")
+	}
+	if st, _ := call(t, c, "POST", srv.URL+"/api/rules/"+id+"/accept", `{}`); st != 200 {
+		t.Fatal("acceptation refusée")
 	}
 	if st, _ := call(t, c, "POST", srv.URL+"/api/rules/"+id+"/revoke", `{}`); st != 200 {
 		t.Fatal("retrait refusé")
@@ -467,10 +605,10 @@ func TestCLIPostTypesFlag(t *testing.T) {
 	if got := postTypesFlag("@" + f); len(got) != 1 || got[0].Label != "Fil" {
 		t.Fatalf("@fichier : %v", got)
 	}
-	a := parseArgs([]string{"settings", "--rules-auto-accept", "--auto-synthesis=false", "--reply-prompt", "Court."})
+	a := parseArgs([]string{"settings", "--auto-perf-analysis", "--auto-synthesis=false", "--reply-prompt", "Court."})
 	var p AIPrompts
 	applyPromptFlags(&p, a)
-	if !a.boolean("rules-auto-accept") || a.boolean("auto-synthesis") || p.Reply != "Court." {
+	if !a.boolean("auto-perf-analysis") || a.boolean("auto-synthesis") || p.Reply != "Court." {
 		t.Fatalf("options : %+v %+v", a.flags, p)
 	}
 }

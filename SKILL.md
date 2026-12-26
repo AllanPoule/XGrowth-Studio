@@ -106,11 +106,11 @@ account set <account> [--goals "..."] [--length court|moyen|long] [--examples-fi
                       [--post-types JSON|@file.json|defaut] [--ideas-prompt|--item-prompt|--reply-prompt
                       |--quote-prompt|--rewrite-prompt|--visual-guide "..."]   (empty = inherit)
 settings [--rules-file rules.txt] [--post-types ...] [--<kind>-prompt "..."] [--visual-guide "..."]
-         [--rules-auto-accept[=false]] [--auto-synthesis[=false]] [--auto-perf-analysis[=false]]
+         [--auto-synthesis[=false]] [--auto-perf-analysis[=false]]
 ```
 
-`--auto-perf-analysis` turns on the weekly performance analysis (off by default). Performance rules are always
-proposed, never applied automatically, even with `--rules-auto-accept`.
+`--auto-perf-analysis` turns on the weekly performance analysis (off by default). Learned rules, from feedback or
+from performance, are always proposed and never applied automatically.
 
 Drafts may contain `[À COMPLÉTER : …]` markers where real experience or figures are needed: never fill them with
 invented content. Validation refuses them; tell the human which drafts need their input. Keeping or dismissing an

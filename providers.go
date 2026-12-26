@@ -99,7 +99,11 @@ func DetectProviders(force bool) []ProviderInfo {
 			p.Path, p.Available = path, true
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
-			if b, err := exec.CommandContext(ctx, path, "--version").Output(); err == nil {
+			cmd := exec.CommandContext(ctx, path, "--version")
+			// un sous-processus qui garde la sortie ouverte ferait attendre sans
+			// fin, verrou tenu ; la version déjà écrite reste bonne
+			cmd.WaitDelay = time.Second
+			if b, err := cmd.Output(); err == nil || errors.Is(err, exec.ErrWaitDelay) {
 				p.Version = strings.TrimSpace(strings.SplitN(string(b), "\n", 2)[0])
 			}
 		}(i)
