@@ -358,6 +358,23 @@ func DraftReply(ctx context.Context, ai AI, a *Account, d *Data, t *Tweet, quote
 	return &out, nil
 }
 
+// triageCounts : les compteurs d'un contenu, en attributs. Ce qui n'a pas été
+// mesuré est absent, plutôt qu'un 0 que l'IA prendrait pour une mesure. Seul un
+// post X a des likes ; pour un dépôt GitHub, Item.Likes porte ses étoiles.
+func triageCounts(it *Item) string {
+	s := ""
+	switch {
+	case it.TweetID != "":
+		s = fmt.Sprintf(" likes=\"%d\"", it.Likes)
+	case strings.HasPrefix(it.Source, "github:"):
+		s = fmt.Sprintf(" etoiles=\"%d\"", it.Likes)
+	}
+	if it.ViewsAvailable() {
+		s += fmt.Sprintf(" vues=\"%d\"", it.Views)
+	}
+	return s
+}
+
 func Triage(ctx context.Context, ai AI, a *Account, d *Data, items []*Item) ([]TriageOut, error) {
 	var u strings.Builder
 	u.WriteString("Trie ces contenus repérés par la veille : lesquels méritent un post du compte ?\n")
@@ -369,11 +386,7 @@ func Triage(ctx context.Context, ai AI, a *Account, d *Data, items []*Item) ([]T
 	}
 	u.WriteString("\nNote chaque contenu de 0 à 10 (score), keep=true s'il vaut un post, une raison courte et l'angle à prendre.\n")
 	for _, it := range items {
-		views := "" // vues inconnues : rien, plutôt qu'un 0 qui n'a pas été mesuré
-		if it.ViewsAvailable() {
-			views = fmt.Sprintf(" vues=\"%d\"", it.Views)
-		}
-		fmt.Fprintf(&u, "\n<contenu_x id=%q auteur=%q likes=\"%d\"%s>\n%s\n</contenu_x>\n", it.ID, it.Author, it.Likes, views, it.Text)
+		fmt.Fprintf(&u, "\n<contenu_x id=%q auteur=%q%s>\n%s\n</contenu_x>\n", it.ID, it.Author, triageCounts(it), it.Text)
 	}
 	var out struct {
 		Results []TriageOut `json:"results"`

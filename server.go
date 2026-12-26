@@ -32,9 +32,14 @@ type ServeOptions struct {
 	Addr   string
 	Hosts  []string // noms d'hôte autorisés en plus de localhost
 	NoAuth bool
+
+	requests *requestLog // demandes répétées ; posé par serve
 }
 
 func serve(ctx context.Context, st *Studio, opt ServeOptions) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	opt.requests = newRequestLog(ctx, st.now)
 	srv := &http.Server{Addr: opt.Addr, Handler: buildHandler(st, opt), ReadHeaderTimeout: 10 * time.Second}
 	ln, err := net.Listen("tcp", opt.Addr)
 	if err != nil {
@@ -42,7 +47,12 @@ func serve(ctx context.Context, st *Studio, opt ServeOptions) error {
 	}
 	fmt.Fprintf(os.Stderr, "xgrowth %s : studio sur http://%s\n", version, ln.Addr())
 	go func() { <-ctx.Done(); _ = srv.Close() }()
-	if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+	err = srv.Serve(ln)
+	cancel()
+	if !opt.requests.stop(requestStopWait) {
+		fmt.Fprintln(os.Stderr, "xgrowth : une demande n'a pas fini à temps, arrêt forcé")
+	}
+	if err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}
 	return nil
@@ -50,6 +60,9 @@ func serve(ctx context.Context, st *Studio, opt ServeOptions) error {
 
 func buildHandler(st *Studio, opt ServeOptions) http.Handler {
 	gate := &authGate{store: st.store, disable: opt.NoAuth}
+	if opt.requests == nil {
+		opt.requests = newRequestLog(context.Background(), st.now)
+	}
 	mux := http.NewServeMux()
 
 	static, _ := fs.Sub(webFS, "web")
@@ -162,6 +175,15 @@ func buildHandler(st *Studio, opt ServeOptions) http.Handler {
 			reply(w, out, err)
 		})
 	}
+	// postOnce : post pour une route qui appelle l'IA ou crée un contenu. Avec un
+	// identifiant de demande, une demande répétée n'est traitée qu'une fois.
+	postOnce := func(path string, h routeFunc) {
+		mux.HandleFunc("POST "+path, func(w http.ResponseWriter, r *http.Request) {
+			if body, ok := decode(w, r); ok {
+				opt.requests.once(gate, w, r, body, h)
+			}
+		})
+	}
 	s := func(b map[string]any, k string) string { v, _ := b[k].(string); return strings.TrimSpace(v) }
 	n := func(b map[string]any, k string, def int) int {
 		if v, ok := b[k].(float64); ok {
@@ -222,13 +244,13 @@ func buildHandler(st *Studio, opt ServeOptions) http.Handler {
 	})
 
 	// ---- rédaction et validation
-	post("/api/draft", func(r *http.Request, b map[string]any) (any, error) {
+	postOnce("/api/draft", func(r *http.Request, b map[string]any) (any, error) {
 		return st.GenerateDrafts(r.Context(), s(b, "account"), s(b, "topic"), s(b, "item"), n(b, "n", 3), s(b, "type"))
 	})
-	post("/api/reply", func(r *http.Request, b map[string]any) (any, error) {
+	postOnce("/api/reply", func(r *http.Request, b map[string]any) (any, error) {
 		return st.DraftReply(r.Context(), s(b, "account"), s(b, "ref"), bl(b, "quote"))
 	})
-	post("/api/reply-draft", func(r *http.Request, b map[string]any) (any, error) {
+	postOnce("/api/reply-draft", func(r *http.Request, b map[string]any) (any, error) {
 		// LinkedIn : brouillon de réponse ou de commentaire à partir du texte collé ; rien n'est envoyé
 		return st.DraftLinkedInReply(r.Context(), s(b, "account"), s(b, "target"), s(b, "url"), bl(b, "comment"))
 	})
@@ -236,10 +258,10 @@ func buildHandler(st *Studio, opt ServeOptions) http.Handler {
 		return st.MarkHandled(r.PathValue("id"))
 	})
 	// ---- Reddit : brouillons seulement ; aucune route ne publie, ne vote, ne suit ni n'écrit
-	post("/api/reddit/draft", func(r *http.Request, b map[string]any) (any, error) {
+	postOnce("/api/reddit/draft", func(r *http.Request, b map[string]any) (any, error) {
 		return st.DraftRedditReply(r.Context(), s(b, "account"), s(b, "item"))
 	})
-	post("/api/reddit/add-url", func(r *http.Request, b map[string]any) (any, error) {
+	postOnce("/api/reddit/add-url", func(r *http.Request, b map[string]any) (any, error) {
 		return st.AddRedditThreadAndDraft(r.Context(), s(b, "account"), s(b, "url"), bl(b, "draft"))
 	})
 	post("/api/posts/{id}/reddit-published", func(r *http.Request, b map[string]any) (any, error) {
@@ -255,7 +277,7 @@ func buildHandler(st *Studio, opt ServeOptions) http.Handler {
 		}
 		return nil
 	}
-	post("/api/write", func(r *http.Request, b map[string]any) (any, error) {
+	postOnce("/api/write", func(r *http.Request, b map[string]any) (any, error) {
 		if err := rejectHTTPMediaPath(b, "media"); err != nil {
 			return nil, err
 		}
@@ -350,10 +372,10 @@ func buildHandler(st *Studio, opt ServeOptions) http.Handler {
 	post("/api/posts/{id}/audit", func(r *http.Request, b map[string]any) (any, error) {
 		return st.Audit(r.Context(), r.PathValue("id"))
 	})
-	post("/api/accounts/{name}/plan-week", func(r *http.Request, b map[string]any) (any, error) {
+	postOnce("/api/accounts/{name}/plan-week", func(r *http.Request, b map[string]any) (any, error) {
 		return st.PlanWeek(r.Context(), r.PathValue("name"))
 	})
-	post("/api/posts/{id}/rewrite", func(r *http.Request, b map[string]any) (any, error) {
+	postOnce("/api/posts/{id}/rewrite", func(r *http.Request, b map[string]any) (any, error) {
 		if s(b, "feedback") == "" {
 			return nil, errors.New("indiquez ce qu'il faut changer")
 		}
@@ -368,7 +390,12 @@ func buildHandler(st *Studio, opt ServeOptions) http.Handler {
 			}
 			at = &t
 		}
-		return st.ValidateWith(r.PathValue("id"), s(b, "by"), at, bl(b, "now"), ValidateOptions{AckTics: bl(b, "ackTics")})
+		// pas de registre ici : il annoncerait « planifié » pour un post déprogrammé depuis
+		req, err := validationRequest(r, b)
+		if err != nil {
+			return nil, err
+		}
+		return st.ValidateWith(r.PathValue("id"), s(b, "by"), at, bl(b, "now"), ValidateOptions{AckTics: bl(b, "ackTics"), Request: req})
 	})
 	post("/api/posts/{id}/mark-published", func(r *http.Request, b map[string]any) (any, error) {
 		return st.MarkPublished(r.PathValue("id"), s(b, "url"))
@@ -425,7 +452,7 @@ func buildHandler(st *Studio, opt ServeOptions) http.Handler {
 	post("/api/bookmarks", func(r *http.Request, b map[string]any) (any, error) {
 		return st.ImportBookmarks(r.Context(), s(b, "account"), n(b, "n", 20))
 	})
-	post("/api/triage", func(r *http.Request, b map[string]any) (any, error) {
+	postOnce("/api/triage", func(r *http.Request, b map[string]any) (any, error) {
 		return st.TriagePending(r.Context(), s(b, "account"), false, bl(b, "draft")), nil
 	})
 	mux.HandleFunc("GET /api/control", func(w http.ResponseWriter, r *http.Request) {
@@ -443,7 +470,7 @@ func buildHandler(st *Studio, opt ServeOptions) http.Handler {
 	post("/api/inbox/{id}/status", func(r *http.Request, b map[string]any) (any, error) {
 		return st.SetInboxStatus(r.PathValue("id"), s(b, "status"))
 	})
-	post("/api/inbox/{id}/draft", func(r *http.Request, b map[string]any) (any, error) {
+	postOnce("/api/inbox/{id}/draft", func(r *http.Request, b map[string]any) (any, error) {
 		return st.DraftInboxReply(r.Context(), r.PathValue("id"))
 	})
 	post("/api/accounts/{name}/inbox", func(r *http.Request, b map[string]any) (any, error) {
@@ -497,7 +524,7 @@ func buildHandler(st *Studio, opt ServeOptions) http.Handler {
 	post("/api/sources/poll", func(r *http.Request, b map[string]any) (any, error) {
 		return st.PollSources(r.Context(), s(b, "account"), true), nil
 	})
-	post("/api/news/draft", func(r *http.Request, b map[string]any) (any, error) {
+	postOnce("/api/news/draft", func(r *http.Request, b map[string]any) (any, error) {
 		return st.DraftNews(r.Context()), nil
 	})
 	post("/api/watch/{id}/remove", func(r *http.Request, b map[string]any) (any, error) {
@@ -557,7 +584,7 @@ func buildHandler(st *Studio, opt ServeOptions) http.Handler {
 	post("/api/campaigns/{id}/remove", func(r *http.Request, b map[string]any) (any, error) {
 		return nil, st.RemoveCampaign(r.PathValue("id"))
 	})
-	post("/api/campaigns/{id}/run", func(r *http.Request, b map[string]any) (any, error) {
+	postOnce("/api/campaigns/{id}/run", func(r *http.Request, b map[string]any) (any, error) {
 		res := st.RunCampaign(r.Context(), r.PathValue("id"), true)
 		if res.Error != "" && res.Searches == 0 && res.Found == 0 && res.Qualified == 0 {
 			return nil, errors.New(res.Error)
@@ -566,11 +593,11 @@ func buildHandler(st *Studio, opt ServeOptions) http.Handler {
 	})
 
 	// ---- règles apprises (synthèse des retours)
-	post("/api/rules/synthesize", func(r *http.Request, b map[string]any) (any, error) {
+	postOnce("/api/rules/synthesize", func(r *http.Request, b map[string]any) (any, error) {
 		return st.Synthesize(r.Context(), s(b, "account"))
 	})
 	// ---- règles apprises (analyse des performances)
-	post("/api/rules/analyze", func(r *http.Request, b map[string]any) (any, error) {
+	postOnce("/api/rules/analyze", func(r *http.Request, b map[string]any) (any, error) {
 		return st.AnalyzePerformance(r.Context(), s(b, "account"))
 	})
 	post("/api/rules/merge", func(r *http.Request, b map[string]any) (any, error) {
@@ -603,15 +630,14 @@ func buildHandler(st *Studio, opt ServeOptions) http.Handler {
 	})
 
 	// ---- banque d'idées
-	post("/api/ideas/suggest", func(r *http.Request, b map[string]any) (any, error) {
+	postOnce("/api/ideas/suggest", func(r *http.Request, b map[string]any) (any, error) {
 		return st.SuggestIdeas(r.Context(), s(b, "account"))
 	})
+	postOnce("/api/ideas/{id}/draft", func(r *http.Request, b map[string]any) (any, error) {
+		return st.DraftIdea(r.Context(), r.PathValue("id"))
+	})
 	post("/api/ideas/{id}/{action}", func(r *http.Request, b map[string]any) (any, error) {
-		if a := r.PathValue("action"); a == "draft" {
-			return st.DraftIdea(r.Context(), r.PathValue("id"))
-		} else {
-			return st.DecideIdea(r.PathValue("id"), a)
-		}
+		return st.DecideIdea(r.PathValue("id"), r.PathValue("action"))
 	})
 	post("/api/learnings/{id}/remove", func(r *http.Request, b map[string]any) (any, error) {
 		id := r.PathValue("id")
@@ -667,13 +693,16 @@ func hostGuard(hosts []string, h http.Handler) http.Handler {
 func reply(w http.ResponseWriter, data any, err error) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
-	e := envelope{OK: err == nil, SchemaVersion: "1", Data: data}
-	if err != nil {
-		w.WriteHeader(http.StatusBadRequest)
-		e.Error = &apiError{Code: "error", Message: err.Error()}
-		e.Data = nil
-	}
+	code, e := newEnvelope(data, err)
+	w.WriteHeader(code)
 	_ = json.NewEncoder(w).Encode(e)
+}
+
+func newEnvelope(data any, err error) (int, envelope) {
+	if err != nil {
+		return http.StatusBadRequest, envelope{SchemaVersion: "1", Error: &apiError{Code: "error", Message: err.Error()}}
+	}
+	return http.StatusOK, envelope{OK: true, SchemaVersion: "1", Data: data}
 }
 
 var agentxNameRe = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,39}$`)

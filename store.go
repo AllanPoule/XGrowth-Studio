@@ -190,6 +190,9 @@ type Post struct {
 	Warnings []string `json:"warnings,omitempty"`
 	// Reddit (réponse à un fil, à poster à la main) : contexte de contrôle figé à la création.
 	Reddit *RedditGuard `json:"reddit,omitempty"`
+	// ValidationRequest : empreinte de la demande HTTP qui a validé le post
+	// (requests.go). Une demande répétée la retrouve et ne valide pas deux fois.
+	ValidationRequest string `json:"validationRequest,omitempty"`
 
 	CreatedAt time.Time `json:"createdAt"`
 	UpdatedAt time.Time `json:"updatedAt"`

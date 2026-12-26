@@ -128,13 +128,21 @@ dernière version.
   arrêt normal pendant un passage automatique ou `xgrowth fetch` enregistre ce qui a été lu. Pendant un relevé demandé par
   le bouton, ou si le studio s'arrête brutalement, ce qui a été lu est perdu : ses sources sont relues après le
   redémarrage, sans doublon.
+- **Demande répétée, côté serveur** : quand la réponse se perd et que la même demande revient, le serveur peut la
+  reconnaître et rendre le premier résultat, sans second appel à l'IA ni brouillon en double. Pour « Publier maintenant »
+  et « Valider et planifier », il rend le post dans son état actuel. La demande doit porter un identifiant (en-tête
+  `X-XGrowth-Request`) : l'interface ne l'envoie pas encore, et sans lui rien ne change. Avec lui, fermer l'onglet
+  n'arrête plus une génération lancée, mais arrêter le studio l'arrête. Un résultat est gardé 10 minutes, en mémoire.
 - **Relevé de veille interrompu** : les sources qui n'ont pas été lues restent à relever au passage suivant, au lieu
   d'attendre tout leur intervalle, et le journal n'annonce plus d'erreur de X pour elles. Une vraie erreur de X, délai
   dépassé compris, est toujours notée.
 - **`xgrowth <commande> --help` et `-h`** affichent l'aide, sans rien lancer ni écrire. `serve --help` démarrait un vrai
-  serveur avec son planificateur, et `run --help` le planificateur. Après `--`, `--help` reste du texte.
+  serveur avec son planificateur, et `run --help` le planificateur. Après `--`, `--help` reste du texte. Une option
+  inconnue, ou qui attend un nombre, une adresse, un hôte ou le dossier des changelogs, ne prend plus `--help` ni `-h`
+  pour valeur : `serve --every --help` affiche l'aide.
 - **Tri par l'IA** : quand le nombre de vues d'un contenu est inconnu, il n'est plus envoyé à l'IA, qui lisait 0. Un vrai
-  0 est toujours envoyé.
+  0 est toujours envoyé. De même, les likes ne sont envoyés que pour un post X : un fil Reddit ou un changelog n'en a pas.
+  Les étoiles d'un dépôt GitHub sont envoyées sous leur nom, plus comme des likes.
 - **Un seul relevé de veille à la fois** : un passage automatique saute la veille si un relevé est déjà en cours, au lieu
   de relire les mêmes sources sur X. Un relevé demandé par le bouton attend la fin de celui en cours.
 - **Vues d'un contenu de veille** : le studio retient si X a donné un nombre de vues (`viewsKnown`). Sans lui, 0 veut dire

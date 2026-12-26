@@ -79,6 +79,24 @@ var boolFlags = map[string]bool{
 	"rules-auto-accept": true,
 }
 
+// textFlags : options dont la valeur est un texte libre, où « --help » peut
+// être voulu. Toute autre option (inconnue, nombre, adresse, hôte ou dossier de
+// « serve » et « run ») laisse --help et -h demander l'aide.
+var textFlags = map[string]bool{
+	"account": true, "agentx-account": true, "ai-model": true, "ai-provider": true, "alt": true, "at": true,
+	"backend": true, "banned": true, "by": true, "campaign": true, "category": true, "changelog": true,
+	"comments-prompt": true, "competitors": true, "display-name": true, "effort": true, "examples-file": true,
+	"feedback": true, "gap": true, "github-user": true, "goals": true, "handle": true, "idea-themes": true,
+	"idea-write-prompt": true, "ideas-prompt": true, "instructions": true, "item": true, "item-prompt": true,
+	"lang": true, "length": true, "line": true, "media": true, "method": true, "model": true, "name": true,
+	"news": true, "news-prompt": true, "platform": true, "post-types": true, "provider": true, "quote-of": true,
+	"quote-prompt": true, "reason": true, "reply-prompt": true, "reply-to": true, "rewrite-prompt": true,
+	"role": true, "rules": true, "rules-file": true, "schedule": true, "search": true, "slots": true,
+	"status": true, "target-file": true, "text": true, "token-env": true, "topic": true, "topics": true,
+	"triage-rules": true, "type": true, "tz": true, "url": true, "user": true, "visual-guide": true,
+	"voice": true, "window": true,
+}
+
 type args struct {
 	pos   []string
 	flags map[string]string
@@ -108,7 +126,8 @@ func parseArgs(in []string) args {
 				a.flags[name] = "true"
 				continue
 			}
-			if i+1 < len(in) {
+			wantsHelp := i+1 < len(in) && (in[i+1] == "--help" || in[i+1] == "-h")
+			if i+1 < len(in) && (textFlags[name] || !wantsHelp) {
 				a.flags[name] = in[i+1]
 				i++
 			} else {
@@ -1299,5 +1318,6 @@ VALIDATION ET PUBLICATION (rien ne part sans validation signée)
   password                               change le mot de passe du studio (stdin ou XGROWTH_NEW_PASSWORD)
   log [-n 50] | version
   help | <commande> --help | <commande> -h
-                                         cette aide, sans rien lancer ni écrire (après « -- », --help est du texte)
+                                         cette aide, sans rien lancer ni écrire (--help est du texte après « -- »
+                                         ou comme valeur d'une option de texte)
 `

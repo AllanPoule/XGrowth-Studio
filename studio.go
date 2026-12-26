@@ -503,6 +503,7 @@ func resetValidation(p *Post) {
 	p.Status = StatusDraft
 	p.ScheduledAt, p.ValidatedAt, p.ValidatedBy, p.Error = nil, nil, "", ""
 	p.TicsAcknowledged, p.Warnings = false, nil
+	p.ValidationRequest = ""
 }
 
 // resetTicCheck : le contrôle anti-tics (LinkedIn) porte sur le texte courant ;
@@ -852,6 +853,9 @@ func (s *Studio) Validate(id, by string, at *time.Time, now bool) (*Post, error)
 type ValidateOptions struct {
 	// AckTics : « je garde ces formulations » (tics de sévérité haute, LinkedIn).
 	AckTics bool
+	// Request : empreinte de la demande HTTP (validationRequest), vide sans
+	// identifiant. La même demande, renvoyée, rend le post tel qu'il est.
+	Request string
 }
 
 // ValidateWith : Validate avec les choix explicites d'Allan. Pour un post
@@ -874,6 +878,10 @@ func (s *Studio) ValidateWith(id, by string, at *time.Time, now bool, opts Valid
 				return errRedditHandOnly
 			}
 			return errHandOnly // verrou dur : statut inchangé, aucun appel backend
+		}
+		if opts.Request != "" && p.ValidationRequest == opts.Request && p.Status != StatusDraft && p.Status != StatusRejected {
+			out = p // demande répétée : déjà validé par elle, rien ne change
+			return nil
 		}
 		if p.Status != StatusDraft && p.Status != StatusFailed && p.Status != StatusRejected {
 			return fmt.Errorf("le post %s est %s : seul un brouillon peut être validé", id, p.Status)
@@ -940,6 +948,7 @@ func (s *Studio) ValidateWith(id, by string, at *time.Time, now bool, opts Valid
 			p.Status, p.ScheduledAt = StatusScheduled, &slot
 		}
 		p.ValidatedBy, p.ValidatedAt, p.Error = by, &t, ""
+		p.ValidationRequest = opts.Request
 		p.UpdatedAt = t
 		out = p
 		return nil
@@ -1224,9 +1233,9 @@ type watchRead struct {
 // démarrage suivant. Si ctx est annulé, le relevé s'arrête là : ce qui a été lu
 // est enregistré, et les autres sources, celle dont la lecture est coupée
 // comprise, restent dues, sans erreur au journal. C'est le cas d'un arrêt normal
-// pendant un passage du planificateur ou « xgrowth fetch ». Un relevé demandé par le bouton n'en profite pas : le studio
-// s'arrête sans attendre la fin des requêtes, et ce relevé est perdu comme lors
-// d'un arrêt brutal.
+// pendant un passage du planificateur ou « xgrowth fetch ». Un relevé demandé par
+// le bouton n'en profite pas : le studio s'arrête sans attendre la fin des
+// requêtes, et ce relevé est perdu comme lors d'un arrêt brutal.
 //
 // Un seul relevé à la fois dans ce processus : comme LastPolled n'est écrit qu'à
 // la fin, un second relevé relirait sur X les mêmes sources. Un passage
