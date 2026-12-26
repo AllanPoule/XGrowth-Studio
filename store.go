@@ -220,6 +220,9 @@ type Item struct {
 	TriagedAt  *time.Time `json:"triagedAt,omitempty"`
 }
 
+// ViewsAvailable : comme Metrics.ViewsAvailable.
+func (it *Item) ViewsAvailable() bool { return it.ViewsKnown || it.Views > 0 }
+
 const (
 	SuggestKeep = "keep"
 	SuggestSkip = "skip"

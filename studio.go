@@ -1221,9 +1221,10 @@ type watchRead struct {
 // Tout le relevé est enregistré en une seule écriture, à la fin : data.json est
 // réécrit en entier à chaque fois. Un arrêt brutal pendant le relevé perd donc
 // ce qui a été lu depuis son début ; ces sources restent dues et sont relues au
-// démarrage suivant. Si ctx est annulé, ce qui a été lu est enregistré : c'est
-// le cas d'un arrêt normal pendant un passage du planificateur ou « xgrowth
-// fetch ». Un relevé demandé par le bouton n'en profite pas : le studio
+// démarrage suivant. Si ctx est annulé, le relevé s'arrête là : ce qui a été lu
+// est enregistré, et les autres sources, celle dont la lecture est coupée
+// comprise, restent dues, sans erreur au journal. C'est le cas d'un arrêt normal
+// pendant un passage du planificateur ou « xgrowth fetch ». Un relevé demandé par le bouton n'en profite pas : le studio
 // s'arrête sans attendre la fin des requêtes, et ce relevé est perdu comme lors
 // d'un arrêt brutal.
 //
@@ -1247,14 +1248,15 @@ func (s *Studio) PollWatch(ctx context.Context, account string, force bool) []Fe
 		}
 	}
 	defer func() { <-s.polling }()
-	// la place peut avoir été obtenue avec un ctx déjà annulé
-	if ctx.Err() != nil {
-		return nil
-	}
 	d := s.store.Snapshot()
 	var res []FetchResult
 	var reads []watchRead
 	for _, a := range d.Accounts {
+		// aussi avant le premier compte : la place peut avoir été obtenue avec
+		// un ctx déjà annulé
+		if ctx.Err() != nil {
+			break
+		}
 		if account != "" && !strings.EqualFold(a.Name, account) {
 			continue
 		}
@@ -1270,12 +1272,20 @@ func (s *Studio) PollWatch(ctx context.Context, account string, force bool) []Fe
 			if !force && !w.LastPolled.IsZero() && s.now().Sub(w.LastPolled) < time.Duration(w.IntervalMin)*time.Minute {
 				continue
 			}
+			if ctx.Err() != nil {
+				break
+			}
 			var ts []Tweet
 			src := "watch:" + w.Kind + ":" + w.Value
 			if w.Kind == "user" {
 				ts, err = be.UserPosts(ctx, w.Value, 20)
 			} else {
 				ts, err = be.Search(ctx, w.Value, 20)
+			}
+			// C'est ctx qui dit l'arrêt, pas err : agentx tué rend « signal:
+			// killed », et le délai d'une seule lecture est une vraie erreur.
+			if err != nil && ctx.Err() != nil {
+				break
 			}
 			r := FetchResult{Account: a.Name, Source: src}
 			if err != nil {
