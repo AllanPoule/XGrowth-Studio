@@ -11,6 +11,8 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -315,4 +317,218 @@ func TestWatchItemKeepsUnknownViews(t *testing.T) {
 	if err := json.Unmarshal([]byte(`{"id":"i_1","account":"main","views":0,"status":"pending"}`), &old); err != nil || old.ViewsKnown {
 		t.Errorf("ancien contenu : %+v, erreur %v", old, err)
 	}
+}
+
+// clockEnv : watchEnv, avec une horloge qui avance de step après chaque lecture.
+// readAt donne l'heure de la dernière lecture de chaque source, à consulter
+// quand aucun relevé ne tourne.
+func clockEnv(t *testing.T, n int, step time.Duration, before func(ctx context.Context, value string) error) (e *env, reads *[]string, readAt map[string]time.Time) {
+	t.Helper()
+	var mu sync.Mutex
+	e, reads = watchEnv(t, n, nil)
+	now := e.now
+	readAt = map[string]time.Time{}
+	e.st.now = func() time.Time { mu.Lock(); defer mu.Unlock(); return now }
+	read := func(ctx context.Context, v string) ([]Tweet, error) {
+		mu.Lock()
+		*reads = append(*reads, v)
+		mu.Unlock()
+		if before != nil {
+			if err := before(ctx, v); err != nil {
+				return nil, err
+			}
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		now = now.Add(step)
+		readAt[v] = now
+		return []Tweet{tw("t-"+v, "auteur", "Post de "+v)}, nil
+	}
+	e.st.backendFor = func(*Account) (XBackend, error) { return scriptX{e.x, read}, nil }
+	return e, reads, readAt
+}
+
+// sameTimes vérifie que chaque source porte l'heure de sa dernière lecture, et
+// chaque contenu celle de sa première : ici, une seule lecture par source.
+func sameTimes(t *testing.T, d *Data, readAt map[string]time.Time) {
+	t.Helper()
+	samePolled(t, d, readAt)
+	for _, it := range d.Items {
+		if at := readAt[strings.TrimPrefix(it.TweetID, "t-")]; !it.FetchedAt.Equal(at) {
+			t.Errorf("contenu %s : lu à %v, attendu %v", it.TweetID, it.FetchedAt, at)
+		}
+	}
+}
+
+// samePolled ne regarde que les sources, qui peuvent avoir été lues plusieurs fois.
+func samePolled(t *testing.T, d *Data, readAt map[string]time.Time) {
+	t.Helper()
+	for v, at := range readAt {
+		if w := watchOf(t, d, "main", v); w == nil || !w.LastPolled.Equal(at) {
+			t.Errorf("source %s : %+v, attendue relevée à %v", v, w, at)
+		}
+	}
+}
+
+// LastPolled et FetchedAt portent l'heure de chaque lecture, pas celle de
+// l'écriture à la fin du relevé.
+func TestPollWatchKeepsTheTimeOfEachRead(t *testing.T) {
+	e, _, readAt := clockEnv(t, 3, 10*time.Second, nil)
+	e.st.PollWatch(context.Background(), "", false)
+	d := onDisk(t, e)
+	if len(readAt) != 3 || len(d.Items) != 3 {
+		t.Fatalf("%d sources lues, contenus %v, attendu 3 et 3", len(readAt), itemIDs(d))
+	}
+	sameTimes(t, d, readAt)
+}
+
+// blockedPoll lance un relevé demandé à la main et le retient à la source hold.
+// finish le laisse aller au bout ; il est aussi appelé à la fin du test.
+func blockedPoll(t *testing.T, n int, hold string) (e *env, reads *[]string, readAt map[string]time.Time, finish func()) {
+	t.Helper()
+	reached, release, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	// une fois seulement : un second relevé, lui, n'est pas retenu
+	var held atomic.Bool
+	e, reads, readAt = clockEnv(t, n, 10*time.Second, func(_ context.Context, v string) error {
+		if v == hold && held.CompareAndSwap(false, true) {
+			close(reached)
+			<-release
+		}
+		return nil
+	})
+	var end sync.Once
+	finish = func() { end.Do(func() { close(release); <-done }) }
+	go func() { defer close(done); e.st.PollWatch(context.Background(), "", true) }()
+	waitFor(t, reached, "le relevé n'a pas commencé")
+	t.Cleanup(finish)
+	return e, reads, readAt, finish
+}
+
+// Un passage du planificateur pendant un relevé demandé à la main : il saute la
+// veille sans attendre et fait ses autres étapes. Chaque source est lue une
+// fois, et LastPolled ne recule pas.
+func TestPollWatchOverlapReadsEachSourceOnce(t *testing.T) {
+	e, reads, readAt, finish := blockedPoll(t, 15, "s7")
+	// un contenu à trier : l'étape qui suit la veille
+	if err := e.st.store.Update(func(d *Data) error {
+		d.Account("main").AutoTriage = true
+		d.Items = append(d.Items, &Item{ID: "ancien", Account: "main", TweetID: "0", Text: "Ancien", Status: ItemPending})
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	tick := make(chan struct{})
+	var out map[string]any
+	go func() { defer close(tick); out = e.st.TickAI(context.Background()) }()
+	waited := false
+	select {
+	case <-tick:
+	case <-time.After(5 * time.Second):
+		waited = true
+	}
+	finish()
+	<-tick
+	if waited {
+		t.Error("le passage automatique a attendu la fin du relevé")
+	}
+	if out["watch"] != nil || out["triage"] == nil {
+		t.Errorf("passage automatique : %v, attendu un tri et pas de veille", out)
+	}
+	if len(*reads) != 15 {
+		t.Fatalf("%d lectures pour 15 sources : %v", len(*reads), *reads)
+	}
+	d := onDisk(t, e)
+	d.Items = slices.DeleteFunc(d.Items, func(it *Item) bool { return it.ID == "ancien" })
+	if len(d.Items) != 15 {
+		t.Fatalf("%d contenus, attendu 15 : %v", len(d.Items), itemIDs(d))
+	}
+	sameTimes(t, d, readAt)
+}
+
+// Un relevé demandé pendant un autre attend son tour, puis relit tout, d'après
+// les sources suivies à ce moment-là.
+func TestPollWatchManualWaitsForItsTurn(t *testing.T) {
+	e, reads, readAt, finish := blockedPoll(t, 3, "s1")
+	second := make(chan []FetchResult, 1)
+	go func() { second <- e.st.PollWatch(context.Background(), "", true) }()
+	select {
+	case r := <-second:
+		t.Fatalf("le second relevé n'a pas attendu : %+v", r)
+	case <-time.After(200 * time.Millisecond):
+	}
+	if _, err := e.st.AddWatch("main", "user", "ajoutee", 60); err != nil {
+		t.Fatal(err)
+	}
+	finish()
+	if r := <-second; len(r) != 4 {
+		t.Fatalf("second relevé : %+v, attendu 4 sources", r)
+	}
+	if want := []string{"s0", "s1", "s2", "s0", "s1", "s2", "ajoutee"}; !slices.Equal(*reads, want) {
+		t.Fatalf("lectures : %v, attendu %v", *reads, want)
+	}
+	d := onDisk(t, e)
+	if len(d.Items) != 4 {
+		t.Fatalf("contenus : %v, attendu 4", itemIDs(d))
+	}
+	samePolled(t, d, readAt)
+}
+
+// Un relevé demandé, annulé pendant l'attente : il rend la main tout de suite,
+// sans rien lire ni écrire.
+func TestPollWatchCancelledWhileWaiting(t *testing.T) {
+	e, reads, _, finish := blockedPoll(t, 3, "s1")
+	writes := countDataWrites(t, e.st.store)
+	ctx, cancel := context.WithCancel(context.Background())
+	second := make(chan []FetchResult, 1)
+	go func() { second <- e.st.PollWatch(ctx, "", true) }()
+	select {
+	case r := <-second:
+		t.Fatalf("le second relevé n'a pas attendu : %+v", r)
+	case <-time.After(200 * time.Millisecond):
+	}
+	cancel()
+	select {
+	case r := <-second:
+		if len(r) != 0 {
+			t.Errorf("relevé annulé : %+v, attendu aucun résultat", r)
+		}
+	case <-time.After(5 * time.Second):
+		t.Error("relevé annulé : il attend toujours")
+	}
+	// le premier relevé est encore retenu : rien n'a pu être écrit par lui
+	if *writes != 0 || !watchOf(t, e.st.store.Snapshot(), "main", "s0").LastPolled.IsZero() {
+		t.Errorf("relevé annulé : %d écriture(s), attendu 0 et LastPolled inchangé", *writes)
+	}
+	finish()
+	if len(*reads) != 3 || *writes != 1 {
+		t.Fatalf("lectures : %v en %d écriture(s), attendu celles du premier relevé en 1", *reads, *writes)
+	}
+}
+
+// Un relevé qui obtient sa place avec un contexte déjà annulé ne lit rien et ne
+// marque rien ; la place est rendue dans tous les cas, au relevé suivant.
+func TestPollWatchGivesItsTurnBack(t *testing.T) {
+	e, reads, readAt := clockEnv(t, 3, 10*time.Second, nil)
+	writes := countDataWrites(t, e.st.store)
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel()
+	// plusieurs fois : entre une place libre et un contexte annulé, select
+	// choisit au hasard
+	for range 50 {
+		if r := e.st.PollWatch(cancelled, "", true); len(r) != 0 {
+			t.Fatalf("contexte déjà annulé : %+v", r)
+		}
+	}
+	if len(*reads) != 0 || *writes != 0 || !watchOf(t, e.st.store.Snapshot(), "main", "s0").LastPolled.IsZero() {
+		t.Fatalf("contexte déjà annulé : lectures %v, %d écriture(s), attendu aucune", *reads, *writes)
+	}
+	for i, force := range []bool{false, true, true} {
+		ctx, stop := context.WithTimeout(context.Background(), 5*time.Second)
+		r := e.st.PollWatch(ctx, "", force)
+		stop()
+		if len(r) != 3 || len(*reads) != 3*(i+1) {
+			t.Fatalf("relevé %d : %+v, %d lectures : la place n'a pas été rendue", i, r, len(*reads))
+		}
+	}
+	samePolled(t, onDisk(t, e), readAt)
 }

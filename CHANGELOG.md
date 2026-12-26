@@ -65,9 +65,12 @@ dernière version.
   à refaire. Au repos, le planificateur le réécrivait en entier trois fois par minute ; il écrit maintenant un petit
   fichier d'essai, aussitôt retiré. La sauvegarde du jour est toujours faite, même sans changement.
 - **Veille enregistrée en une fois** : un relevé écrit `data.json` une seule fois, à la fin, au lieu d'une ou deux fois par
-  source. Ce que vous changez pendant le relevé est gardé, et une source retirée entre-temps n'ajoute plus de contenu. Si
-  le studio s'arrête brutalement pendant un relevé, ses sources sont relues au démarrage suivant, sans doublon ; un arrêt
-  normal enregistre ce qui a été lu.
+  source. Ce que vous changez pendant le relevé est gardé, et une source retirée entre-temps n'ajoute plus de contenu. Un
+  arrêt normal pendant un passage automatique ou `xgrowth fetch` enregistre ce qui a été lu. Pendant un relevé demandé par
+  le bouton, ou si le studio s'arrête brutalement, ce qui a été lu est perdu : ses sources sont relues après le
+  redémarrage, sans doublon.
+- **Un seul relevé de veille à la fois** : un passage automatique saute la veille si un relevé est déjà en cours, au lieu
+  de relire les mêmes sources sur X. Un relevé demandé par le bouton attend la fin de celui en cours.
 - **Vues d'un contenu de veille** : le studio retient si X a donné un nombre de vues (`viewsKnown`). Sans lui, 0 veut dire
   « inconnu ». L'écran ne change pas encore. Les contenus déjà enregistrés se lisent comme avant.
 - **Copie des données plus rapide** : chaque lecture et chaque changement copie les données en mémoire champ par champ,

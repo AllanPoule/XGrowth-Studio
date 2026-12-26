@@ -44,6 +44,8 @@ type Studio struct {
 	loopSaveDown bool
 	// news : actualités rédigées dont la note reste à écrire (sources.go)
 	news newsOwed
+	// polling : une seule place, prise par le relevé de veille en cours
+	polling chan struct{}
 }
 
 func NewStudio(store *Store) *Studio {
@@ -53,6 +55,8 @@ func NewStudio(store *Store) *Studio {
 		now:   time.Now,
 		liCfg: liConfigFromEnv,
 		logf:  stderrLogf,
+
+		polling: make(chan struct{}, 1),
 	}
 	// le backend LinkedIn lit ses jetons dans le dossier de données de CE studio
 	s.backendFor = func(a *Account) (XBackend, error) {
@@ -1217,8 +1221,36 @@ type watchRead struct {
 // Tout le relevé est enregistré en une seule écriture, à la fin : data.json est
 // réécrit en entier à chaque fois. Un arrêt brutal pendant le relevé perd donc
 // ce qui a été lu depuis son début ; ces sources restent dues et sont relues au
-// démarrage suivant. Un arrêt demandé (ctx annulé) enregistre ce qui a été lu.
+// démarrage suivant. Si ctx est annulé, ce qui a été lu est enregistré : c'est
+// le cas d'un arrêt normal pendant un passage du planificateur ou « xgrowth
+// fetch ». Un relevé demandé par le bouton n'en profite pas : le studio
+// s'arrête sans attendre la fin des requêtes, et ce relevé est perdu comme lors
+// d'un arrêt brutal.
+//
+// Un seul relevé à la fois dans ce processus : comme LastPolled n'est écrit qu'à
+// la fin, un second relevé relirait sur X les mêmes sources. Un passage
+// automatique est donc sauté si un relevé tourne (les sources encore dues seront
+// vues au suivant) ; un relevé demandé (force) attend son tour, puis relit tout.
+// Un ctx annulé avant le début du relevé : ni lecture ni écriture.
 func (s *Studio) PollWatch(ctx context.Context, account string, force bool) []FetchResult {
+	if force {
+		select {
+		case s.polling <- struct{}{}:
+		case <-ctx.Done():
+			return nil
+		}
+	} else {
+		select {
+		case s.polling <- struct{}{}:
+		default:
+			return nil
+		}
+	}
+	defer func() { <-s.polling }()
+	// la place peut avoir été obtenue avec un ctx déjà annulé
+	if ctx.Err() != nil {
+		return nil
+	}
 	d := s.store.Snapshot()
 	var res []FetchResult
 	var reads []watchRead
