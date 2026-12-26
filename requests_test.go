@@ -679,6 +679,13 @@ func TestStoredResponseNeedsTheUsualChecks(t *testing.T) {
 				t.Errorf("%s : %+v", c.what, a)
 			}
 		}
+		// une route qui réussit même sans corps : traitée à tort, elle serait gardée
+		send(reqB, c.body, func(r *http.Request) {
+			r.URL.Path = "/api/news/draft"
+			if c.change != nil {
+				c.change(r)
+			}
+		})
 	}
 	if len(l.entries) != 1 || e.ai.count() != 1 {
 		t.Errorf("une demande refusée est entrée au registre : %d entrée(s), %d appel(s) à l'IA", len(l.entries), e.ai.count())
