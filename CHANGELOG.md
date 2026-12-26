@@ -105,6 +105,9 @@ dernière version.
   « Ne pas apprendre ».
 
 ### Sécurité
+- **Images et déconnexion** : se déconnecter demande au navigateur d'effacer son cache pour ce site (en-tête
+  `Clear-Site-Data`), dont les images déjà vues. Le thème et les préférences restent. Le navigateur doit connaître cet
+  en-tête et le studio être ouvert en HTTPS ou sur `localhost` ; sinon rien ne change.
 - **Source « Changelog du produit »** : une URL doit mener à une adresse publique, redirections comprises, et un fichier
   local n'est lu que dans le dossier donné par `--changelog-dir` ou `XGROWTH_CHANGELOG_DIR` (aucun par défaut). La source
   est contrôlée quand elle change et à chaque relevé ; une ancienne source refusée n'empêche pas d'enregistrer les autres
