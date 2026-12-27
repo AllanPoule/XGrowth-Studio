@@ -39,6 +39,7 @@ function open(route, { posts = [], routes = {}, state = {} } = {}) {
     hash: "#/" + route, names: ["api", "render", "edits", "store"],
     fetch: async (url, opt = {}) => {
       if (opt.method !== "POST") {
+        if (url === "/api/state") s.beforeState?.();
         if (url === "/api/state" && s.stateLost) return { status: s.stateLost, json: async () => { throw new SyntaxError("Unexpected token <") } };
         return { status: 200, json: async () => ({ ok: true, data: structuredClone(server) }) };
       }
@@ -390,6 +391,16 @@ test("Réécrire, brouillon changé depuis, avec une frappe pendant l'attente : 
   assert.match(s.errors().at(-1), /Votre frappe est gardée à l'écran\./);
   assert.equal(s.$('[data-edit="p1"]').value, "ma frappe");
   assert.ok(!s.$('[data-act="ai-show"]'));
+  assert.ok(!s.ok().some(t => /Réécrit|version de l'IA/.test(t)));
+});
+
+test("Réécrire, brouillon changé depuis, avec une frappe pendant le rechargement : même message, rien de plus", async () => {
+  const s = await rewriteLost();
+  restoreElsewhere(s);
+  s.beforeState = () => { s.beforeState = null; s.type('[data-edit="p1"]', "ma frappe") };
+  await s.act("rewrite");
+  assert.match(s.errors().at(-1), /Votre frappe est gardée à l'écran\./);
+  assert.equal(s.$('[data-edit="p1"]').value, "ma frappe");
   assert.ok(!s.ok().some(t => /Réécrit|version de l'IA/.test(t)));
 });
 

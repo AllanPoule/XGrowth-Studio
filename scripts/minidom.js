@@ -92,8 +92,17 @@ class El {
   set hidden(v) { v ? this.setAttribute("hidden", "") : this.removeAttribute("hidden") }
   get tabIndex() { return Number(this.getAttribute("tabindex") ?? (/^(A|BUTTON|INPUT|SELECT|TEXTAREA)$/.test(this.tagName) ? 0 : -1)) }
   set tabIndex(v) { this.setAttribute("tabindex", v) }
-  get value() { return this._value ?? (this.tagName === "TEXTAREA" ? this.textContent : this.getAttribute("value") || "") }
-  set value(v) { this._value = String(v); this._range = null }
+  get type() { return this.getAttribute("type") || (this.tagName === "INPUT" ? "text" : "") }
+  get name() { return this.getAttribute("name") || "" }
+  get checked() { return this._checked ?? this.hasAttribute("checked") }
+  set checked(v) { this._checked = !!v }
+  get _options() { return this.querySelectorAll("option").map(o => ({ value: o.getAttribute("value") ?? o.textContent, selected: o.hasAttribute("selected") })) }
+  get value() {
+    if (this.tagName === "SELECT") return this._value ?? (this._options.find(o => o.selected) || this._options[0])?.value ?? "";
+    return this._value ?? (this.tagName === "TEXTAREA" ? this.textContent : this.getAttribute("value") || "");
+  }
+  // une liste refuse une valeur absente de ses choix, comme un navigateur
+  set value(v) { this._value = this.tagName !== "SELECT" || this._options.some(o => o.value === String(v)) ? String(v) : ""; this._range = null }
   // curseur : à la fin du texte par défaut ; aucun pour un nombre, une date ou une heure, comme dans un navigateur
   get _caret() { return this.tagName === "TEXTAREA" || (this.tagName === "INPUT" && /^(text|password|)$/.test(this.getAttribute("type") || "")) }
   get selectionStart() { return this._caret ? this._range?.[0] ?? this.value.length : null }
