@@ -10,8 +10,6 @@ import (
 	"testing"
 )
 
-const reqC = "cccccccccccccccc0000000000000003"
-
 type creationRoute struct {
 	name, path, body string
 	ids              func(d *Data) []string
