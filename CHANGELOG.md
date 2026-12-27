@@ -39,6 +39,13 @@ dernière version.
 - **Frappe gardée pendant une « Réécriture »** : le message dit que votre frappe reste à l'écran et que la version de l'IA
   est prête. « Voir la version de l'IA » la montre sous le champ, et votre frappe n'est remplacée que par un clic
   confirmé. Même chose quand vous appliquez une accroche ou la version de l'Humanizer après avoir retouché le texte.
+- **Curseur gardé quand l'écran se redessine** : une frappe faite pendant une action continue dans le même champ, avec le
+  curseur, la sélection et la hauteur de page. Une composition en cours (accent, clavier mobile) n'est pas coupée :
+  l'écran attend sa fin.
+- **Lien Reddit et consigne de « Réécrire »** : ils restent dans leur champ après un conflit ou une mise à jour. La
+  consigne part quand la réécriture a réussi.
+- **« Restaurer cette version »** n'efface plus ce qui est tapé après le clic : votre frappe reste à l'écran, et « Voir la
+  version restaurée » montre l'autre texte.
 
 ### Règles apprises
 - **Plus d'acceptation d'office** : l'interrupteur « Appliquer d'office les règles proposées » et l'option
