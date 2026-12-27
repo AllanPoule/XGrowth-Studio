@@ -18,7 +18,7 @@ const ONCE = ["/api/reddit/add-url", "/api/reply-draft", "/api/reply", "/api/wri
 function open(route, local = {}) {
   const hooks = {}, sent = [], made = [], kept = new Map(), server = {
     accounts: [...["alice", "bob"].map(name => ({ name, handle: name, backend: "agentx", timezone: "Europe/Paris", watch: [], sources: { reddit: { subs: ["exemple"] } } })),
-      ...["li", "li2"].map(name => ({ name, handle: name, platform: "linkedin", line: "perso", backend: "manual", timezone: "Europe/Paris", watch: [] }))],
+      ...["li", "li2", "li3"].map(name => ({ name, handle: name, platform: "linkedin", line: "perso", backend: "manual", timezone: "Europe/Paris", watch: [] }))],
     posts: [], learnings: [], rules: [], log: [], calendar: [], settings: {}, ai: { provider: "claude-code", model: "" },
     items: [{ id: "i1", account: "alice", source: "watch:user:source", tweetId: "1", url: "https://x.com/source/status/1", text: "contenu", status: "pending", fetchedAt: at },
       { id: "i2", account: "alice", source: "reddit:exemple", url: FIL, text: "un fil", status: "pending", fetchedAt: at }],
@@ -85,11 +85,11 @@ const FORMS = [
   { name: "Veille, cible à suivre", route: "watch", url: "/api/watch", button: '[data-act="watch-add"]', main: "#wv", tab: '[data-act="wf"][data-f="all"]', act: '[data-act="item-st"]',
     values: { "#wk": "search", "#wv": "agents IA", "#we": "240", "#wacc": "bob" }, blank: { "#wk": "user", "#wv": "", "#we": "60", "#wacc": "alice" }, body: { account: "bob", kind: "search", value: "agents IA", every: 240 }, done: "Ajouté à la veille" },
   { name: "Reddit, lien du fil", route: "reddit", url: "/api/reddit/add-url", button: '[data-act="reddit-add-url"]', main: "#rd-url", tab: '[data-act="reddit-tab"][data-f="done"]', act: '[data-act="src-save"]',
-    values: { "#rd-url": FIL }, blank: { "#rd-url": "" }, body: { account: "alice", url: FIL, draft: true }, done: "Fil ajouté et brouillon prêt" },
+    values: { "#rd-url": FIL }, blank: { "#rd-url": "" }, wait: "Lecture et écriture…", body: { account: "alice", url: FIL, draft: true }, done: "Fil ajouté et brouillon prêt" },
   { name: "Réponses, texte et lien du post", route: "replies", url: "/api/reply-draft", button: '[data-act="li-reply-draft"]', main: "#rp-target", tab: '#rf [data-f="done"]', act: null,
-    values: { "#rp-mode": "comment", "#rp-target": "un post", "#rp-url": LI_URL }, blank: { "#rp-target": "", "#rp-url": "" }, body: { account: "li", target: "un post", url: LI_URL, comment: true }, done: "Brouillon ajouté : copiez-le puis postez-le vous-même" },
+    values: { "#rp-mode": "comment", "#rp-target": "un post", "#rp-url": LI_URL }, blank: { "#rp-target": "", "#rp-url": "" }, wait: "Écriture…", body: { account: "li", target: "un post", url: LI_URL, comment: true }, done: "Brouillon ajouté : copiez-le puis postez-le vous-même" },
   { name: "Créer, lien du post X", route: "compose", url: "/api/reply", button: '[data-act="mk-quote"]', other: '[data-act="mk-reply"]', main: "#ref", tab: null, act: '[data-act="idea-keep"]',
-    values: { "#ref": "https://x.com/a/status/1" }, blank: { "#ref": "" }, body: { account: "alice", ref: "https://x.com/a/status/1", quote: true }, done: "Citation ajoutée à « À valider »" },
+    values: { "#ref": "https://x.com/a/status/1" }, blank: { "#ref": "" }, wait: "Écriture…", body: { account: "alice", ref: "https://x.com/a/status/1", quote: true }, done: "Citation ajoutée à « À valider »" },
   { name: "Créer, texte du post", route: "compose", url: "/api/write", button: '[data-act="manual"]', main: "#manual", tab: null, act: '[data-act="idea-keep"]',
     values: { "#manual": "mon post", "#media": IMAGE }, blank: { "#manual": "", "#media": undefined }, body: { account: "alice", text: "mon post" }, done: "Ajouté à la file" },
 ];
@@ -109,6 +109,7 @@ for (const c of FORMS) {
   const waiting = (app, on) => {
     const b = app.$(c.button), state = on ? "true" : null;
     assert.deepEqual([b.getAttribute("aria-disabled"), b.getAttribute("aria-busy"), b.innerHTML.includes("spin")], [state, state, on]);
+    if (on && c.wait) assert.ok(b.textContent.includes(c.wait), "le bouton dit ce qui se passe");
     if (c.other) assert.equal(app.$(c.other).getAttribute("aria-disabled"), state, "l'autre bouton attend aussi");
     for (const sel of [...fields, ...{ watch: [], reddit: ["#rd-acc"], replies: ["#rp-acc"] }[c.route] || []]) {
       const el = app.$(sel), was = app.get(sel);
@@ -281,12 +282,12 @@ for (const c of FORMS) {
 
 // ---- comptes et choix
 test("Veille et Réponses : le compte choisi dans l'ajout reste après un filtre, et suit un changement du compte affiché", async () => {
-  for (const [route, sel, main, tab, chosen, shown] of [["watch", "#wacc", "#wv", '[data-act="wf"][data-f="all"]', "bob", "alice"], ["replies", "#rp-acc", "#rp-target", '#rf [data-f="done"]', "li2", "li"]]) {
+  for (const [route, sel, main, tab, chosen, shown, third] of [["watch", "#wacc", "#wv", '[data-act="wf"][data-f="all"]', "bob", "alice", "li"], ["replies", "#rp-acc", "#rp-target", '#rf [data-f="done"]', "li2", "li", "li3"]]) {
     const app = open(route, { acc: shown });
     app.fill({ [sel]: chosen, [main]: "texte" });
     await app.click(tab);
     assert.deepEqual([app.get(sel), app.get(main)], [chosen, "texte"]);
-    for (const other of [chosen, shown]) {
+    for (const other of [third, shown]) {
       app.context(other);
       assert.deepEqual([app.get(sel), app.get(main)], [other, "texte"], "le texte reste, le compte est celui affiché");
     }
