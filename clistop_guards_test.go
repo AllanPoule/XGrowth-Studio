@@ -36,7 +36,8 @@ func TestStopWaitsFiveSecondsInAll(t *testing.T) {
 	defer close(release)
 	var inside atomic.Int32
 	e.st.ai = func(Settings) AI { return stubborn{release, &inside} }
-	fakeAICLI(t, "claude", p.save("cli", "$$")+"\nexec sleep 60")
+	// fakeClaude répond à --version : la détection, sans cache ici, ne doit pas pendre
+	fakeClaude(t, p.save("cli", "$$")+"\nexec sleep 60")
 	ctx, stop := context.WithCancel(context.Background())
 	defer stop()
 	served := make(chan time.Time, 1)
