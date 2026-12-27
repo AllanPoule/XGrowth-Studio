@@ -224,6 +224,17 @@ for (const [name, route, url, button, sel, typed, saved, other] of [
   });
 }
 
+test("frappe revenue à la valeur envoyée, curseur encore dans le champ : l'écran montre la valeur du serveur", async () => {
+  const app = open("settings"), sent = " Acme ,Globex ";
+  app.fill({ "#comp": sent });
+  const release = await slowly(app, "/api/settings", () => app.click('[data-act="guards-save"]'));
+  app.set("#comp", sent + "x");
+  app.set("#comp", sent);
+  await release();
+  assert.equal(app.get("#comp"), "Acme, Globex");
+  assert.ok(app.d.activeElement === app.$("#comp"));
+});
+
 test("enregistré, rechargement en échec : la saisie reste à l'écran, puis laisse la place à la valeur du serveur", async () => {
   const app = open("settings");
   app.fill({ "#comp": " Acme ,Globex " });
