@@ -6,6 +6,15 @@ dernière version.
 
 ## Non publié
 
+### Ajouts sans doublon
+- **Demande renvoyée** : une nouvelle campagne, une leçon ou une cible de veille dont la réponse s'est perdue (renvoi par
+  le navigateur, second clic) n'est créée qu'une fois. Si l'élément a été supprimé ou la campagne modifiée entre-temps, la
+  même demande est de nouveau enregistrée. Deux créations voulues, au contenu identique, restent possibles.
+- **« Ajouter un post précis »** : un post déjà dans la veille du compte n'est pas ajouté une seconde fois, et l'écran le
+  dit (s'il avait été ignoré, il revient à traiter). La saisie reste quand l'écran se redessine.
+- **Ajout accepté, écran impossible à recharger** : le message dit que l'élément est ajouté, au lieu d'annoncer un texte
+  conservé devant un champ vide.
+
 ### Mise à jour automatique
 - **Un brouillon non enregistré ne fige plus l'écran** : les compteurs et les autres posts continuent de se mettre à
   jour, le texte saisi reste affiché et garde sa version d'origine. Rien n'est redessiné pendant la saisie ni pendant
