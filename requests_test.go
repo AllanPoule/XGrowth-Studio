@@ -183,10 +183,13 @@ func onceCases() []onceCase {
 		})},
 		{route: "/api/rules/synthesize", setup: plain("/api/rules/synthesize", `{"account":"main"}`, func(t *testing.T, e *env) { e.feedbacks(t, false, "l1", "l2", "l3") })},
 		{route: "/api/rules/analyze", setup: plain("/api/rules/analyze", `{"account":"main"}`, func(t *testing.T, e *env) { perfFixture(t, e, "main") })},
+		{route: "/api/campaigns", noAI: true, setup: plain("/api/campaigns", `{"account":"main","name":"Neuve"}`, nil)},
+		{route: "/api/learnings", noAI: true, setup: plain("/api/learnings", `{"account":"main","text":"une leçon"}`, nil)},
+		{route: "/api/watch", noAI: true, setup: plain("/api/watch", `{"account":"main","kind":"user","value":"source"}`, nil)},
 	}
 }
 
-// Les 16 routes : renvoyée après coup, ou pendant le premier traitement, la même
+// Les 19 routes : renvoyée après coup, ou pendant le premier traitement, la même
 // demande rend la même réponse, sans second appel à l'IA ni contenu en plus.
 func TestRepeatedRequestIsHandledOnce(t *testing.T) {
 	src, err := os.ReadFile("server.go")
@@ -245,8 +248,8 @@ func TestRepeatedRequestIsHandledOnce(t *testing.T) {
 			}
 		})
 	}
-	if len(cases) != 16 || len(inCode) != 16 {
-		t.Errorf("%d routes testées, %d dans server.go, 16 attendues", len(cases), len(inCode))
+	if len(cases) != 19 || len(inCode) != 19 {
+		t.Errorf("%d routes testées, %d dans server.go, 19 attendues", len(cases), len(inCode))
 	}
 }
 

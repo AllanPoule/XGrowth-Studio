@@ -97,9 +97,27 @@ func (res response) write(w http.ResponseWriter) {
 
 type requestEntry struct {
 	sum   [sha256.Size]byte
-	done  chan struct{} // fermé à la fin ; res ne change plus ensuite
+	done  chan struct{} // fermé à la fin ; res et holds ne changent plus ensuite
 	ended time.Time     // zéro tant que le traitement est en cours
 	res   response
+	holds func() bool // voir creation ; nil : le résultat vaut tant qu'il est gardé
+}
+
+// creation est le résultat d'une route qui enregistre un élément que
+// l'utilisateur peut ensuite changer ou supprimer : data est la réponse, holds
+// dit si l'élément est encore tel que la demande l'a laissé. Sinon la même
+// demande est traitée de nouveau, au lieu de répondre « réussi » sans rien
+// écrire.
+type creation struct {
+	data  any
+	holds func() bool
+}
+
+func unwrapCreation(out any) (any, func() bool) {
+	if c, ok := out.(creation); ok {
+		return c.data, c.holds
+	}
+	return out, nil
 }
 
 type requestLog struct {
@@ -138,7 +156,11 @@ func (l *requestLog) begin(id string, sum [sha256.Size]byte) (e *requestEntry, f
 		if e.sum != sum {
 			return nil, false, errRequestReused
 		}
-		return e, false, nil
+		// sous le verrou : de deux renvois simultanés, un seul recrée
+		if e.ended.IsZero() || e.holds == nil || e.holds() {
+			return e, false, nil
+		}
+		delete(l.entries, id)
 	}
 	if len(l.entries) >= requestMax {
 		if oldest == "" {
@@ -174,6 +196,8 @@ func (l *requestLog) run(id string, e *requestEntry, r *http.Request, body map[s
 	ctx, cancel := context.WithTimeout(l.ctx, requestTimeout)
 	defer cancel()
 	out, err := h(r.WithContext(ctx), body)
+	// lu seulement après end, qui prend le verrou
+	out, e.holds = unwrapCreation(out)
 	res, keep = encodeResponse(out, err), err == nil
 	return res
 }
@@ -189,6 +213,7 @@ func (l *requestLog) once(gate *authGate, w http.ResponseWriter, r *http.Request
 	}
 	if id == "" {
 		out, err := h(r, body)
+		out, _ = unwrapCreation(out)
 		reply(w, out, err)
 		return
 	}

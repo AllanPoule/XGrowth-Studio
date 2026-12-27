@@ -291,7 +291,7 @@ const PROVIDER_STYLE = {
 // ------------------------------------------------------------------ API
 // Demandes dont une répétition rappellerait l'IA, créerait un doublon ou afficherait une fausse erreur : elles portent un
 // identifiant que le serveur reconnaît (requests.go). Mêmes routes que postOnce dans server.go, plus la validation.
-const ONCE_RE = /^\/api\/(draft|write|reply|reply-draft|triage|news\/draft|reddit\/(draft|add-url)|rules\/(synthesize|analyze)|ideas\/(suggest|[^/]+\/draft)|inbox\/[^/]+\/draft|accounts\/[^/]+\/plan-week|campaigns\/[^/]+\/run|posts\/[^/]+\/(rewrite|validate))$/;
+const ONCE_RE = /^\/api\/(draft|write|reply|reply-draft|triage|news\/draft|reddit\/(draft|add-url)|rules\/(synthesize|analyze)|ideas\/(suggest|[^/]+\/draft)|inbox\/[^/]+\/draft|accounts\/[^/]+\/plan-week|campaigns(\/[^/]+\/run)?|learnings|watch|posts\/[^/]+\/(rewrite|validate))$/;
 // chemin et corps envoyés → identifiant, tant qu'aucune réponse n'a été lue : la même demande repart avec le même
 const unanswered = new Map();
 const requestKey = (path, body) => path + "\n" + JSON.stringify(body);
@@ -478,7 +478,9 @@ async function run(btn, fn, okMsg, opts = {}) {
       const keepFocus = snap && (!btn
         ? (!document.activeElement || document.activeElement === document.body)
         : (document.activeElement === btn || (!btn.isConnected && (!document.activeElement || document.activeElement === document.body))));
-      await refresh(keepFocus ? snap : null, () => opts.loaded?.(r));
+      // unreloaded : l'action est faite et seul le rechargement échoue ; son message remplace celui de la panne, qui
+      // promet un texte conservé alors que le champ est vidé
+      await refresh(keepFocus ? snap : null, () => opts.loaded?.(r)).catch(e => { throw opts.unreloaded && e.message === DOWN_MSG ? new Error(opts.unreloaded(m.msg ?? m)) : e });
     }
     return r;
   } catch (e) { toast(e.message, true); throw e }
@@ -776,8 +778,8 @@ function typingRestore(snap) {
 const FORM_ROWS = "[data-types],.pains";
 // choix qui accompagnent un champ d'ajout : gardés, mais seuls ils ne retiennent pas la mise à jour automatique
 const ADD_CHOICES = "#wacc,#wk,#we,#rp-acc";
-const ADD_FORMS = ["watch", "thread", "hand", "reply", "post"].map(k => `[data-create="${k}"]`).join();
-const FORM_FIELDS = `${FORM_ROWS},[data-acc] [name],[data-prompt],[data-src],[data-primary],[data-srcg],[data-rule],[data-review-days],[data-cf],[data-keep],#model,#effort,#rules,#gap,#tmin,#maxi,#comp,#ban,#la,#lt,#cprompt,#wv,#rd-url,#rp-target,#rp-url,#ref,#manual,#media,${ADD_CHOICES}`;
+const ADD_FORMS = ["watch", "item", "thread", "hand", "reply", "post"].map(k => `[data-create="${k}"]`).join();
+const FORM_FIELDS = `${FORM_ROWS},[data-acc] [name],[data-prompt],[data-src],[data-primary],[data-srcg],[data-rule],[data-review-days],[data-cf],[data-keep],#model,#effort,#rules,#gap,#tmin,#maxi,#comp,#ban,#la,#lt,#cprompt,#wv,#iref,#rd-url,#rp-target,#rp-url,#ref,#manual,#media,${ADD_CHOICES}`;
 const FORM_ATTRS = ["name", "data-prompt", "data-src", "data-primary", "data-srcg", "data-rule", "data-review-days", "data-cf", "data-types"];
 const formShown = new WeakMap(); // champ -> { key, value } tels que l'écran les a dessinés, et sent, la valeur envoyée par create
 const formSent = new Map();      // clé -> { value, state } : valeur enregistrée, et l'état affiché à ce moment-là
@@ -856,7 +858,7 @@ async function create(b, path, body, okMsg, { after, ...opts } = {}) {
       catch (e) { if (e.refused) creations.delete(form); else creations.set(form, "closed"); throw e }
       await after?.(r);
       return r;
-    }, okMsg, opts);
+    }, okMsg, { ...opts, unreloaded: said => `${said}. Le serveur ne répond pas pour recharger l'écran : ne refaites pas la saisie, l'ajout apparaîtra à la prochaine mise à jour.` });
   } finally {
     if (form.isConnected) {
       createLock(form, false);
@@ -1450,7 +1452,7 @@ function vWatch(v) {
       ${field("wv", "Cible à suivre", `<input id="wv" placeholder="@handle à suivre">`, "fx-1")}${field("we", "Fréquence de relevé", `<select id="we" class="w-auto"><option value="30">toutes les 30 min</option><option value="60" selected>toutes les heures</option><option value="240">toutes les 4 h</option><option value="1440">une fois par jour</option></select>`)}
       <button class="btn primary sm" data-act="watch-add">Suivre</button></div>
       ${targets.length ? `<div class="chips mt-12">${targets.map(t => `<span class="chip">${t.kind === "user" ? "@" : "🔎 "}${esc(t.value)} <button data-act="watch-rm" data-id="${esc(t.id)}" class="link-btn rm-x" title="Retirer" aria-label="Retirer ${esc(t.value)}">✕</button></span>`).join("")}</div>` : `<p class="hint">Suivez des comptes inspirants, des concurrents ou une recherche X (ex. <code>agents IA lang:fr -is:retweet</code>).</p>`}
-      <div class="row row-end mt-12">${field("iref", "Ajouter un post précis", `<input id="iref" placeholder="Lien x.com">`, "fx-1")}<button class="btn sm" data-act="item-add">Ajouter</button></div></div>
+      <div class="row row-end mt-12" data-create="item">${field("iref","Ajouter un post précis", `<input id="iref" placeholder="Lien x.com">`, "fx-1")}<button class="btn sm" data-act="item-add">Ajouter</button></div></div>
     <div class="row my-seg">${segGroup("Filtrer la veille", Object.entries(lab).map(([k, l]) => [l, k === f, `data-act="wf" data-f="${k}"`]))}</div>
     ${f === "pending" && items.some(i => i.suggestion) ? `<p class="small muted m-hint">L'IA classe les contenus et signale ceux qui méritent un post. Rien n'est ignoré sans votre clic.</p>` : ""}
     ${items.length ? `<div class="items-grid">${items.slice(0, 120).map(itemCard).join("")}</div>` : empty(I.radar, "Rien ici", f === "pending" ? "Actualisez la veille ou ajoutez des cibles." : "Aucun contenu dans cette catégorie.")}`;
@@ -2170,7 +2172,7 @@ const actions = {
     await create(b, "/api/watch", { account: $("#wacc").value, kind, value: $("#wv").value, every: +$("#we").value }, "Ajouté à la veille");
   },
   async "watch-rm"(b) { await run(null, () => api(`/api/watch/${b.dataset.id}/remove`, {}), "Retiré") },
-  async "item-add"(b) { await run(b, () => api("/api/items", { account: $("#wacc").value, ref: $("#iref").value }), "Ajouté") },
+  async "item-add"(b) { await create(b, "/api/items", { account: $("#wacc").value, ref: $("#iref").value }, r => r.existing ? "Ce post est déjà dans la veille" : "Ajouté") },
   async wf(b) { store.set("wf", b.dataset.f); render() },
   async "item-st"(b) { await run(b, () => api(`/api/items/${b.dataset.id}/status`, { status: b.dataset.st })) },
   async "item-draft"(b) { await run(b, () => api("/api/draft", { account: b.dataset.acc, item: b.dataset.id, n: 2 }), "Brouillons ajoutés à « À valider »", { wait: "Écriture…" }) },

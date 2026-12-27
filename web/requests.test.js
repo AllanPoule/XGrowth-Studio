@@ -174,7 +174,7 @@ test("l'identifiant accompagne exactement les routes que le serveur reconnaît",
   const src = fs.readFileSync("server.go", "utf8"), s = open("compose");
   const list = f => [...src.matchAll(new RegExp(`\\t${f}\\("(/api/[^"]+)"`, "g"))].map(m => m[1].replace("{id}", "x1").replace("{name}", "mon%20compte"));
   const once = [...list("postOnce"), "/api/posts/x1/validate"], others = list("post").filter(u => u !== "/api/posts/x1/validate");
-  assert.equal(once.length, 17);
+  assert.equal(once.length, 20);
   assert.ok(others.length > 30);
   s.server.posts.push(draft({ id: "x1" }));
   for (const u of [...once, ...others]) await s.app.api(u, {});

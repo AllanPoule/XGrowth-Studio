@@ -236,7 +236,9 @@ func main() {
 		signals = append(signals, syscall.SIGHUP)
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), signals...)
-	defer stop()
+	// la détection des IA s'arrête aussi avec le programme, quelle que soit la commande
+	release := detectionsStopWith(ctx)
+	defer func() { stop(); release() }()
 
 	switch cmd {
 	case "init":

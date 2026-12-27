@@ -1361,27 +1361,47 @@ func (s *Studio) ImportBookmarks(ctx context.Context, account string, n int) (Fe
 }
 
 func (s *Studio) AddItem(ctx context.Context, account, ref string) (*Item, error) {
+	it, _, err := s.addItem(ctx, account, ref)
+	return it, err
+}
+
+// addItem n'ajoute un post qu'une fois par compte : déjà là, il est rendu
+// (existing), et revient « à traiter » s'il avait été ignoré.
+func (s *Studio) addItem(ctx context.Context, account, ref string) (it *Item, existing bool, err error) {
 	a, _, err := s.accountAndData(account)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if isLinkedIn(a) {
-		return nil, errXOnly
+		return nil, false, errXOnly
 	}
 	be, err := s.backendFor(a)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	id := parseTweetID(ref)
 	if id == "" {
-		return nil, fmt.Errorf("identifiant de post invalide : %q", ref)
+		return nil, false, fmt.Errorf("identifiant de post invalide : %q", ref)
 	}
 	t, err := be.Tweet(ctx, id)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	it := itemFromTweet(a.Name, "manual", *t, s.now())
-	return it, s.store.Update(func(d *Data) error { d.Items = append(d.Items, it); return nil })
+	it = itemFromTweet(a.Name, "manual", *t, s.now())
+	err = s.store.Update(func(d *Data) error {
+		for _, old := range d.Items {
+			if old.Account == it.Account && old.TweetID == id { // id : jamais vide
+				if old.Status == ItemIgnored {
+					old.Status = ItemPending
+				}
+				it, existing = old, true
+				return nil
+			}
+		}
+		d.Items = append(d.Items, it)
+		return nil
+	})
+	return it, existing, err
 }
 
 func (s *Studio) SetItemStatus(id, status string) (*Item, error) {

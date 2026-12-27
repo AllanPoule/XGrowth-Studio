@@ -28,6 +28,10 @@ function open(route, local = {}) {
     made.push(url);
     const id = "n" + made.length, post = o => { const p = { id, account: b.account, text: "écrit par l'IA", status: "draft", version: 1, createdAt: at, ...o }; server.posts.push(p); return p };
     if (url === "/api/watch") server.accounts.find(a => a.name === b.account).watch.push({ id, kind: b.kind, value: b.value });
+    if (url === "/api/items") {
+      server.items.push({ id, account: b.account, source: "manual", url: b.ref, text: "post ajouté", status: "pending", fetchedAt: at });
+      return { existing: !!hooks.existing };
+    }
     if (url === "/api/reddit/add-url") return hooks.draftError ? { draftError: hooks.draftError } : { existing: !!hooks.existing, post: post({ kind: "reddit_reply", reddit: { sub: "exemple" } }) };
     if (url === "/api/reply-draft") return post({ kind: b.comment ? "comment" : "reply" });
     if (url === "/api/reply") return post({ kind: b.quote ? "quote" : "reply" });
@@ -84,7 +88,9 @@ const IMAGE = { name: "photo.png", size: 10 };
 const FORMS = [
   { name: "Veille, cible à suivre", route: "watch", url: "/api/watch", button: '[data-act="watch-add"]', main: "#wv", tab: '[data-act="wf"][data-f="all"]', act: '[data-act="item-st"]',
     values: { "#wk": "search", "#wv": "agents IA", "#we": "240", "#wacc": "bob" }, blank: { "#wk": "user", "#wv": "", "#we": "60", "#wacc": "alice" }, body: { account: "bob", kind: "search", value: "agents IA", every: 240 }, done: "Ajouté à la veille" },
-  { name: "Reddit, lien du fil", route: "reddit", url: "/api/reddit/add-url", button: '[data-act="reddit-add-url"]', main: "#rd-url", tab: '[data-act="reddit-tab"][data-f="done"]', act: '[data-act="src-save"]',
+  { name: "Veille, post précis", route: "watch", url: "/api/items", button: '[data-act="item-add"]', main: "#iref", tab: '[data-act="wf"][data-f="all"]', act: '[data-act="item-st"]',
+    values: { "#iref": "https://x.com/a/status/2" }, blank: { "#iref": "" }, body: { account: "alice", ref: "https://x.com/a/status/2" }, done: "Ajouté" },
+  { name: "Reddit, lien du fil", route: "reddit",url: "/api/reddit/add-url", button: '[data-act="reddit-add-url"]', main: "#rd-url", tab: '[data-act="reddit-tab"][data-f="done"]', act: '[data-act="src-save"]',
     values: { "#rd-url": FIL }, blank: { "#rd-url": "" }, wait: "Lecture et écriture…", body: { account: "alice", url: FIL, draft: true }, done: "Fil ajouté et brouillon prêt" },
   { name: "Réponses, texte et lien du post", route: "replies", url: "/api/reply-draft", button: '[data-act="li-reply-draft"]', main: "#rp-target", tab: '#rf [data-f="done"]', act: null,
     values: { "#rp-mode": "comment", "#rp-target": "un post", "#rp-url": LI_URL }, blank: { "#rp-target": "", "#rp-url": "" }, wait: "Écriture…", body: { account: "li", target: "un post", url: LI_URL, comment: true }, done: "Brouillon ajouté : copiez-le puis postez-le vous-même" },
@@ -279,6 +285,64 @@ for (const c of FORMS) {
     assert.equal(works(app), 1);
   });
 }
+
+// ---- ajout accepté, rechargement en échec (KIN-1759) : l'écran dit que l'élément est ajouté
+for (const c of FORMS) test(`${c.name}, ajout accepté puis rechargement en échec : le message qui reste dit que c'est ajouté`, async () => {
+  const app = open(c.route);
+  app.fill(c.values);
+  app.hooks.state = () => true;
+  await app.click(c.button);
+  assert.equal(app.errors().length, 1);
+  assert.ok(app.errors()[0].startsWith(c.done + ". Le serveur ne répond pas pour recharger l'écran : ne refaites pas la saisie"), app.errors()[0]);
+  assert.doesNotMatch(app.errors()[0], /Votre texte est conservé/);
+});
+
+test("Veille, post déjà là : l'écran le dit", async () => {
+  const app = open("watch");
+  app.hooks.existing = true;
+  app.fill({ "#iref": "https://x.com/a/status/2" });
+  await app.click('[data-act="item-add"]');
+  assert.deepEqual(app.ok(), ["Ce post est déjà dans la veille"]);
+});
+
+test("Veille, post précis : il part sur le compte choisi dans la liste au moment du clic", async () => {
+  const app = open("watch");
+  app.fill({ "#iref": "https://x.com/a/status/2" });
+  await app.click('[data-act="wf"][data-f="all"]');
+  app.fill({ "#wacc": "bob" });
+  await app.click('[data-act="item-add"]');
+  assert.equal(app.sent.at(-1).body.account, "bob");
+});
+
+// ---- les trois gardes de #178 sans test
+test("Ajout accepté pendant une saisie d'accent : le formulaire ne se vide qu'à sa fin", async () => {
+  const app = open("watch"), gate = deferred();
+  app.fill({ "#wv": "cible" });
+  app.hooks.state = async () => { await gate.promise; return true }; // rechargement en échec : reste le rendu de create
+  const done = app.click('[data-act="watch-add"]');
+  await settle();
+  const field = app.$("#iref"), view = app.$("#view");
+  field.focus();
+  app.d.dispatch(field, "compositionstart");
+  gate.resolve(); await settle();
+  assert.ok(app.$("#view") === view, "rien n'est redessiné pendant la composition");
+  app.d.dispatch(field, "compositionend");
+  await done; await settle();
+  assert.ok(app.$("#view") !== view);
+  assert.equal(app.get("#wv"), "");
+});
+
+for (const [name, button, values, url] of [
+  ["texte du post", '[data-act="manual"]', { "#manual": "mon post", "#media": IMAGE }, "/api/write"], // #media : le faux DOM n'a pas de liste vide
+  ["réponse", '[data-act="mk-reply"]', { "#ref": "https://x.com/a/status/1" }, "/api/reply"],
+  ["citation", '[data-act="mk-quote"]', { "#ref": "https://x.com/a/status/1" }, "/api/reply"],
+]) test(`Créer, ${name} : part sur le compte affiché au moment du clic`, async () => {
+  const app = open("compose", { acc: "alice" });
+  app.fill(values);
+  app.context("bob"); // changé après la saisie, sans nouvelle frappe
+  await app.click(button);
+  assert.equal(app.sent.find(x => x.url === url).body.account, "bob");
+});
 
 // ---- comptes et choix
 test("Veille et Réponses : le compte choisi dans l'ajout reste après un filtre, et suit un changement du compte affiché", async () => {

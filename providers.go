@@ -73,6 +73,55 @@ var (
 	detectAt    time.Time
 )
 
+var detectTimeout = 10 * time.Second // par CLI ; remplacé par les tests
+
+// Détections et arrêt : DetectProviders est appelé de partout, sans contexte.
+// Chaque studio en marche inscrit le sien ici, et son arrêt annule la détection
+// en cours.
+var (
+	detectStopMu sync.Mutex
+	detectStops  = map[*detectStop]bool{}
+)
+
+type detectStop struct{ ctx context.Context }
+
+// detectionsStopWith lie les détections à ctx. La fonction rendue s'appelle
+// après son annulation : elle attend la fin de la détection en cours, puis
+// oublie ctx.
+func detectionsStopWith(ctx context.Context) func() {
+	s := &detectStop{ctx}
+	detectStopMu.Lock()
+	detectStops[s] = true
+	detectStopMu.Unlock()
+	return func() {
+		detectMu.Lock() // tenu pendant toute une détection
+		defer detectMu.Unlock()
+		detectStopMu.Lock()
+		delete(detectStops, s)
+		detectStopMu.Unlock()
+	}
+}
+
+// detectContext est annulé par l'arrêt de l'un des studios inscrits.
+func detectContext() (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithCancel(context.Background())
+	detectStopMu.Lock()
+	defer detectStopMu.Unlock()
+	var unlink []func() bool
+	for s := range detectStops {
+		if s.ctx.Err() != nil {
+			cancel() // à l'arrêt : rien n'est lancé
+		}
+		unlink = append(unlink, context.AfterFunc(s.ctx, cancel))
+	}
+	return ctx, func() {
+		for _, f := range unlink {
+			f()
+		}
+		cancel()
+	}
+}
+
 // DetectProviders indique quelles IA sont utilisables sur cette machine.
 func DetectProviders(force bool) []ProviderInfo {
 	detectMu.Lock()
@@ -81,6 +130,8 @@ func DetectProviders(force bool) []ProviderInfo {
 		return detectCache
 	}
 	out := make([]ProviderInfo, len(providerCatalog))
+	stopped, release := detectContext()
+	defer release()
 	var wg sync.WaitGroup
 	for i, p := range providerCatalog {
 		out[i] = p
@@ -97,19 +148,24 @@ func DetectProviders(force bool) []ProviderInfo {
 				return
 			}
 			p.Path, p.Available = path, true
-			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			ctx, cancel := context.WithTimeout(stopped, detectTimeout)
 			defer cancel()
 			cmd := exec.CommandContext(ctx, path, "--version")
-			// un sous-processus qui garde la sortie ouverte ferait attendre sans
-			// fin, verrou tenu ; la version déjà écrite reste bonne
-			cmd.WaitDelay = time.Second
-			if b, err := cmd.Output(); err == nil || errors.Is(err, exec.ErrWaitDelay) {
-				p.Version = strings.TrimSpace(strings.SplitN(string(b), "\n", 2)[0])
+			var b bytes.Buffer
+			cmd.Stdout = &b
+			// runGroup : le groupe entier s'arrête avec la CLI, et un sous-processus
+			// qui garde la sortie ouverte ne fait pas attendre sans fin, verrou tenu
+			_ = runGroup(cmd)
+			// CLI sortie sans erreur : la version écrite est bonne
+			if cmd.ProcessState != nil && cmd.ProcessState.Success() {
+				p.Version = strings.TrimSpace(strings.SplitN(b.String(), "\n", 2)[0])
 			}
 		}(i)
 	}
 	wg.Wait()
-	detectCache, detectAt = out, time.Now()
+	if stopped.Err() == nil { // détection coupée : versions manquantes, à ne pas garder
+		detectCache, detectAt = out, time.Now()
+	}
 	return out
 }
 
@@ -240,7 +296,8 @@ func (c *claudeCodeAI) JSON(ctx context.Context, system, user string, schema map
 		APIErrorStatus   json.RawMessage `json:"api_error_status"` // facultatif
 	}
 	jerr := json.Unmarshal(bytes.TrimSpace(stdout), &res)
-	if stopped && (jerr != nil || !res.IsError && res.Result == "" && len(res.StructuredOutput) == 0) {
+	structured := len(res.StructuredOutput) > 0 && string(res.StructuredOutput) != "null"
+	if stopped && (jerr != nil || !res.IsError && res.Result == "" && !structured) {
 		return own
 	}
 	if jerr != nil {
@@ -258,7 +315,7 @@ func (c *claudeCodeAI) JSON(ctx context.Context, system, user string, schema map
 	if err != nil && !stopped {
 		return aiFailure{fmt.Errorf("Claude Code : %v %s", err, lastLines(stderr, 3)), aiAdvice(status, "", "")}
 	}
-	if len(res.StructuredOutput) > 0 && string(res.StructuredOutput) != "null" {
+	if structured {
 		return decodeInto(res.StructuredOutput, out, "Claude Code")
 	}
 	return decodeInto([]byte(extractJSON(res.Result)), out, "Claude Code")
