@@ -240,13 +240,24 @@ function aiKept(p) {
 }
 // Action après laquelle le serveur garde un autre texte, écrit par l'IA ou restauré. Une frappe faite avant ou pendant
 // reste dans le champ : le message le dit, aussi quand elle arrive après la réponse, pendant le rechargement.
-async function aiWrite(b, ask, done, opts) {
+// seen : le serveur peut rendre le résultat d'une demande déjà traitée. « done » attend alors le texte rechargé, et seen dit
+// si c'est bien celui de la réponse. Rechargement en échec : rien n'est annoncé.
+async function aiWrite(b, ask, done, { seen, ...opts } = {}) {
   const id = b.dataset.id, typed = r => id in edits && edits[id] !== r.text;
-  let told = false;
+  let told = false, msg = null, current = true;
+  const say = p => { told = typed(p); return msg = told ? `${done}. ${keptMsg(id)}` : done };
+  if (seen) opts.loaded = p => {
+    const post = S.posts.find(x => x.id === id);
+    current = post?.version === p.version;
+    seen(current);
+    if (current) return toast(msg);
+    toast("Cette réécriture n'est plus le texte actuel : le brouillon a changé depuis." + (typed(p) ? " Votre frappe est gardée à l'écran." : "")
+      + (post && isDraft(post) ? " Votre consigne reste dans son champ : cliquez de nouveau sur « Réécrire » pour l'appliquer au texte actuel." : ""), true);
+  };
   const r = await run(b, async () => { const p = await ask(id); aiReady.set(id, { version: p.version, restored: b.dataset.act === "restore" }); return p },
-    p => (told = typed(p)) ? `${done}. ${keptMsg(id)}` : done, opts);
+    p => { say(p); return seen ? null : msg }, opts);
   if (!typed(r)) aiReady.delete(id);
-  else if (!told) toast(keptMsg(id));
+  else if (!told && current) toast(keptMsg(id));
 }
 let busy = false;
 let dirty = false;      // formulaire modifié et pas encore enregistré : pas de rafraîchissement automatique
@@ -310,8 +321,9 @@ async function api(path, body, extra, unreadable = {}) {
   }
   // réponse lue, réussite ou erreur : le clic suivant est une nouvelle demande
   if (id && unanswered.get(key) === id) unanswered.delete(key);
+  // refused : le studio a répondu non. Toute autre erreur laisse un doute, l'action a pu réussir.
   if (r.status === 401 && !path.startsWith("/api/auth/")) { boot(); throw new Error("session expirée") }
-  if (!e.ok) { const err = new Error(e.error?.message || "erreur"); err.data = e.data; throw err }
+  if (!e.ok) throw Object.assign(new Error(e.error?.message || "erreur"), { data: e.data, refused: e.ok === false });
   if (path === "/api/state" && e.data) {
     // toujours des listes, même vides : l'interface les parcourt sans test
     for (const k of ["accounts", "posts", "items", "learnings", "rules", "log", "calendar"]) if (!Array.isArray(e.data[k])) e.data[k] = [];
@@ -444,6 +456,8 @@ async function run(btn, fn, okMsg, opts = {}) {
   if (btn && btn.getAttribute("aria-disabled") === "true") return;
   const snap = focusSnap();
   typedIn = null;
+  // champs que cette action enregistre, avec leur valeur au clic
+  const form = [...opts.form || []].filter(el => formShown.has(el)).map(el => [formShown.get(el).key, formValue(el)]);
   let label;
   if (btn) {
     label = btn.innerHTML;
@@ -455,6 +469,7 @@ async function run(btn, fn, okMsg, opts = {}) {
   busy = true;
   try {
     const r = await fn();
+    for (const [key, value] of form) formSent.set(key, { value, state: S });
     // un bilan { err: true, msg } s'affiche en erreur (icône et annonce), sans coche verte
     const m = typeof okMsg === "function" ? okMsg(r) : okMsg;
     if (m) toast(m.msg ?? m, !!m.err);
@@ -462,7 +477,7 @@ async function run(btn, fn, okMsg, opts = {}) {
       const keepFocus = snap && (!btn
         ? (!document.activeElement || document.activeElement === document.body)
         : (document.activeElement === btn || (!btn.isConnected && (!document.activeElement || document.activeElement === document.body))));
-      await refresh(keepFocus ? snap : null);
+      await refresh(keepFocus ? snap : null, () => opts.loaded?.(r));
     }
     return r;
   } catch (e) { toast(e.message, true); throw e }
@@ -476,7 +491,8 @@ async function run(btn, fn, okMsg, opts = {}) {
   }
 }
 
-async function refresh(snap) { S = await freshState(); syncNote(""); render(snap) }
+// loaded : appelée avec le nouvel état dans S, juste avant qu'il soit affiché
+async function refresh(snap, loaded) { S = await freshState(); syncNote(""); loaded?.(); render(snap) }
 
 // Composition en cours (accent, clavier mobile) : redessiner le champ la couperait. Le rendu attend sa fin.
 let composing = null;
@@ -723,7 +739,7 @@ function focusRestore(snap, routeChanged) {
 }
 // Saisie en cours gardée à travers un rendu : même champ, curseur et sélection au même endroit, champ à la même hauteur.
 // Seuls les champs reconnus sans ambiguïté sont suivis : un identifiant stable (« fld-… » change à chaque rendu), ou
-// l'attribut qui nomme leur post, leur règle ou leur réglage.
+// l'attribut qui nomme leur post, leur règle ou leur réglage. Un champ de formulaire est suivi par sa clé (formKey).
 const TYPING_ATTRS = ["data-edit", "data-fb", "data-rurl", "data-alt", "data-rule", "data-review-days", "data-setting", "data-srcg"];
 let typedIn = null; // dernier champ modifié depuis le début de l'action en cours : sa saisie n'est pas encore envoyée
 document.addEventListener("input", e => { typedIn = e.target });
@@ -732,14 +748,16 @@ function typingSnap() {
   if (!el || !root?.contains(el) || !el.matches("textarea,input:not([type=checkbox],[type=radio],[type=file])")) return null;
   const attr = TYPING_ATTRS.find(a => el.hasAttribute(a));
   const sel = attr ? `[${attr}="${CSS.escape(el.getAttribute(attr))}"]` : el.id && !el.id.startsWith("fld-") ? "#" + CSS.escape(el.id) : "";
-  if (!sel) return null;
-  // le texte d'un brouillon vient de `edits`, jamais d'ici
-  return { sel, idx: $$(sel, root).indexOf(el), value: typedIn === el && attr !== "data-edit" ? el.value : undefined,
+  const form = formShown.get(el)?.key;
+  if (!sel && !form && !el.closest(FORM_ROWS)) return null;
+  // le texte d'un brouillon vient de `edits`, celui d'un formulaire de formSnap, jamais d'ici
+  return { el, form, sel, idx: sel ? $$(sel, root).indexOf(el) : -1, value: typedIn === el && attr !== "data-edit" && !form ? el.value : undefined,
     range: [el.selectionStart, el.selectionEnd, el.selectionDirection], top: el.getBoundingClientRect().top };
 }
 // Rend false si le champ n'est plus à l'écran (disparu, ou dans un panneau refermé) : sa saisie n'est alors pas reposée.
 function typingRestore(snap) {
-  const el = snap && $$(snap.sel, $("#root"))[snap.idx];
+  // une ligne de formulaire gardée est le même élément ; un autre champ se retrouve par sa clé ou son sélecteur
+  const el = snap && (snap.el.isConnected ? snap.el : snap.form ? $$(FORM_FIELDS, $("#root")).find(x => formShown.get(x).key === snap.form) : snap.sel ? $$(snap.sel, $("#root"))[snap.idx] : null);
   if (!el) return false;
   el.focus({ preventScroll: true });
   if (document.activeElement !== el) return false;
@@ -750,6 +768,98 @@ function typingRestore(snap) {
   const moved = el.getBoundingClientRect().top - snap.top;
   if (moved) window.scrollBy({ top: moved, behavior: "instant" });
   return true;
+}
+// Formulaires à plusieurs champs (Réglages, campagnes, boîte de réception) : un rendu causé par une autre action repose ce
+// qui est modifié et pas enregistré. Une liste de lignes (types de posts, douleurs) compte pour un seul champ. Tout reste
+// en mémoire, et quitter l'écran l'oublie. Un mot de passe n'est jamais gardé.
+const FORM_ROWS = "[data-types],.pains";
+const FORM_FIELDS = `${FORM_ROWS},[data-acc] [name],[data-prompt],[data-src],[data-primary],[data-srcg],[data-rule],[data-review-days],[data-cf],[data-keep],#model,#effort,#rules,#gap,#tmin,#maxi,#comp,#ban,#la,#lt,#cprompt`;
+const FORM_ATTRS = ["name", "data-prompt", "data-src", "data-primary", "data-srcg", "data-rule", "data-review-days", "data-cf", "data-types"];
+const formShown = new WeakMap(); // champ -> { key, value } tels que l'écran les a dessinés
+const formSent = new Map();      // clé -> { value, state } : valeur enregistrée, et l'état affiché à ce moment-là
+let picked = "";                 // fournisseur d'IA choisi, pas encore enregistré
+function formKey(el) {
+  const at = a => el.closest(`[${a}]`)?.getAttribute(a) ?? null, id = el.id.startsWith("fld-") ? "" : el.id;
+  // un modèle ne vaut que pour son fournisseur
+  return JSON.stringify([at("data-acc"), at("data-camp"), id, el.matches(".pains"), id === "model" || id === "effort" ? S.ai?.provider : "", ...FORM_ATTRS.map(a => el.getAttribute(a))]);
+}
+function formValue(el) {
+  if (el.matches(FORM_ROWS)) return JSON.stringify([...el.children].map(row => $$("input,select,textarea", row).map(formValue)));
+  return el.type === "checkbox" ? el.checked : el.value;
+}
+function formDrawn(root) { for (const el of $$(FORM_FIELDS, root)) formShown.set(el, { key: formKey(el), value: formValue(el) }) }
+function formSnap() {
+  const kept = new Map();
+  for (const el of $$(FORM_FIELDS, $("#root"))) {
+    const was = formShown.get(el);
+    if (!was || el.type === "password" || creations.has(el.closest("[data-create]"))) continue;
+    const value = formValue(el), sent = formSent.get(was.key);
+    // enregistré, et un état plus récent est là : c'est lui qu'on affiche, sauf frappe faite depuis le clic
+    if (value !== was.value && !(sent && sent.state !== S && sent.value === value)) kept.set(was.key, { el, value, fresh: !!el.closest('[data-camp=""]') });
+  }
+  for (const [key, sent] of formSent) if (sent.state !== S) formSent.delete(key);
+  return kept;
+}
+function formRestore(kept) {
+  if ([...kept.values()].some(k => k.fresh) && $("#camp-new")) newCampaign($('[data-act="camp-new"]'));
+  for (const el of $$(FORM_FIELDS, $("#root"))) {
+    const was = formShown.get(el), k = kept.get(was.key);
+    if (!k || k.value === was.value) continue;
+    if (el.matches(FORM_ROWS)) {
+      el.innerHTML = "";
+      el.append(...k.el.children);
+      if (el.matches("[data-types]")) syncTypesEmpty(el);
+    } else if (el.type === "checkbox") el.checked = k.value;
+    else {
+      el.value = k.value;
+      if (el.value !== k.value) { el.value = was.value; continue } // choix disparu de la liste
+      if (el.matches("[data-timing-mode]")) el.onchange();
+    }
+    dirty = true;
+    // le panneau qui le contient se rouvre : une saisie gardée se voit
+    const body = el.closest(".acc-body.hidden");
+    if (body) toggleDisclosure($('[data-act="acc-toggle"]', body.closest(".card")));
+    for (let d = el.closest("details"); d; d = d.parentElement.closest("details")) d.open = true;
+  }
+}
+// Formulaires qui créent un élément ([data-create]) : un second envoi ferait un doublon. Pendant l'envoi, un rendu remet
+// le même formulaire, verrouillé, avec son bouton en attente. Refus lu : il redevient une saisie non enregistrée.
+// Création acceptée ou réponse perdue : plus aucun rendu ne le repose.
+const creations = new WeakMap(); // formulaire -> "sending" ou "closed" ; absent : rien n'est parti
+async function create(b, path, body, okMsg) {
+  const form = b.closest("[data-create]");
+  try {
+    await run(b, async () => {
+      creations.set(form, "sending");
+      createLock(form, true);
+      try { const r = await api(path, body); creations.set(form, "closed"); return r }
+      catch (e) { if (e.refused) creations.delete(form); else creations.set(form, "closed"); throw e }
+    }, okMsg);
+  } finally { if (form.isConnected) createLock(form, false) }
+}
+// Un champ désactivé perdrait le focus. Une liste n'a pas de lecture seule : ses autres choix sont désactivés. Une case
+// verrouillée refuse le clic (écouteur de clic). L'attente du bouton d'envoi est affichée puis retirée par run.
+function createLock(form, on) {
+  const off = el => on ? el.setAttribute("aria-disabled", "true") : el.removeAttribute("aria-disabled");
+  for (const el of $$("input,textarea,select", form)) {
+    if (el.matches("select")) { off(el); for (const o of $$("option", el)) o.disabled = on && o.value !== el.value }
+    else if (el.type === "checkbox") off(el);
+    else el.readOnly = on;
+  }
+  $$("[data-act]", form).forEach(off);
+  if (form.matches("[data-camp]")) off($('[data-act="camp-new"]')); // refermer le panneau perdrait la saisie en cas de refus
+}
+const createSnap = () => $$("[data-create]", $("#root")).filter(form => creations.get(form) === "sending");
+function createRestore(forms) {
+  for (const form of forms) {
+    if (form.matches("[data-camp]") && $("#camp-new")) newCampaign($('[data-act="camp-new"]'));
+    const slot = $(`[data-create="${form.dataset.create}"]`);
+    if (!slot) continue; // écran quitté
+    slot.insertAdjacentElement("afterend", form);
+    slot.remove();
+    createLock(form, true);
+    dirty = true;
+  }
 }
 // Supprime une ligne éditable et replace le focus sur la ligne suivante, précédente, ou le bouton d'ajout (WCAG 2.4.3).
 function removeRowFocus(row, targetSel, fallback) {
@@ -768,6 +878,9 @@ function render(fallbackSnap) {
   lastRoute = r0;
   const scrolls = scrollSnap();
   restoreEdits();
+  if (routeChanged) picked = "";
+  else if (picked && S.ai?.provider !== picked) S.ai = { provider: picked, model: "" };
+  const sending = createSnap(), forms = formSnap(); // écran quitté : ses champs n'existent plus, rien n'est reposé
   dirty = false;
   const r = route(), c = counts();
   document.title = pageTitle(r);
@@ -807,6 +920,9 @@ function render(fallbackSnap) {
   const views = { home: vHome, queue: vQueue, compose: vCompose, calendar: vCalendar, watch: vWatch, published: vPublished, settings: vSettings, comments: vComments, inbox: vInbox, replies: vReplies, reddit: vReddit, control: vControl };
   (views[r] || vHome)($("#view"));
   $("#view").insertAdjacentHTML("afterbegin", liBanner());
+  formDrawn($("#view"));
+  formRestore(forms);
+  createRestore(sending);
   restoreFieldErrors();
   syncScrollers();
   scrollRestore(scrolls);
@@ -1675,7 +1791,7 @@ function vSettings(v) {
       <div class="row mt-14"><span class="spacer"></span><button class="btn primary" data-act="guards-save">Enregistrer</button></div></div>
     <h2>Vos retours et règles apprises</h2>
     <div class="card"><p class="small muted mt-0">Relus par l'IA avant chaque rédaction. Vos corrections à la main, demandes de réécriture et motifs de rejet arrivent ici d'eux-mêmes ; vous pouvez aussi noter une leçon.</p>
-      <div class="row row-end">${field("la", "Compte concerné", `<select id="la" class="w-auto"><option value="">Tous les comptes</option>${S.accounts.map(a => `<option value="${esc(a.name)}">@${esc(a.handle || a.name)}</option>`).join("")}</select>`)}${field("lt", "Nouvelle leçon", `<input id="lt" placeholder="Ex. : jamais de question rhétorique en accroche">`, "fx-1")}<button class="btn" data-act="learn">Ajouter</button></div>
+      <div class="row row-end" data-create="lesson">${field("la", "Compte concerné", `<select id="la" class="w-auto"><option value="">Tous les comptes</option>${S.accounts.map(a => `<option value="${esc(a.name)}">@${esc(a.handle || a.name)}</option>`).join("")}</select>`)}${field("lt", "Nouvelle leçon", `<input id="lt" placeholder="Ex. : jamais de question rhétorique en accroche">`, "fx-1")}<button class="btn" data-act="learn">Ajouter</button></div>
       ${feedbackList()}
       ${rulesBlock()}</div>
     <h2>Journal</h2>
@@ -1881,6 +1997,7 @@ const actions = {
     if (!fb) return setFieldError(el, "Écrivez d'abord ce qu'il faut changer");
     // version connue du post : un texte modifié depuis donne une autre demande, même avec la même consigne
     const path = `/api/posts/${id}/rewrite`, version = () => S.posts.find(x => x.id === id)?.version || 0;
+    let key;
     const ask = async () => {
       const before = version();
       await pushEdit(id);
@@ -1888,11 +2005,18 @@ const actions = {
       // envoyée. Elle repart telle quelle. Une autre écriture depuis, ou une retouche enregistrée par ce clic : nouvelle demande.
       const now = version(), last = { feedback: fb, version: now - 1 };
       const again = now === before && unanswered.has(requestKey(path, last));
-      const r = await api(path, again ? last : { feedback: fb, version: now });
-      if (notes.get("fb-" + id) === typed) notes.delete("fb-" + id);
+      const body = again ? last : { feedback: fb, version: now };
+      key = requestKey(path, body);
+      const request = unanswered.get(key) || newRequestId();
+      unanswered.set(key, request);
+      const r = await api(path, body);
+      // réponse lue, texte pas encore affiché : si le rechargement échoue, le clic suivant rend ce résultat sans rappeler l'IA
+      unanswered.set(key, request);
       return r;
     };
-    await aiWrite(b, ask, "Réécrit", { wait: "Réécriture…" });
+    // la consigne ne part que si la réécriture est à l'écran
+    const seen = current => { unanswered.delete(key); if (current && notes.get("fb-" + id) === typed) notes.delete("fb-" + id) };
+    await aiWrite(b, ask, "Réécrit", { wait: "Réécriture…", seen });
   },
   async "li-reply-draft"(b) {
     const el = $("#rp-target"), target = el.value.trim(), url = $("#rp-url").value.trim();
@@ -1973,7 +2097,7 @@ const actions = {
   async "inbox-draft"(b) { await run(b, () => api(`/api/inbox/${b.dataset.id}/draft`, {}), "Brouillon prêt : il attend votre validation dans « À valider »", { wait: " Rédaction" }) },
   async "inbox-settings"(b) {
     const n = b.dataset.name, g = id => document.getElementById(id + "-" + n);
-    await run(b, () => api(`/api/accounts/${encodeURIComponent(n)}/inbox`, { enabled: g("ib-on").checked, everyMinutes: +g("ib-every").value, dailyCap: +g("ib-cap").value, windowDays: +g("ib-win").value }), "Réglages enregistrés");
+    await run(b, () => api(`/api/accounts/${encodeURIComponent(n)}/inbox`, { enabled: g("ib-on").checked, everyMinutes: +g("ib-every").value, dailyCap: +g("ib-cap").value, windowDays: +g("ib-win").value }), "Réglages enregistrés", { form: ["ib-on", "ib-every", "ib-cap", "ib-win"].map(g) });
   },
   async pause(b) {
     const on = b.dataset.paused === "1";
@@ -2027,16 +2151,23 @@ const actions = {
   async "item-reply"(b) { await run(b, () => api("/api/reply", { account: b.dataset.acc, ref: b.dataset.tid }), "Réponse ajoutée à « À valider »", { wait: "Écriture…" }) },
   async "item-quote"(b) { await run(b, () => api("/api/reply", { account: b.dataset.acc, ref: b.dataset.tid, quote: true }), "Citation ajoutée à « À valider »", { wait: "Écriture…" }) },
   async metrics(b) { await run(b, () => api("/api/metrics", {}), r => `${r.updated} post(s) mis à jour${r.notFound ? ` · ${r.notFound} introuvable(s) sur X` : ""}`) },
-  async pick(b) { S.ai = { provider: b.dataset.p, model: "" }; render() },
+  async pick(b) { picked = b.dataset.p; S.ai = { provider: picked, model: "" }; render() },
   async "ai-refresh"(b) { P = await run(b, () => api("/api/providers?refresh=1"), "Détection terminée", { noReload: true }); await composed(); render() },
   async "ai-test"(b) {
     const r = await run(b, () => api("/api/ai/test", { provider: S.ai.provider, model: $("#model").value }), null, { wait: "Test…", noReload: true });
     $("#ai-out").innerHTML = aiTestResult(r);
     announceTest(r);
   },
-  async "ai-save"(b) { await run(b, () => api("/api/ai/select", { provider: S.ai.provider, model: $("#model").value, effort: $("#effort")?.value || "" }), `IA : ${providerName(S.ai.provider)}`) },
+  async "ai-save"(b) {
+    const provider = S.ai.provider;
+    await run(b, async () => {
+      const r = await api("/api/ai/select", { provider, model: $("#model").value, effort: $("#effort")?.value || "" });
+      if (picked === provider) picked = "";
+      return r;
+    }, `IA : ${providerName(provider)}`, { form: $$("#model,#effort") });
+  },
   async "acc-toggle"(b) { toggleDisclosure(b) },
-  async "acc-save"(b) { const card = b.closest(".card"); await run(b, () => api("/api/accounts", readAccountForm(card, acct(b.dataset.name))), "Compte enregistré") },
+  async "acc-save"(b) { const card = b.closest(".card"); await run(b, () => api("/api/accounts", readAccountForm(card, acct(b.dataset.name))), "Compte enregistré", { form: $$("[name],[data-prompt],[data-types]", card) }) },
   async "acc-del"(b) { if (confirm("Supprimer ce compte du studio ? Ses posts restent dans l'historique.")) await run(b, () => api(`/api/accounts/${encodeURIComponent(b.dataset.name)}/remove`, {}), "Compte supprimé") },
   async "acc-check"(b) {
     const r = await run(b, () => api(`/api/accounts/${encodeURIComponent(b.dataset.name)}/check`, {}), null, { wait: "Vérification…", noReload: true });
@@ -2045,7 +2176,7 @@ const actions = {
   async "wizard-account"() { wizard.start(2, true) },
   async "guards-save"(b) {
     const L = id => $(id).value.split(",").map(x => x.trim()).filter(Boolean);
-    await run(b, () => api("/api/settings", { minGapMinutes: +$("#gap").value, triageMinScore: +$("#tmin").value, maxItemsPerRun: +$("#maxi").value, competitors: L("#comp"), bannedPhrases: L("#ban") }), "Garde-fous enregistrés");
+    await run(b, () => api("/api/settings", { minGapMinutes: +$("#gap").value, triageMinScore: +$("#tmin").value, maxItemsPerRun: +$("#maxi").value, competitors: L("#comp"), bannedPhrases: L("#ban") }), "Garde-fous enregistrés", { form: $$("#gap,#tmin,#maxi,#comp,#ban") });
   },
   async "voice-template"(b) {
     const ta = b.closest(".card").querySelector("[name=voice]");
@@ -2060,7 +2191,7 @@ const actions = {
   async "idea-draft"(b) { await run(b, () => api(`/api/ideas/${b.dataset.id}/draft`, {}), "Post rédigé : il attend dans « À valider »", { wait: "Écriture…" }) },
   async "tune-save"(b) {
     const box = $("#tune-common");
-    await run(b, () => api("/api/settings", { rules: $("#rules").value.split("\n").map(x => x.trim()).filter(Boolean), prompts: readPrompts(box), postTypes: readTypes(box) }), "Réglages de l'IA enregistrés");
+    await run(b, () => api("/api/settings", { rules: $("#rules").value.split("\n").map(x => x.trim()).filter(Boolean), prompts: readPrompts(box), postTypes: readTypes(box) }), "Réglages de l'IA enregistrés", { form: $$(FORM_FIELDS, box) });
   },
   async "pt-add"(b) { dirty = true; const box = b.parentElement.parentElement.querySelector("[data-types]"); box.insertAdjacentHTML("beforeend", typeRow({ share: 25 })); syncTypesEmpty(box); $(".ptype:last-child [data-f=label]", box).focus() },
   async "pt-defaults"(b) { dirty = true;
@@ -2078,10 +2209,10 @@ const actions = {
   async "perf-analyze"(b) { await run(b, () => api("/api/rules/analyze", {}), perfMsg, { wait: "Analyse…" }) },
   async "rule-accept"(b) { await run(b, () => api(`/api/rules/${b.dataset.id}/accept`, { text: $(`[data-rule="${b.dataset.id}"]`)?.value || "" }), "Règle en place") },
   async "rule-refuse"(b) { await run(b, () => api(`/api/rules/${b.dataset.id}/refuse`, {}), "Règle refusée") },
-  async "rule-review"(b) { await run(b, () => api(`/api/rules/${b.dataset.id}/review`, { days: (i => i && i.value !== i.dataset.default ? Number(i.value) || 0 : 0)($(`[data-review-days="${b.dataset.id}"]`)) }), "Échéance enregistrée") },
+  async "rule-review"(b) { await run(b, () => api(`/api/rules/${b.dataset.id}/review`, { days: (i => i && i.value !== i.dataset.default ? Number(i.value) || 0 : 0)($(`[data-review-days="${b.dataset.id}"]`)) }), "Échéance enregistrée", { form: $$(`[data-review-days="${b.dataset.id}"]`) }) },
   async "rule-merge"(b) { if (!confirm("Fusionner ces deux règles ? La seconde sera retirée.")) return; await run(b, () => api("/api/rules/merge", { ids: b.dataset.ids.split(",") }), "Règles fusionnées") },
   async "rule-revoke"(b) { await run(b, () => api(`/api/rules/${b.dataset.id}/revoke`, {}), "Règle retirée") },
-  async learn(b) { await run(b, () => api("/api/learnings", { account: $("#la").value, text: $("#lt").value }), "Leçon ajoutée") },
+  async learn(b) { await create(b, "/api/learnings", { account: $("#la").value, text: $("#lt").value }, "Leçon ajoutée") },
   async unlearn(b) { await run(b, () => api(`/api/learnings/${b.dataset.id}/remove`, {})) },
 };
 
@@ -2155,14 +2286,14 @@ Object.assign(actions, {
       reddit: { subs: lines(g("redditSubs").value), keywords: lines(g("redditKeywords").value), warmup: g("redditWarmup").checked, domain: g("redditDomain").value.trim(), childNames: lines(g("redditChildNames").value),
         ...(acct(b.dataset.name)?.sources?.reddit?.everyMinutes ? { everyMinutes: acct(b.dataset.name).sources.reddit.everyMinutes } : {}) } };
     const primary = $$("[data-primary]", box).filter(c => c.checked).map(c => c.dataset.primary);
-    await run(b, () => api(`/api/accounts/${encodeURIComponent(b.dataset.name)}/sources`, { sources, primary }), "Sources enregistrées");
+    await run(b, () => api(`/api/accounts/${encodeURIComponent(b.dataset.name)}/sources`, { sources, primary }), "Sources enregistrées", { form: $$("[data-src],[data-primary]", box) });
   },
   async "src-poll"(b) { await run(b, () => api("/api/sources/poll", { account: b.dataset.name }), pollMsg, { wait: "Relevé…" }) },
   async "news-now"(b) { await run(b, () => api("/api/news/draft", {}), newsMsg, { wait: "Écriture…" }) },
   async "src-common-save"(b) {
     const box = $("#src-common"), o = {};
     $$("[data-srcg]", box).forEach(i => { o[i.dataset.srcg] = i.type === "number" ? (+i.value || 0) : i.value.trim() });
-    await run(b, () => api("/api/settings", o), "Réglages des sources enregistrés");
+    await run(b, () => api("/api/settings", o), "Réglages des sources enregistrés", { form: $$("[data-srcg]", box) });
   },
 });
 
@@ -2301,6 +2432,7 @@ document.addEventListener("click", async e => {
   if (e.target.closest("[data-skip]")) { e.preventDefault(); $("#view")?.focus(); return }
   const go = e.target.closest("[data-go]");
   if (go) { location.hash = "#/" + go.dataset.go; return }
+  if (e.target.closest('input[aria-disabled="true"]')) { e.preventDefault(); return } // case verrouillée (createLock)
   const b = e.target.closest("[data-act]");
   if (!b) return;
   if (b.getAttribute("aria-disabled") === "true") { e.preventDefault(); return }
@@ -2679,10 +2811,10 @@ function vInbox(v) {
     ${segGroup("Filtrer les réponses reçues", [["todo", "À traiter"], ["answered", "Répondu"], ["ignored", "Ignoré"]].map(([k, l]) => [`${l} (${lists[k].length})`, k === f, `data-f="${k}"`]), "ibf", "mb-12")}
     ${lists[f].length ? lists[f].map(card).join("") : empty(I.inbox, f === "todo" ? "Aucune réponse à traiter" : "Rien ici pour l'instant", f === "todo" ? "Activez la boîte pour un compte ci-dessous : les réponses à vos posts publiés arrivent à chaque passage." : "")}
     <h2>Récupération</h2>${accs.map(a => `<div class="card"><div class="row"><b>@${esc(handleOf(a.account))}</b><span class="pill ${a.enabled ? "ok" : ""}">${a.enabled ? "Activée" : "Désactivée"}</span><span class="muted small">${a.readToday}/${a.dailyCap} lectures aujourd'hui${a.lastAt ? ` · dernier passage ${rel(a.lastAt)}` : ""}</span><span class="spacer"></span>${a.enabled ? `<button class="btn sm" data-act="inbox-sync" data-name="${esc(a.account)}">Actualiser</button>` : ""}</div>
-      <div class="row mt-8"><label><input type="checkbox" id="ib-on-${esc(a.account)}" ${a.enabled ? "checked" : ""}> Activer</label>
-        <label class="small">Toutes les <input id="ib-every-${esc(a.account)}" type="number" min="15" value="${a.everyMinutes}" class="w-70"> min</label>
-        <label class="small">Plafond <input id="ib-cap-${esc(a.account)}" type="number" min="10" max="1000" value="${a.dailyCap}" class="w-80"> lectures/jour</label>
-        <label class="small">Posts des <input id="ib-win-${esc(a.account)}" type="number" min="1" max="30" value="${a.windowDays}" class="w-60"> derniers jours</label>
+      <div class="row mt-8"><label><input type="checkbox" data-keep id="ib-on-${esc(a.account)}" ${a.enabled ? "checked" : ""}> Activer</label>
+        <label class="small">Toutes les <input data-keep id="ib-every-${esc(a.account)}" type="number" min="15" value="${a.everyMinutes}" class="w-70"> min</label>
+        <label class="small">Plafond <input data-keep id="ib-cap-${esc(a.account)}" type="number" min="10" max="1000" value="${a.dailyCap}" class="w-80"> lectures/jour</label>
+        <label class="small">Posts des <input data-keep id="ib-win-${esc(a.account)}" type="number" min="1" max="30" value="${a.windowDays}" class="w-60"> derniers jours</label>
         <button class="btn sm" data-act="inbox-settings" data-name="${esc(a.account)}">Enregistrer</button></div>
       <p class="hint">Avec l'API officielle de X, chaque réponse lue est facturée (0,005 $ au tarif affiché par X) : le plafond borne la dépense (${a.dailyCap} lectures ≈ ${(a.dailyCap * 0.005).toFixed(2)} $ au plus par jour). L'API officielle ne remonte que les réponses des 7 derniers jours (recherche récente). Avec AgentX, aucune facturation par appel.</p></div>`).join("")}`;
   $$("#ibf button", v).forEach(b => b.onclick = () => { store.set("ibf", b.dataset.f); render() });
@@ -2754,7 +2886,13 @@ function campaignForm(c) {
     <div class="row mt-16"><label class="toggle"><input type="checkbox" data-cf="active" ${c.active ? "checked" : ""}><span class="sw"></span>Campagne active</label><span class="spacer"></span>
       ${c.id ? `<button class="btn ghost danger sm" data-act="camp-del" data-id="${esc(c.id)}">Supprimer</button>` : ""}<button class="btn primary" data-act="camp-save" data-id="${esc(c.id || "")}">Enregistrer</button></div>`;
   return c.id ? `<div class="card camp" data-camp="${esc(c.id)}"><details class="tune"><summary>${esc(c.name)} <span class="small muted">· @${esc(handleOf(c.account))} · ${(c.pains || []).filter(p => p.active).length} douleur(s) active(s)</span></summary>${inner}</details></div>`
-    : `<div class="camp" data-camp="">${inner}</div>`;
+    : `<div class="camp" data-camp="" data-create="campaign">${inner}</div>`;
+}
+
+function newCampaign(b) {
+  const box = $("#camp-new");
+  box.innerHTML = toggleDisclosure(b) ? campaignForm(null) : "";
+  formDrawn(box);
 }
 
 function readCampaign(box) {
@@ -2772,11 +2910,12 @@ function readCampaign(box) {
 
 Object.assign(actions, {
   async "camp-run"(b) { await run(b, () => api(`/api/campaigns/${b.dataset.id}/run`, {}), campMsg, { wait: "Recherche…" }) },
-  async "camp-new"(b) { $("#camp-new").innerHTML = toggleDisclosure(b) ? campaignForm(null) : ""; dirty = true },
+  async "camp-new"(b) { newCampaign(b); dirty = true },
   async "camp-save"(b) {
     const box = b.closest("[data-camp]"), c = readCampaign(box);
-    if (b.dataset.id) { c.id = b.dataset.id }
-    await run(b, () => api("/api/campaigns", c), "Campagne enregistrée");
+    if (!b.dataset.id) return create(b, "/api/campaigns", c, "Campagne enregistrée");
+    c.id = b.dataset.id;
+    await run(b, () => api("/api/campaigns", c), "Campagne enregistrée", { form: $$(FORM_FIELDS, box) });
   },
   async "camp-del"(b) { if (confirm("Supprimer cette campagne ? Ses réponses déjà rédigées restent dans l'onglet.")) await run(b, () => api(`/api/campaigns/${b.dataset.id}/remove`, {}), "Campagne supprimée") },
   async "pain-add"(b) { b.closest("[data-camp]").querySelector(".pains").insertAdjacentHTML("beforeend", painRow({ active: true })); dirty = true },
@@ -2785,7 +2924,7 @@ Object.assign(actions, {
     const camp = b.closest("[data-camp]");
     removeRowFocus(b.closest(".pain"), '[data-act="pain-del"]', camp?.querySelector('[data-act="pain-add"]'));
   },
-  async "cprompt-save"(b) { await run(b, () => api("/api/settings", { commentsPrompt: $("#cprompt").value.trim() }), "Consigne enregistrée") },
+  async "cprompt-save"(b) { await run(b, () => api("/api/settings", { commentsPrompt: $("#cprompt").value.trim() }), "Consigne enregistrée", { form: $$("#cprompt") }) },
 });
 
 // ------------------------------------------------------------------ rafraîchissement

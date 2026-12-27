@@ -46,6 +46,18 @@ dernière version.
   consigne part quand la réécriture a réussi.
 - **« Réécrire » après une réponse perdue** : cliquer de nouveau, même quand l'écran s'est redessiné entre-temps, rend la
   réécriture déjà faite au lieu de rappeler l'IA. Si le brouillon a été restauré ou enregistré depuis, l'IA est rappelée.
+- **« Réécrit » seulement quand c'est vrai** : le message attend que le texte réécrit soit à l'écran. Si le brouillon a changé
+  entre-temps (restauré ici sans que la page le sache, ou depuis un autre appareil), l'écran le dit, montre le texte actuel
+  et garde la consigne : l'IA n'est rappelée que par un nouveau clic. Si l'écran n'a pas pu se mettre à jour, rien n'est
+  annoncé, et cliquer de nouveau rend la réécriture déjà faite.
+- **Formulaires à plusieurs champs** (Réglages, campagnes, boîte de réception) : une action faite ailleurs sur l'écran
+  n'efface plus ce qui est modifié et pas encore enregistré, cases, listes, types de posts et douleurs compris. Le panneau
+  concerné reste ouvert, avec le curseur. Après un enregistrement réussi, l'écran montre les valeurs du serveur. Quitter
+  l'écran oublie la saisie, comme avant.
+- **« Nouvelle campagne » et « Nouvelle leçon »** : pendant l'envoi, le formulaire reste à l'écran, verrouillé, même si une
+  autre action redessine la page : pas de second envoi, donc pas de doublon. Si le studio refuse, tout redevient
+  modifiable, saisie comprise. Une fois l'élément créé, ou si la réponse s'est perdue, la mise à jour suivante de l'écran
+  ferme ou vide le formulaire.
 - **« Restaurer cette version »** n'efface plus ce qui est tapé après le clic : votre frappe reste à l'écran, et « Voir la
   version restaurée » montre l'autre texte.
 
