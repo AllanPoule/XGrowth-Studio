@@ -93,7 +93,17 @@ class El {
   get tabIndex() { return Number(this.getAttribute("tabindex") ?? (/^(A|BUTTON|INPUT|SELECT|TEXTAREA)$/.test(this.tagName) ? 0 : -1)) }
   set tabIndex(v) { this.setAttribute("tabindex", v) }
   get value() { return this._value ?? (this.tagName === "TEXTAREA" ? this.textContent : this.getAttribute("value") || "") }
-  set value(v) { this._value = String(v) }
+  set value(v) { this._value = String(v); this._range = null }
+  // curseur : à la fin du texte par défaut ; aucun pour un nombre, une date ou une heure, comme dans un navigateur
+  get _caret() { return this.tagName === "TEXTAREA" || (this.tagName === "INPUT" && /^(text|password|)$/.test(this.getAttribute("type") || "")) }
+  get selectionStart() { return this._caret ? this._range?.[0] ?? this.value.length : null }
+  get selectionEnd() { return this._caret ? this._range?.[1] ?? this.value.length : null }
+  get selectionDirection() { return this._caret ? this._range?.[2] ?? "none" : null }
+  setSelectionRange(a, b, dir = "none") {
+    if (!this._caret) throw new Error("InvalidStateError : ce champ n'a pas de sélection");
+    const n = this.value.length;
+    this._range = [Math.min(a, n), Math.min(b, n), dir];
+  }
   get children() { return this.childNodes.filter(n => n instanceof El) }
   get isConnected() { return this._doc.documentElement.contains(this) }
   get nextElementSibling() { const s = this.parentElement?.children || []; return s[s.indexOf(this) + 1] || null }
@@ -145,10 +155,11 @@ class El {
   querySelector(sel) { return this.querySelectorAll(sel)[0] || null }
   addEventListener(t, f) { (this._ls[t] ||= []).push(f) }
   removeEventListener(t, f) { this._ls[t] = (this._ls[t] || []).filter(x => x !== f) }
-  // comme un navigateur : sans effet sur un élément détaché, désactivé ou non focalisable
+  // comme un navigateur : sans effet sur un élément détaché, désactivé ou non focalisable. Le CSS n'est pas lu :
+  // un test qui a besoin des champs cachés pose document.concealed = el => …
   focus() {
     const natif = /^(BUTTON|INPUT|SELECT|TEXTAREA|SUMMARY)$/.test(this.tagName) || (this.tagName === "A" && this.hasAttribute("href"));
-    if (!this.isConnected || this.disabled || !(natif || this.hasAttribute("tabindex"))) return;
+    if (!this.isConnected || this.disabled || !(natif || this.hasAttribute("tabindex")) || this._doc.concealed?.(this)) return;
     const prev = this._doc.activeElement;
     if (prev === this) return;
     this._doc._active = this;
@@ -158,6 +169,7 @@ class El {
 }
 
 // pas de mise en page : un test qui a besoin de tailles pose document.layout = el => ({ scrollWidth, clientWidth, … })
+El.prototype.getBoundingClientRect = function () { return { top: this._doc.layout?.(this)?.top ?? 0 } };
 for (const k of ["scrollWidth", "scrollHeight", "clientWidth", "clientHeight"]) Object.defineProperty(El.prototype, k, { get() { return this._doc.layout?.(this)?.[k] ?? 0 } });
 
 function parse(doc, html) {
@@ -206,7 +218,7 @@ function createDocument() {
 // Charge web/app.js sans son démarrage. api(url, body) répond à la place du serveur, ou fetch(url, opt) pour décider de
 // la réponse elle-même (coupure, page d'erreur) ; names : variables rendues.
 function loadStudio({ api = () => ({}), fetch, names = [], hash = "" } = {}) {
-  const document = createDocument(), noop = () => {}, calls = [], timers = [], intervals = [], windowListeners = [];
+  const document = createDocument(), noop = () => {}, calls = [], timers = [], intervals = [], windowListeners = [], scrolled = [];
   // les zones d'annonce sont celles de la vraie page
   document.body.innerHTML = fs.readFileSync(path.join(__dirname, "../web/index.html"), "utf8").match(/<body>([\s\S]*?)<script/)[1];
   const frames = [];
@@ -230,7 +242,7 @@ function loadStudio({ api = () => ({}), fetch, names = [], hash = "" } = {}) {
       catch (e) { return { status: 500, json: async () => ({ ok: false, error: { message: e.message } }) } }
     }),
     requestAnimationFrame: f => frames.push(f),
-    setTimeout: noop, clearTimeout: noop, setInterval: (f, ms) => intervals.push({ f, ms }), clearInterval: noop, addEventListener: (t, f) => { windowListeners.push({ t, f }) }, scrollTo: noop, confirm: () => true,
+    setTimeout: noop, clearTimeout: noop, setInterval: (f, ms) => intervals.push({ f, ms }), clearInterval: noop, addEventListener: (t, f) => { windowListeners.push({ t, f }) }, scrollTo: noop, scrollBy: o => { scrolled.push(o.top) }, confirm: () => true,
   };
   // toast.js tourne hors du bac à sable : on enregistre ses minuteurs au lieu de les attendre
   const { holdTimer } = sandbox.Toast;
@@ -241,7 +253,7 @@ function loadStudio({ api = () => ({}), fetch, names = [], hash = "" } = {}) {
   if (cut === src) throw new Error("boot() introuvable à la fin de web/app.js");
   vm.runInContext(cut + `\n;globalThis.__t = { ${names.join(", ")}, setState(s, p) { S = s; P = p || [] } };`, sandbox, { filename: "web/app.js" });
   // paint() : l'image suivante du navigateur
-  return { ...sandbox.__t, document, calls, timers, intervals, windowListeners, paint: () => { for (const f of frames.splice(0)) f() } };
+  return { ...sandbox.__t, document, calls, timers, intervals, windowListeners, scrolled, paint: () => { for (const f of frames.splice(0)) f() } };
 }
 
 module.exports = { createDocument, loadStudio, matches };

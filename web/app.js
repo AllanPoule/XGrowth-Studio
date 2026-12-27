@@ -131,7 +131,8 @@ let P = null;            // fournisseurs d'IA détectés
 // textes modifiés non enregistrés, gardés dans le navigateur (un par brouillon) jusqu'à l'enregistrement
 const EDIT_KEY = "xg.edit.";
 const editBases = Object.create(null);
-// brouillon -> { version, open } : version écrite par l'IA pendant qu'une frappe était gardée à l'écran ; part avec elle
+// brouillon -> { version, open, restored } : version écrite par l'IA, ou restaurée, pendant qu'une frappe était gardée à
+// l'écran ; part avec elle
 const aiReady = new Map();
 const edits = new Proxy({}, {
   set(o, id, v) {
@@ -193,7 +194,7 @@ async function pushEdit(id) {
     if (typeof err?.message === "string" && err.message.includes(STALE_ERR_MSG)) {
       let fresh;
       try {
-        const next = await api("/api/state");
+        const next = await freshState();
         fresh = next?.posts?.find(x => x.id === id);
         if (fresh) S = next; // affiché plus bas ; post disparu : ni S ni l'écran ne changent, le texte y reste
       } catch {}
@@ -225,25 +226,27 @@ function keptEdit(p) {
   return `<details class="tw-why blk kept-edit" data-kept="${esc(p.id)}"${keptOpen.has(p.id) ? " open" : ""}><summary data-id="${esc(p.id)}"><b>Retouche non enregistrée</b> : gardée dans ce navigateur, elle n'est pas dans ce post.</summary><div class="pre-wrap mt-6">${esc(t)}</div>
     <div class="row mt-6"><button type="button" class="btn sm ghost danger" data-act="edit-drop" data-id="${esc(p.id)}" aria-label="${esc(`Abandonner la retouche du post « ${excerpt(p.text)} »`)}">Abandonner la retouche</button></div></details>`;
 }
-// Frappe gardée alors que l'IA a écrit une nouvelle version : la carte le dit et montre cette version, sans toucher au champ.
-const AI_KEPT = "Votre frappe est gardée à l'écran, la version de l'IA est prête.";
+// Frappe gardée alors que l'IA a écrit une nouvelle version, ou qu'une ancienne vient d'être restaurée : la carte le dit et
+// montre cette version, sans toucher au champ.
+const readyName = id => aiReady.get(id)?.restored ? "la version restaurée" : "la version de l'IA";
+const keptMsg = id => `Votre frappe est gardée à l'écran, ${readyName(id)} est prête.`;
 const aiHidden = p => isDraft(p) && aiReady.get(p.id)?.version === p.version && edits[p.id] !== undefined && edits[p.id] !== p.text;
 function aiKept(p) {
   if (!aiHidden(p)) return "";
   const id = esc(p.id), open = !!aiReady.get(p.id).open;
-  return `<div class="tw-why blk"><div class="row"><span>${AI_KEPT}</span><span class="spacer"></span><button type="button" class="btn sm" data-act="ai-show" data-id="${id}" aria-expanded="${open}" aria-controls="ai-${id}">Voir la version de l'IA</button></div>
+  return `<div class="tw-why blk"><div class="row"><span>${keptMsg(p.id)}</span><span class="spacer"></span><button type="button" class="btn sm" data-act="ai-show" data-id="${id}" aria-expanded="${open}" aria-controls="ai-${id}">Voir ${readyName(p.id)}</button></div>
     <div id="ai-${id}"${open ? "" : ' class="hidden"'}><div class="sample pre-wrap mt-6">${esc(p.text)}</div>
       <div class="row mt-6"><span class="spacer"></span><button type="button" class="btn sm" data-act="ai-take" data-id="${id}">Remplacer ma frappe</button></div></div></div>`;
 }
-// Action après laquelle le serveur garde un texte écrit par l'IA. Une frappe faite avant ou pendant reste dans le champ :
-// le message le dit, aussi quand elle arrive après la réponse, pendant le rechargement.
+// Action après laquelle le serveur garde un autre texte, écrit par l'IA ou restauré. Une frappe faite avant ou pendant
+// reste dans le champ : le message le dit, aussi quand elle arrive après la réponse, pendant le rechargement.
 async function aiWrite(b, ask, done, opts) {
   const id = b.dataset.id, typed = r => id in edits && edits[id] !== r.text;
   let told = false;
-  const r = await run(b, async () => { const p = await ask(id); aiReady.set(id, { version: p.version }); return p },
-    p => (told = typed(p)) ? `${done}. ${AI_KEPT}` : done, opts);
+  const r = await run(b, async () => { const p = await ask(id); aiReady.set(id, { version: p.version, restored: b.dataset.act === "restore" }); return p },
+    p => (told = typed(p)) ? `${done}. ${keptMsg(id)}` : done, opts);
   if (!typed(r)) aiReady.delete(id);
-  else if (!told) toast(AI_KEPT);
+  else if (!told) toast(keptMsg(id));
 }
 let busy = false;
 let dirty = false;      // formulaire modifié et pas encore enregistré : pas de rafraîchissement automatique
@@ -440,6 +443,7 @@ function toggleDisclosure(btn) {
 async function run(btn, fn, okMsg, opts = {}) {
   if (btn && btn.getAttribute("aria-disabled") === "true") return;
   const snap = focusSnap();
+  typedIn = null;
   let label;
   if (btn) {
     label = btn.innerHTML;
@@ -472,7 +476,25 @@ async function run(btn, fn, okMsg, opts = {}) {
   }
 }
 
-async function refresh(snap) { S = await api("/api/state"); syncNote(""); render(snap) }
+async function refresh(snap) { S = await freshState(); syncNote(""); render(snap) }
+
+// Composition en cours (accent, clavier mobile) : redessiner le champ la couperait. Le rendu attend sa fin.
+let composing = null;
+const composedWaiters = [];
+function endComposition() { composing = null; for (const f of composedWaiters.splice(0)) f() }
+document.addEventListener("compositionstart", e => { composing = e.target });
+for (const ev of ["compositionend", "focusout"]) document.addEventListener(ev, e => { if (composing && e.target === composing) endComposition() });
+const composed = () => composing ? new Promise(f => { composedWaiters.push(f) }) : Promise.resolve();
+// État à afficher aussitôt : le prendre et le rendre sans rien attendre entre les deux. Une écriture faite pendant une
+// composition le périme : il est redemandé.
+async function freshState() {
+  for (;;) {
+    const seen = writes, next = await api("/api/state");
+    if (!composing) return next;
+    await composed();
+    if (writes === seen) return next;
+  }
+}
 
 // Mention hors de #root : elle survit aux rendus, et n'est réécrite (donc annoncée) que si elle change.
 function syncNote(msg) { const el = $("#sync-note"); if (el && el.textContent !== msg) el.textContent = msg }
@@ -699,6 +721,36 @@ function focusRestore(snap, routeChanged) {
   const t = (el && !el.disabled) ? el : ($("#view") || $("#obv h1"));
   if (t) { if (!t.matches("a,button,select,input,summary,[tabindex]")) t.tabIndex = -1; t.focus(opt) }
 }
+// Saisie en cours gardée à travers un rendu : même champ, curseur et sélection au même endroit, champ à la même hauteur.
+// Seuls les champs reconnus sans ambiguïté sont suivis : un identifiant stable (« fld-… » change à chaque rendu), ou
+// l'attribut qui nomme leur post, leur règle ou leur réglage.
+const TYPING_ATTRS = ["data-edit", "data-fb", "data-rurl", "data-alt", "data-rule", "data-review-days", "data-setting", "data-srcg"];
+let typedIn = null; // dernier champ modifié depuis le début de l'action en cours : sa saisie n'est pas encore envoyée
+document.addEventListener("input", e => { typedIn = e.target });
+function typingSnap() {
+  const el = document.activeElement, root = $("#root");
+  if (!el || !root?.contains(el) || !el.matches("textarea,input:not([type=checkbox],[type=radio],[type=file])")) return null;
+  const attr = TYPING_ATTRS.find(a => el.hasAttribute(a));
+  const sel = attr ? `[${attr}="${CSS.escape(el.getAttribute(attr))}"]` : el.id && !el.id.startsWith("fld-") ? "#" + CSS.escape(el.id) : "";
+  if (!sel) return null;
+  // le texte d'un brouillon vient de `edits`, jamais d'ici
+  return { sel, idx: $$(sel, root).indexOf(el), value: typedIn === el && attr !== "data-edit" ? el.value : undefined,
+    range: [el.selectionStart, el.selectionEnd, el.selectionDirection], top: el.getBoundingClientRect().top };
+}
+// Rend false si le champ n'est plus à l'écran (disparu, ou dans un panneau refermé) : sa saisie n'est alors pas reposée.
+function typingRestore(snap) {
+  const el = snap && $$(snap.sel, $("#root"))[snap.idx];
+  if (!el) return false;
+  el.focus({ preventScroll: true });
+  if (document.activeElement !== el) return false;
+  if (snap.value !== undefined && el.value !== snap.value) { el.value = snap.value; dirty = true; el.oninput?.({ target: el }) }
+  if (snap.value !== undefined) typedIn = el;
+  // nombre, date, heure : le navigateur n'y donne pas de curseur
+  if (snap.range[0] != null) el.setSelectionRange(...snap.range);
+  const moved = el.getBoundingClientRect().top - snap.top;
+  if (moved) window.scrollBy({ top: moved, behavior: "instant" });
+  return true;
+}
 // Supprime une ligne éditable et replace le focus sur la ligne suivante, précédente, ou le bouton d'ajout (WCAG 2.4.3).
 function removeRowFocus(row, targetSel, fallback) {
   if (!row) return;
@@ -712,6 +764,7 @@ function render(fallbackSnap) {
   if (!S) return;
   // sortie de l'assistant : lastRoute est encore indéfini, mais le focus doit atterrir sur le h1 de la vue d'arrivée
   const snap = focusSnap() || fallbackSnap || null, r0 = route(), routeChanged = (lastRoute !== undefined && r0 !== lastRoute) || !!$("#root .ob");
+  const field = routeChanged ? null : typingSnap();
   lastRoute = r0;
   const scrolls = scrollSnap();
   restoreEdits();
@@ -757,7 +810,8 @@ function render(fallbackSnap) {
   restoreFieldErrors();
   syncScrollers();
   scrollRestore(scrolls);
-  focusRestore(snap, routeChanged);
+  if (!typingRestore(field)) focusRestore(snap, routeChanged);
+  if (composing && !composing.isConnected) endComposition(); // champ retiré : la fin de sa composition ne viendra pas
 }
 
 // ------------------------------------------------------------------ composants
@@ -868,7 +922,17 @@ function liTools(p) {
     <div data-li-out="${esc(p.id)}" class="mt-8"></div></div>`;
 }
 
-const feedbackRow = (p, hint) => `<div class="feedback">${field("fb-" + p.id, "Demander une retouche", `<input id="fb-${esc(p.id)}" data-fb="${esc(p.id)}" placeholder="${hint}">`, "fx-1")}<button class="btn sm" data-act="rewrite" data-id="${esc(p.id)}">${I.spark} Réécrire</button></div>`;
+// Consigne de « Réécrire » et lien de « Marquer publié » pas encore envoyés : identifiant du champ -> saisie. Un rendu les
+// repose. La consigne est oubliée quand la réécriture a réussi, sauf si elle a changé depuis le clic ; un post publié ou
+// rejeté, lui, quitte la liste des brouillons. Pas « change » : un champ retiré par un rendu peut l'émettre, et remettrait
+// la consigne qui vient de partir.
+const notes = new Map();
+document.addEventListener("input", e => {
+  const d = e.target?.dataset;
+  if (d?.fb || d?.rurl) notes.set(e.target.id, e.target.value);
+});
+
+const feedbackRow = (p, hint) => `<div class="feedback">${field("fb-" + p.id, "Demander une retouche", `<input id="fb-${esc(p.id)}" data-fb="${esc(p.id)}" value="${esc(notes.get("fb-" + p.id))}" placeholder="${hint}">`, "fx-1")}<button class="btn sm" data-act="rewrite" data-id="${esc(p.id)}">${I.spark} Réécrire</button></div>`;
 
 // Réponse ou commentaire LinkedIn : on copie le texte et on le poste à la main.
 // Pas de « Valider » : l'outil n'envoie jamais un commentaire.
@@ -1748,7 +1812,7 @@ const actions = {
     const ctx = b.dataset.ctx, acc = $("#acc-" + ctx).value, topic = $("#brief-" + ctx).value, n = +store.get("n", 3), type = $("#type-" + ctx)?.value || "";
     const ps = await run(b, () => api("/api/draft", { account: acc, topic, n, type }), r => `${r.length} brouillon${r.length > 1 ? "s" : ""} prêt${r.length > 1 ? "s" : ""} à valider`, { wait: "Écriture…", noReload: true });
     store.set("brief", "");
-    S = await api("/api/state");
+    S = await freshState();
     if (route() === "queue") return render();
     render();
     const out = $("#gen-" + ctx);
@@ -1771,7 +1835,7 @@ const actions = {
     const r = await run(b, () => pushEdit(id), null, { noReload: true });
     if (r === null) return toast("Rien à enregistrer : le texte n'a pas changé");
     toast(id in edits ? "Enregistré, sauf ce que vous avez tapé depuis" : "Enregistré");
-    const next = await api("/api/state");
+    const next = await freshState();
     // saisie en cours : un rendu ferait perdre le curseur, et S ne change pas sans rendu. Il porte déjà ce post enregistré.
     if (id in edits) return;
     S = next; syncNote(""); render();
@@ -1791,26 +1855,43 @@ const actions = {
   async "ai-take"(b) {
     const id = b.dataset.id, p = S.posts.find(x => x.id === id);
     if (!p || !aiHidden(p)) { render(); return toast("Rien n'est remplacé : le texte a changé depuis", true) }
-    if (!confirm("Remplacer votre frappe par la version de l'IA ? Le texte que vous avez tapé, gardé seulement dans ce navigateur, sera effacé.")) return;
+    if (!confirm(`Remplacer votre frappe par ${readyName(id)} ? Le texte que vous avez tapé, gardé seulement dans ce navigateur, sera effacé.`)) return;
+    const shown = aiReady.get(id).restored ? "Version restaurée affichée" : "Version de l'IA affichée";
     delete edits[id];
     render();
     postCard(id)?.focus();
-    toast("Version de l'IA affichée");
+    toast(shown);
   },
   async restore(b) {
     if (!confirm("Restaurer cette version ? Elle devient la version courante ; l'actuelle reste dans l'historique.")) return;
-    // le texte local n'est abandonné qu'une fois la version restaurée par le serveur
-    await run(b, async () => { const r = await api(`/api/posts/${b.dataset.id}/restore`, { index: +b.dataset.idx }); delete edits[b.dataset.id]; return r }, "Version restaurée");
+    const before = edits[b.dataset.id];
+    await aiWrite(b, async id => {
+      const r = await api(`/api/posts/${id}/restore`, { index: +b.dataset.idx });
+      // le texte local n'est abandonné qu'une fois la version restaurée par le serveur, et s'il n'a pas bougé depuis le clic
+      if (edits[id] === before) delete edits[id];
+      return r;
+    }, "Version restaurée");
   },
   async reject(b) {
     const id = b.dataset.id, reason = $(`[data-fb="${id}"]`).value.trim() || prompt("Pourquoi ? (facultatif, l'IA en tiendra compte)") || "";
     await run(b, () => api(`/api/posts/${id}/reject`, { reason }), "Rejeté");
   },
   async rewrite(b) {
-    const id = b.dataset.id, el = $(`[data-fb="${id}"]`), fb = el.value.trim();
+    const id = b.dataset.id, el = $(`[data-fb="${id}"]`), typed = el.value, fb = typed.trim();
     if (!fb) return setFieldError(el, "Écrivez d'abord ce qu'il faut changer");
     // version connue du post : un texte modifié depuis donne une autre demande, même avec la même consigne
-    const ask = async () => { await pushEdit(id); return api(`/api/posts/${id}/rewrite`, { feedback: fb, version: S.posts.find(x => x.id === id)?.version || 0 }) };
+    const path = `/api/posts/${id}/rewrite`, version = () => S.posts.find(x => x.id === id)?.version || 0;
+    const ask = async () => {
+      const before = version();
+      await pushEdit(id);
+      // Réponse perdue, puis écran redessiné : le post montre la version écrite par cette demande, une de plus que celle
+      // envoyée. Elle repart telle quelle. Une autre écriture depuis, ou une retouche enregistrée par ce clic : nouvelle demande.
+      const now = version(), last = { feedback: fb, version: now - 1 };
+      const again = now === before && unanswered.has(requestKey(path, last));
+      const r = await api(path, again ? last : { feedback: fb, version: now });
+      if (notes.get("fb-" + id) === typed) notes.delete("fb-" + id);
+      return r;
+    };
     await aiWrite(b, ask, "Réécrit", { wait: "Réécriture…" });
   },
   async "li-reply-draft"(b) {
@@ -1947,7 +2028,7 @@ const actions = {
   async "item-quote"(b) { await run(b, () => api("/api/reply", { account: b.dataset.acc, ref: b.dataset.tid, quote: true }), "Citation ajoutée à « À valider »", { wait: "Écriture…" }) },
   async metrics(b) { await run(b, () => api("/api/metrics", {}), r => `${r.updated} post(s) mis à jour${r.notFound ? ` · ${r.notFound} introuvable(s) sur X` : ""}`) },
   async pick(b) { S.ai = { provider: b.dataset.p, model: "" }; render() },
-  async "ai-refresh"(b) { P = await run(b, () => api("/api/providers?refresh=1"), "Détection terminée", { noReload: true }); render() },
+  async "ai-refresh"(b) { P = await run(b, () => api("/api/providers?refresh=1"), "Détection terminée", { noReload: true }); await composed(); render() },
   async "ai-test"(b) {
     const r = await run(b, () => api("/api/ai/test", { provider: S.ai.provider, model: $("#model").value }), null, { wait: "Test…", noReload: true });
     $("#ai-out").innerHTML = aiTestResult(r);
@@ -2497,7 +2578,7 @@ function redditDraftCard(p) {
     ${links ? `<div class="small muted mt-6">${links}</div>` : ""}
     ${done ? "" : `<div class="tw-actions row-end">
       <button class="btn primary sm" data-act="hand-copy" data-id="${esc(p.id)}">Copier</button>
-      ${field("rurl-" + p.id, "Lien de votre réponse (facultatif)", `<input id="rurl-${esc(p.id)}" data-rurl="${esc(p.id)}" placeholder="Collez le lien après publication">`, "fx-1")}
+      ${field("rurl-" + p.id, "Lien de votre réponse (facultatif)", `<input id="rurl-${esc(p.id)}" data-rurl="${esc(p.id)}" value="${esc(notes.get("rurl-" + p.id))}" placeholder="Collez le lien après publication">`, "fx-1")}
       <button class="btn sm" data-act="reddit-published" data-id="${esc(p.id)}">${I.check} Marquer publié</button>
       <button class="btn sm ghost" data-act="save" data-id="${esc(p.id)}">Enregistrer</button>
       <button class="btn sm ghost danger" data-act="reddit-reject" data-id="${esc(p.id)}">Rejeter</button></div>`}

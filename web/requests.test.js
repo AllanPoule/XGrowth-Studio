@@ -246,6 +246,95 @@ test("Réécrire après une retouche : la version envoyée est celle qui vient d
   assert.equal(s.server.posts[0].text, "retouche réécrit");
 });
 
+// La réécriture est faite, sa réponse se perd, puis une action sur un autre brouillon redessine l'écran.
+async function rewriteLost() {
+  const calls = [], write = (p, text) => Object.assign(p, { text, version: p.version + 1 }), routes = {};
+  for (const id of ["p1", "p2"]) Object.assign(routes, {
+    [`/api/posts/${id}/rewrite`]: (b, p) => { calls.push(id); return write(p, `réécriture ${calls.length}`) },
+    [`/api/posts/${id}/edit`]: (b, p) => { assert.equal(b.version, p.version); return b.text === p.text ? p : write(p, b.text) },
+    [`/api/posts/${id}/restore`]: (b, p) => write(p, p.history[b.index].text),
+  });
+  const history = [{ text: "ancienne version", at: "2026-01-04T08:00:00Z" }];
+  const s = open("queue", { posts: [draft({ version: 4, history }), draft({ id: "p2", history })], routes });
+  Object.assign(s, {
+    calls, post: s.server.posts[0], asked: () => s.sent.filter(x => x.url === "/api/posts/p1/rewrite"),
+    act: (act, id = "p1") => s.click(`[data-act="${act}"][data-id="${id}"]`),
+    type: (sel, v) => { const el = s.$(sel); el.value = v; el.oninput?.({ target: el }); s.d.dispatch(el, "input") },
+  });
+  s.type('[data-fb="p1"]', "plus court");
+  s.lost.push(504);
+  await s.act("rewrite");
+  assert.match(s.errors().join(), UNSURE);
+  await s.act("restore", "p2");
+  assert.equal(s.$('[data-edit="p1"]').value, "réécriture 1", "l'écran montre la version écrite par le serveur");
+  assert.equal(s.$('[data-fb="p1"]').value, "plus court");
+  assert.equal(s.asked().length, 1, "rien ne repart sans clic");
+  return s;
+}
+const rewrittenAgain = s => {
+  const [a, b] = s.asked();
+  assert.equal(s.asked().length, 2);
+  assert.match(b.id, ID);
+  assert.notEqual(b.id, a.id);
+  assert.deepEqual(b.body, { feedback: "plus court", version: s.post.version - 1 });
+  assert.deepEqual(s.calls, ["p1", "p1"], "l'IA est rappelée");
+  assert.equal(s.post.text, "réécriture 2");
+  assert.equal(s.$('[data-edit="p1"]').value, "réécriture 2");
+  assert.equal(s.ok().at(-1), "Réécrit");
+};
+
+test("Réécrire, réponse perdue puis écran redessiné : un seul appel à l'IA, même identifiant, même corps", async () => {
+  const s = await rewriteLost();
+  s.lost.push(504); // perdue une seconde fois : toujours la même demande
+  await s.act("rewrite");
+  await s.act("rewrite");
+  const [a, b, c] = s.asked();
+  assert.deepEqual(a.body, { feedback: "plus court", version: 4 });
+  assert.match(a.id, ID);
+  assert.deepEqual([b, c], [a, a]);
+  assert.deepEqual(s.calls, ["p1"]);
+  assert.equal(s.post.version, 5);
+  assert.equal(s.ok().at(-1), "Réécrit");
+  // la réponse est lue : la même consigne est une nouvelle demande
+  s.type('[data-fb="p1"]', "plus court");
+  await s.act("rewrite");
+  assert.notEqual(s.asked()[3].id, a.id);
+  assert.deepEqual(s.calls, ["p1", "p1"]);
+});
+
+test("Réécrire, réponse perdue puis « Restaurer » sur ce brouillon : le clic rappelle l'IA", async () => {
+  const s = await rewriteLost();
+  await s.act("restore");
+  assert.equal(s.post.text, "ancienne version");
+  await s.act("rewrite");
+  rewrittenAgain(s);
+});
+
+test("Réécrire, réponse perdue puis retouche enregistrée : le clic rappelle l'IA", async () => {
+  const s = await rewriteLost();
+  s.type('[data-edit="p1"]', "ma retouche");
+  await s.act("save");
+  assert.equal(s.post.text, "ma retouche");
+  await s.act("rewrite");
+  rewrittenAgain(s);
+});
+
+test("Réécrire, réponse perdue puis retouche enregistrée par le clic lui-même : l'IA est rappelée", async () => {
+  const s = await rewriteLost();
+  s.type('[data-edit="p1"]', "ma retouche");
+  await s.act("rewrite");
+  rewrittenAgain(s);
+});
+
+test("Réécrire, réponse perdue puis autre consigne : c'est une nouvelle demande", async () => {
+  const s = await rewriteLost();
+  s.type('[data-fb="p1"]', "plus direct");
+  await s.act("rewrite");
+  assert.deepEqual(s.asked()[1].body, { feedback: "plus direct", version: 5 });
+  assert.notEqual(s.asked()[1].id, s.asked()[0].id);
+  assert.deepEqual(s.calls, ["p1", "p1"]);
+});
+
 // ---- validation
 const validating = after => open("queue", { posts: [draft()], routes: {
   "/api/posts/p1/validate": (b, p) => Object.assign(p, { status: b.now ? "validated" : "scheduled", scheduledAt: later }, after),
