@@ -140,6 +140,12 @@ func TestStoppingStudioWaitsAndStartsNothing(t *testing.T) {
 
 	release = detectionsStopWith(ctx)
 	defer release()
+	// annulé dès sa création, pas un instant plus tard
+	stopped, done := detectContext()
+	defer done()
+	if stopped.Err() == nil {
+		t.Error("contexte de détection encore ouvert pendant l'arrêt")
+	}
 	DetectProviders(true)
 	if p.read("cli") != 0 {
 		t.Error("CLI lancée pendant l'arrêt")
