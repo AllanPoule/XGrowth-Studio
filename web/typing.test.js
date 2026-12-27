@@ -37,8 +37,8 @@ function open({ route = "queue", kind = "" } = {}) {
       if (act === "reject") cur.status = "rejected";
       if (act === "reddit-published") cur.status = "handled";
       const data = structuredClone(cur ?? {});
-      await hooks[act]?.();
-      return reply(data);
+      await hooks[act ?? url]?.();
+      return reply(url === "/api/draft" ? [] : data);
     },
   });
   app.document.hidden = false;
@@ -135,7 +135,7 @@ test("un autre champ : ce qui est tapé pendant l'action reste, ce qui a été e
 test("sujet tapé pendant une génération : il reste, aussi dans le navigateur ; un nom fini par une espace ne casse rien", async () => {
   const app = open({ route: "compose" }), brief = () => app.$("#brief-compose");
   app.type(brief(), "un sujet");
-  const release = await slowly(app, "state", () => app.d.click(app.$('[data-act="generate"]')).done);
+  const release = await slowly(app, "/api/draft", () => app.d.click(app.$('[data-act="generate"]')).done);
   app.type(brief(), "le sujet suivant");
   await release();
   assert.equal(brief().value, "le sujet suivant");
@@ -145,6 +145,7 @@ test("sujet tapé pendant une génération : il reste, aussi dans le navigateur 
   queue.type(who(), "Alice ");
   await done();
   assert.equal(who().value, "Alice ");
+  assert.deepEqual(queue.errors(), []);
   assert.ok(queue.d.activeElement === who());
 });
 
