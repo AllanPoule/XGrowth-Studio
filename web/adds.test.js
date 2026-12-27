@@ -1,0 +1,370 @@
+"use strict";
+// node --test web/adds.test.js : les champs qui ajoutent un élément (Veille, Reddit, Réponses, Créer) gardent leur saisie
+// quand une autre action redessine l'écran, et ne créent jamais de doublon (KIN-1738).
+// On compare deux nœuds avec assert.ok(a === b), jamais assert.equal : un échec afficherait tout le faux DOM.
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const { loadStudio } = require("../scripts/minidom.js");
+
+const settle = async () => { for (let i = 0; i < 8; i++) await new Promise(r => setImmediate(r)) };
+const deferred = () => { let resolve; const promise = new Promise(r => { resolve = r }); return { promise, resolve } };
+const UNSURE = /n'a pas confirmé l'action/;
+const at = "2026-01-01T10:00:00Z", FIL = "https://www.reddit.com/r/exemple/comments/abc/titre/", LI_URL = "https://www.linkedin.com/feed/update/1";
+
+// Routes à identifiant (requests.go) : une demande répétée rend la première réponse, sans second travail. « made » compte
+// les travaux faits. hooks[url] retient la réponse après le travail, hooks[url].before la refuse avant ; hooks.state, celle
+// du rechargement. lost : la réponse n'arrive pas.
+const ONCE = ["/api/reddit/add-url", "/api/reply-draft", "/api/reply", "/api/write"];
+function open(route, local = {}) {
+  const hooks = {}, sent = [], made = [], kept = new Map(), server = {
+    accounts: [...["alice", "bob"].map(name => ({ name, handle: name, backend: "agentx", timezone: "Europe/Paris", watch: [], sources: { reddit: { subs: ["exemple"] } } })),
+      ...["li", "li2", "li3"].map(name => ({ name, handle: name, platform: "linkedin", line: "perso", backend: "manual", timezone: "Europe/Paris", watch: [] }))],
+    posts: [], learnings: [], rules: [], log: [], calendar: [], settings: {}, ai: { provider: "claude-code", model: "" },
+    items: [{ id: "i1", account: "alice", source: "watch:user:source", tweetId: "1", url: "https://x.com/source/status/1", text: "contenu", status: "pending", fetchedAt: at },
+      { id: "i2", account: "alice", source: "reddit:exemple", url: FIL, text: "un fil", status: "pending", fetchedAt: at }],
+    ideas: [{ id: "d1", account: "alice", title: "Idée", angle: "a", why: "w", status: "proposed", createdAt: at }],
+  };
+  const work = (url, b) => {
+    made.push(url);
+    const id = "n" + made.length, post = o => { const p = { id, account: b.account, text: "écrit par l'IA", status: "draft", version: 1, createdAt: at, ...o }; server.posts.push(p); return p };
+    if (url === "/api/watch") server.accounts.find(a => a.name === b.account).watch.push({ id, kind: b.kind, value: b.value });
+    if (url === "/api/reddit/add-url") return hooks.draftError ? { draftError: hooks.draftError } : { existing: !!hooks.existing, post: post({ kind: "reddit_reply", reddit: { sub: "exemple" } }) };
+    if (url === "/api/reply-draft") return post({ kind: b.comment ? "comment" : "reply" });
+    if (url === "/api/reply") return post({ kind: b.quote ? "quote" : "reply" });
+    if (url === "/api/write") return post({ text: b.text });
+    return {};
+  };
+  const app = loadStudio({
+    hash: "#/" + route, names: ["render", "poll", "location", "store"],
+    fetch: async (url, opt = {}) => {
+      const reply = (data, status = 200) => ({ status, json: async () => ({ ok: status === 200, data, error: { message: data } }) });
+      if (url === "/api/state") { const s = structuredClone(server); if (await hooks.state?.()) return { status: 504, json: async () => { throw new SyntaxError("<") } }; return reply(s) }
+      if (opt.method !== "POST") return reply(url.startsWith("/api/providers") ? [] : {});
+      if (url === "/api/watch/seen") return reply({});
+      const media = url.endsWith("/media-file"), body = media ? opt.body : JSON.parse(opt.body), id = opt.headers["X-XGrowth-Request"];
+      sent.push({ url, body, id });
+      if (hooks[url]?.before) { await hooks[url].before(); return reply("refusé", 400) }
+      let data;
+      if (ONCE.includes(url) && kept.has(id)) data = kept.get(id);
+      else { data = structuredClone(work(url, body)); if (id) kept.set(id, data) }
+      const lost = hooks.lost;
+      hooks.lost = null;
+      await hooks[media ? "media" : url]?.();
+      return lost ? lost() : reply(data);
+    },
+  });
+  app.document.hidden = false;
+  app.setState(structuredClone(server), []);
+  for (const [k, v] of Object.entries(local)) app.store.set(k, v);
+  app.render();
+  const d = app.document, $ = s => d.querySelector(s);
+  const s = {
+    ...app, d, $, server, hooks, sent, made,
+    get: sel => { const el = $(sel); assert.ok(el, sel + " est à l'écran"); return el.classList.contains("seg") ? (e => e.dataset.k || e.dataset.m)(el.querySelector(".on")) : el.type === "file" ? el.files?.[0] : el.value },
+    set(sel, v) {
+      const el = $(sel); assert.ok(el, sel + " est à l'écran");
+      if (el.classList.contains("seg")) return el.querySelectorAll("button").find(b => (b.dataset.k || b.dataset.m) === v).onclick();
+      if (el.type === "file") el.files = [v]; else { el.focus(); el.value = v }
+      d.dispatch(el, "input"); el.onchange?.({ target: el });
+    },
+    fill(values) { for (const [sel, v] of Object.entries(values)) s.set(sel, v); d._active = null },
+    values: sels => Object.fromEntries(sels.map(sel => [sel, s.get(sel)])),
+    click: sel => { const b = $(sel); assert.ok(b, sel + " est à l'écran"); return (b.onclick ? Promise.resolve(b.onclick()) : d.click(b).done).catch(() => {}).then(settle) },
+    context(v) { const el = $("#ctx-acc"); el.value = v; d.dispatch(el, "change") },
+    leave() { for (const r of ["home", route]) { app.location.hash = "#/" + r; app.render() } },
+    ok: () => d.querySelectorAll("#toasts-polite .toast-msg").map(t => t.textContent),
+    errors: () => d.querySelectorAll(".toast.err .toast-msg").map(t => t.textContent),
+  };
+  return s;
+}
+
+const IMAGE = { name: "photo.png", size: 10 };
+// main : le champ d'ajout ; values : la saisie ; blank : le formulaire neuf ; body : ce qui part ; tab : un filtre du même
+// écran ; act : une action qui recharge ; again : la même demande retapée ne crée rien de plus
+const FORMS = [
+  { name: "Veille, cible à suivre", route: "watch", url: "/api/watch", button: '[data-act="watch-add"]', main: "#wv", tab: '[data-act="wf"][data-f="all"]', act: '[data-act="item-st"]',
+    values: { "#wk": "search", "#wv": "agents IA", "#we": "240", "#wacc": "bob" }, blank: { "#wk": "user", "#wv": "", "#we": "60", "#wacc": "alice" }, body: { account: "bob", kind: "search", value: "agents IA", every: 240 }, done: "Ajouté à la veille" },
+  { name: "Reddit, lien du fil", route: "reddit", url: "/api/reddit/add-url", button: '[data-act="reddit-add-url"]', main: "#rd-url", tab: '[data-act="reddit-tab"][data-f="done"]', act: '[data-act="src-save"]',
+    values: { "#rd-url": FIL }, blank: { "#rd-url": "" }, wait: "Lecture et écriture…", body: { account: "alice", url: FIL, draft: true }, done: "Fil ajouté et brouillon prêt" },
+  { name: "Réponses, texte et lien du post", route: "replies", url: "/api/reply-draft", button: '[data-act="li-reply-draft"]', main: "#rp-target", tab: '#rf [data-f="done"]', act: null,
+    values: { "#rp-mode": "comment", "#rp-target": "un post", "#rp-url": LI_URL }, blank: { "#rp-target": "", "#rp-url": "" }, wait: "Écriture…", body: { account: "li", target: "un post", url: LI_URL, comment: true }, done: "Brouillon ajouté : copiez-le puis postez-le vous-même" },
+  { name: "Créer, lien du post X", route: "compose", url: "/api/reply", button: '[data-act="mk-quote"]', other: '[data-act="mk-reply"]', main: "#ref", tab: null, act: '[data-act="idea-keep"]',
+    values: { "#ref": "https://x.com/a/status/1" }, blank: { "#ref": "" }, wait: "Écriture…", body: { account: "alice", ref: "https://x.com/a/status/1", quote: true }, done: "Citation ajoutée à « À valider »" },
+  { name: "Créer, texte du post", route: "compose", url: "/api/write", button: '[data-act="manual"]', main: "#manual", tab: null, act: '[data-act="idea-keep"]',
+    values: { "#manual": "mon post", "#media": IMAGE }, blank: { "#manual": "", "#media": undefined }, body: { account: "alice", text: "mon post" }, done: "Ajouté à la file" },
+];
+
+for (const c of FORMS) {
+  const fields = Object.keys(c.values), forms = app => app.d.querySelectorAll("[data-create]").filter(f => f.contains(app.$(c.main)));
+  const works = app => app.made.filter(u => u === c.url).length;
+  // un autre bouton du même écran redessine tout : un filtre s'il y en a un, sinon une action qui recharge l'état
+  const redraw = async app => { const view = app.$("#view"); await app.click(c.tab || c.act); assert.ok(app.$("#view") !== view, "l'écran a été redessiné") };
+  const start = () => {
+    const app = open(c.route);
+    app.fill(c.values);
+    app.$(c.button).focus();
+    return { app, send: () => app.click(c.button) };
+  };
+  const pending = async (app, send, hook = c.url) => { const gate = deferred(); app.hooks[hook] = hook === c.url && app.hooks.no ? { before: () => gate.promise } : () => gate.promise; const done = send(); await settle(); return async () => { gate.resolve(); app.hooks[hook] = null; await done; await settle() } };
+  const waiting = (app, on) => {
+    const b = app.$(c.button), state = on ? "true" : null;
+    assert.deepEqual([b.getAttribute("aria-disabled"), b.getAttribute("aria-busy"), b.innerHTML.includes("spin")], [state, state, on]);
+    if (on && c.wait) assert.ok(b.textContent.includes(c.wait), "le bouton dit ce qui se passe");
+    if (c.other) assert.equal(app.$(c.other).getAttribute("aria-disabled"), state, "l'autre bouton attend aussi");
+    for (const sel of [...fields, ...{ watch: [], reddit: ["#rd-acc"], replies: ["#rp-acc"] }[c.route] || []]) {
+      const el = app.$(sel), was = app.get(sel);
+      assert.ok(!el.disabled, sel + " garderait le focus");
+      if (el.classList.contains("seg")) {
+        if (on) for (const x of el.querySelectorAll("button")) { assert.equal(x.getAttribute("aria-disabled"), "true"); x.onclick(); assert.equal(app.get(sel), was, sel + " refuse le clic") }
+        else assert.ok(el.querySelectorAll("button").every(x => !x.hasAttribute("aria-disabled")), sel);
+      } else if (el.tagName === "SELECT") {
+        const all = el.querySelectorAll("option"), free = all.filter(o => !o.disabled);
+        assert.deepEqual(free.map(o => o.getAttribute("value")), on ? [was] : all.map(o => o.getAttribute("value")), sel);
+      } else if (el.type === "file") assert.equal(app.d.click(el).defaultPrevented, on, sel);
+      else assert.equal(!!el.readOnly, on, sel);
+    }
+  };
+
+  test(`${c.name} : la saisie reste après un filtre, une action et la mise à jour automatique, puis part entière`, async () => {
+    const { app, send } = start();
+    assert.equal(forms(app).length, 1);
+    for (const sel of [c.tab, c.act].filter(Boolean)) for (let i = 0; i < 2; i++) {
+      const view = app.$("#view");
+      if (app.$(sel)) await app.click(sel); else app.render();
+      assert.ok(app.$("#view") !== view);
+      assert.deepEqual(app.values(fields), c.values);
+      waiting(app, false);
+    }
+    app.d._active = null;
+    const view = app.$("#view");
+    await app.poll();
+    assert.ok(app.$("#view") === view, "la mise à jour automatique attend");
+    await send();
+    assert.deepEqual(app.sent.filter(x => x.url === c.url).map(x => x.body), [c.body]);
+    assert.equal(works(app), 1);
+    assert.deepEqual(app.values(Object.keys(c.blank)), c.blank);
+    assert.ok(app.ok().includes(c.done));
+    app.render();
+    assert.deepEqual(app.values(Object.keys(c.blank)), c.blank, "la saisie ne revient pas");
+  });
+
+  test(`${c.name} : le curseur reste dans le champ après un rendu`, async () => {
+    const app = open(c.route), typed = c.values[c.main];
+    app.set(c.main, typed);
+    app.$(c.main).setSelectionRange(2, 5, "backward");
+    app.render();
+    const el = app.$(c.main);
+    assert.ok(app.d.activeElement === el);
+    assert.deepEqual([el.value, el.selectionStart, el.selectionEnd, el.selectionDirection], [typed, 2, 5, "backward"]);
+  });
+
+  test(`${c.name}, envoi en cours : verrouillé dès le clic et après un rendu, focus gardé, un seul envoi`, async () => {
+    const { app, send } = start(), release = await pending(app, send);
+    for (let i = 0; i < 3; i++) {
+      assert.deepEqual(app.values(fields), c.values);
+      waiting(app, true);
+      assert.ok(app.d.activeElement === app.$(c.button), "le focus reste sur le bouton");
+      await send();
+      app.render();
+    }
+    await redraw(app);
+    assert.deepEqual(app.values(fields), c.values);
+    waiting(app, true);
+    await release();
+    assert.equal(app.sent.filter(x => x.url === c.url).length, 1);
+    assert.equal(works(app), 1);
+    assert.deepEqual(app.values(Object.keys(c.blank)), c.blank);
+    waiting(app, false);
+    assert.deepEqual(app.errors(), []);
+  });
+
+  for (const redrawn of [false, true]) test(`${c.name}, refus lu${redrawn ? " après un rendu" : ""} : saisie, champs et bouton sont rendus`, async () => {
+    const { app, send } = start();
+    app.hooks.no = true;
+    const release = await pending(app, send);
+    app.hooks.no = false;
+    if (redrawn) await redraw(app);
+    waiting(app, true);
+    await release();
+    assert.deepEqual(app.errors(), ["refusé"]);
+    for (let i = 0; i < 2; i++) {
+      assert.deepEqual(app.values(fields), c.values);
+      waiting(app, false);
+      await redraw(app);
+    }
+    // tout se modifie encore, barre de choix comprise, et l'envoi suivant est une nouvelle demande
+    if (app.$("#wk")) { app.set("#wk", "user"); assert.equal(app.$("#wv").placeholder, "@handle à suivre"); app.set("#wk", "search") }
+    assert.equal(works(app), 0);
+    await send();
+    assert.equal(works(app), 1);
+    const [a, b] = app.sent.filter(x => x.url === c.url);
+    if (a.id) assert.notEqual(a.id, b.id);
+    assert.deepEqual(app.values(Object.keys(c.blank)), c.blank);
+  });
+
+  test(`${c.name}, ajout accepté : la saisie ne revient ni pendant le rechargement, ni après son échec`, async () => {
+    const { app, send } = start(), release = await pending(app, send, "state");
+    waiting(app, true);
+    app.render();
+    assert.deepEqual(app.values(Object.keys(c.blank)), c.blank);
+    await release();
+    assert.deepEqual(app.values(Object.keys(c.blank)), c.blank);
+
+    const two = start();
+    two.app.hooks.state = () => true;
+    await two.send();
+    assert.match(two.app.errors().join(), /Le serveur ne répond pas/);
+    assert.ok(two.app.ok().includes(c.done), "l'ajout est annoncé quand même");
+    assert.deepEqual(two.app.values(Object.keys(c.blank)), c.blank, "vidé aussitôt : un second clic ne renvoie rien");
+    waiting(two.app, false);
+    two.app.hooks.state = null;
+    await redraw(two.app);
+    assert.deepEqual(two.app.values(Object.keys(c.blank)), c.blank);
+    assert.deepEqual([works(app), works(two.app)], [1, 1]);
+  });
+
+  for (const [how, lost] of [["connexion coupée", () => { throw new TypeError("Failed to fetch") }], ["relais en échec", () => ({ status: 504, json: async () => { throw new SyntaxError("<") } })]]) for (const redrawn of [false, true]) {
+    test(`${c.name}, réponse perdue (${how}${redrawn ? ", après un rendu" : ""}) : le rendu suivant ne repose pas la saisie`, async () => {
+      const { app, send } = start();
+      app.hooks.lost = lost;
+      const release = await pending(app, send);
+      if (redrawn) await redraw(app);
+      await release();
+      assert.match(app.errors().join(), UNSURE);
+      assert.deepEqual(app.values(fields), c.values, "elle reste à l'écran tant que rien ne le redessine");
+      waiting(app, false);
+      await redraw(app);
+      assert.deepEqual(app.values(Object.keys(c.blank)), c.blank);
+      assert.equal(works(app), 1);
+    });
+  }
+
+  // KIN-1646 : la même demande porte le même identifiant, le serveur ne la traite qu'une fois
+  if (ONCE.includes(c.url)) for (const redrawn of [false, true]) test(`${c.name}, réponse perdue, ${redrawn ? "écran redessiné et même saisie retapée" : "second clic"} : même identifiant, un seul appel à l'IA`, async () => {
+    const { app, send } = start();
+    app.hooks.lost = () => { throw new TypeError("Failed to fetch") };
+    await send();
+    if (redrawn) { await redraw(app); app.fill(c.values) }
+    await send();
+    const [a, b] = app.sent.filter(x => x.url === c.url);
+    assert.match(a.id, /^[0-9a-f]{32}$/);
+    assert.deepEqual(b, a);
+    assert.equal(works(app), 1);
+    assert.ok(app.ok().includes(c.done));
+    assert.deepEqual(app.values(Object.keys(c.blank)), c.blank);
+  });
+
+  test(`${c.name}, réponse perdue puis autre saisie : la nouvelle reste après un rendu, avec ses choix`, async () => {
+    const { app, send } = start();
+    app.hooks.lost = () => { throw new TypeError("Failed to fetch") };
+    await send();
+    app.set(c.main, "autre saisie");
+    app.d._active = null;
+    await redraw(app);
+    // les autres textes envoyés ne reviennent pas ; les choix, eux, suivent la nouvelle saisie
+    assert.deepEqual(app.values(fields), { ...c.values, ...c.route === "replies" && { "#rp-url": "" }, ...c.main === "#manual" && { "#media": undefined }, [c.main]: "autre saisie" });
+  });
+
+  test(`${c.name} : quitter l'écran oublie la saisie, même pendant l'envoi, et le retour montre un formulaire neuf`, async () => {
+    const { app, send } = start();
+    app.leave();
+    assert.deepEqual(app.values(Object.keys(c.blank)), c.blank);
+    app.fill(c.values);
+    const release = await pending(app, send);
+    app.leave();
+    assert.deepEqual(app.values(Object.keys(c.blank)), c.blank);
+    waiting(app, false);
+    await release();
+    assert.deepEqual(app.values(Object.keys(c.blank)), c.blank);
+    assert.equal(works(app), 1);
+  });
+}
+
+// ---- comptes et choix
+test("Veille et Réponses : le compte choisi dans l'ajout reste après un filtre, et suit un changement du compte affiché", async () => {
+  for (const [route, sel, main, tab, chosen, shown, third] of [["watch", "#wacc", "#wv", '[data-act="wf"][data-f="all"]', "bob", "alice", "li"], ["replies", "#rp-acc", "#rp-target", '#rf [data-f="done"]', "li2", "li", "li3"]]) {
+    const app = open(route, { acc: shown });
+    app.fill({ [sel]: chosen, [main]: "texte" });
+    await app.click(tab);
+    assert.deepEqual([app.get(sel), app.get(main)], [chosen, "texte"]);
+    for (const other of [third, shown]) {
+      app.context(other);
+      assert.deepEqual([app.get(sel), app.get(main)], [other, "texte"], "le texte reste, le compte est celui affiché");
+    }
+  }
+});
+
+test("Reddit : changer de compte dans la liste garde le lien, qui part pour le nouveau compte", async () => {
+  const app = open("reddit");
+  app.fill({ "#rd-url": FIL, "#rd-acc": "bob" });
+  assert.equal(app.get("#rd-url"), FIL);
+  await app.click('[data-act="reddit-add-url"]');
+  assert.equal(app.sent.at(-1).body.account, "bob");
+});
+
+test("Réponses : passer de « répondre » à « commenter » garde le texte et le lien, qui partent dans le nouveau mode", async () => {
+  const app = open("replies");
+  app.fill({ "#rp-target": "un post", "#rp-url": LI_URL });
+  app.set("#rp-mode", "comment");
+  assert.deepEqual(app.values(["#rp-mode", "#rp-target", "#rp-url"]), { "#rp-mode": "comment", "#rp-target": "un post", "#rp-url": LI_URL });
+  await app.click('[data-act="li-reply-draft"]');
+  assert.equal(app.sent.at(-1).body.comment, true);
+});
+
+test("Veille : un choix seul, sans texte, reste et ne retient pas la mise à jour automatique", async () => {
+  const app = open("watch");
+  await settle(); // l'enregistrement de la visite est fini
+  app.set("#wk", "search");
+  app.fill({ "#wacc": "bob", "#we": "240" });
+  app.render();
+  const view = app.$("#view");
+  await app.poll();
+  assert.ok(app.$("#view") !== view, "l'écran se met à jour");
+  assert.deepEqual(app.values(["#wk", "#wacc", "#we"]), { "#wk": "search", "#wacc": "bob", "#we": "240" });
+  assert.match(app.$("#wv").placeholder, /^Requête X/);
+});
+
+// ---- Reddit : l'onglet montré après l'ajout, et le message
+for (const [name, hook, tab, ok, err] of [
+  ["brouillon prêt", {}, "drafts", ["Fil ajouté et brouillon prêt"], []],
+  ["fil déjà présent", { existing: true }, "drafts", ["Fil déjà présent : son brouillon est affiché"], []],
+  ["pas de brouillon", { draftError: "panne" }, "items", [], ["Fil ajouté, mais pas de brouillon : panne"]],
+]) test(`Reddit, ${name} : message, onglet et champ vide`, async () => {
+  const app = open("reddit", { rdf: "done" });
+  Object.assign(app.hooks, hook);
+  app.fill({ "#rd-url": FIL });
+  await app.click('[data-act="reddit-add-url"]');
+  assert.deepEqual([app.ok(), app.errors()], [ok, err]);
+  assert.equal(app.$('#rdf [aria-pressed="true"]').dataset.f, tab);
+  assert.equal(app.get("#rd-url"), "");
+});
+
+// ---- Créer : l'image suit le texte
+test("Créer, texte et image : l'image gardée après un rendu part avec le bon brouillon ; une nouvelle saisie faite pendant son envoi reste", async () => {
+  const app = open("compose"), gate = deferred();
+  app.fill({ "#manual": "mon post", "#media": IMAGE });
+  await app.click('[data-act="idea-keep"]');
+  app.hooks.media = () => gate.promise;
+  const done = app.click('[data-act="manual"]');
+  await settle();
+  assert.deepEqual(app.sent.slice(-2).map(x => [x.url, x.body.text ?? x.body.name]), [["/api/write", "mon post"], ["/api/posts/n2/media-file", "photo.png"]]);
+  app.render(); // brouillon créé, image encore en route : le formulaire est déjà neuf
+  assert.deepEqual(app.values(["#manual", "#media"]), { "#manual": "", "#media": undefined });
+  app.fill({ "#manual": "le suivant" });
+  gate.resolve(); await done; await settle();
+  assert.equal(app.get("#manual"), "le suivant");
+  assert.equal(app.made.filter(u => u === "/api/write").length, 1);
+});
+
+test("Veille, formulaire remis pendant l'envoi puis refusé : la barre « Type de cible » agit sur le champ affiché", async () => {
+  const app = open("watch"), gate = deferred();
+  app.fill({ "#wv": "cible" });
+  app.hooks["/api/watch"] = { before: () => gate.promise };
+  const done = app.click('[data-act="watch-add"]');
+  await settle();
+  app.render();
+  gate.resolve(); await done; await settle();
+  app.set("#wk", "search");
+  assert.equal(app.get("#wk"), "search");
+  assert.match(app.$("#wv").placeholder, /^Requête X/);
+});

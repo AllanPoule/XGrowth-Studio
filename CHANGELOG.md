@@ -58,6 +58,12 @@ dernière version.
   autre action redessine la page : pas de second envoi, donc pas de doublon. Si le studio refuse, tout redevient
   modifiable, saisie comprise. Une fois l'élément créé, ou si la réponse s'est perdue, la mise à jour suivante de l'écran
   ferme ou vide le formulaire.
+- **Champs d'ajout de Veille, Reddit, Réponses et Créer** (cible à suivre, lien du fil, texte et lien à commenter, lien du post
+  X, texte du post et son image) : un filtre, un onglet ou une autre action ne les vide plus. Pendant l'envoi, ils sont
+  verrouillés et le bouton attend, même si l'écran est redessiné. Si le studio refuse, tout redevient modifiable. Une fois
+  l'élément ajouté, ou si la réponse s'est perdue, ce qui a été envoyé n'est pas reposé ; ce qui est tapé ensuite reste.
+- **Élément créé, mais écran impossible à recharger** : le formulaire se vide ou se ferme aussitôt, campagnes et leçons
+  comprises. Cliquer de nouveau ne crée plus de doublon.
 - **« Restaurer cette version »** n'efface plus ce qui est tapé après le clic : votre frappe reste à l'écran, et « Voir la
   version restaurée » montre l'autre texte.
 
