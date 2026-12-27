@@ -32,7 +32,7 @@ function open(route, { posts = [], routes = {}, state = {} } = {}) {
     done.push({ url, body });
     const data = routes[url] ? routes[url](body, post) : {};
     if (validate) post.request = id + sum;
-    else if (id) kept.set(id, { sum, data });
+    else if (id) kept.set(id, { sum, data: structuredClone(data) }); // réponse encodée une fois : le post peut changer ensuite
     return data;
   };
   const app = loadStudio({
@@ -247,7 +247,7 @@ test("Réécrire après une retouche : la version envoyée est celle qui vient d
 });
 
 // La réécriture est faite, sa réponse se perd, puis une action sur un autre brouillon redessine l'écran.
-async function rewriteLost() {
+async function rewriteLost(redraw = true) {
   const calls = [], write = (p, text) => Object.assign(p, { text, version: p.version + 1 }), routes = {};
   for (const id of ["p1", "p2"]) Object.assign(routes, {
     [`/api/posts/${id}/rewrite`]: (b, p) => { calls.push(id); return write(p, `réécriture ${calls.length}`) },
@@ -265,6 +265,7 @@ async function rewriteLost() {
   s.lost.push(504);
   await s.act("rewrite");
   assert.match(s.errors().join(), UNSURE);
+  if (!redraw) return s;
   await s.act("restore", "p2");
   assert.equal(s.$('[data-edit="p1"]').value, "réécriture 1", "l'écran montre la version écrite par le serveur");
   assert.equal(s.$('[data-fb="p1"]').value, "plus court");
@@ -333,6 +334,75 @@ test("Réécrire, réponse perdue puis autre consigne : c'est une nouvelle deman
   assert.deepEqual(s.asked()[1].body, { feedback: "plus direct", version: 5 });
   assert.notEqual(s.asked()[1].id, s.asked()[0].id);
   assert.deepEqual(s.calls, ["p1", "p1"]);
+});
+
+// ---- « Réécrit » seulement si la réécriture est à l'écran (KIN-1736)
+const GONE = /^Cette réécriture n'est plus le texte actuel : le brouillon a changé depuis\./;
+const restoreElsewhere = s => Object.assign(s.post, { text: "ancienne version", version: s.post.version + 1 });
+const CHANGES = {
+  "« Restaurer » réussi, rechargement en échec": async s => { s.stateLost = 504; await s.act("restore"); s.stateLost = 0 },
+  "réponse de « Restaurer » perdue": async s => { s.lost.push(504); await s.act("restore") },
+  "brouillon restauré depuis un autre appareil": restoreElsewhere,
+};
+for (const [name, change] of Object.entries(CHANGES)) for (const redraw of [true, false]) {
+  test(`Réécrire, réponse perdue, ${name}${redraw ? "" : ", écran non redessiné"} : le clic ne dit pas « Réécrit », le suivant rappelle l'IA`, async () => {
+    const s = await rewriteLost(redraw);
+    await change(s);
+    assert.equal(s.post.text, "ancienne version");
+    await s.act("rewrite");
+    assert.deepEqual(s.calls, ["p1"], "l'IA n'est pas rappelée");
+    assert.ok(!s.ok().some(t => t.startsWith("Réécrit")));
+    assert.match(s.errors().at(-1), GONE);
+    assert.match(s.errors().at(-1), /cliquez de nouveau sur « Réécrire »/);
+    assert.equal(s.$('[data-edit="p1"]').value, "ancienne version", "l'écran montre le texte du serveur");
+    assert.equal(s.$('[data-fb="p1"]').value, "plus court", "la consigne reste");
+    await s.act("rewrite");
+    assert.deepEqual(s.calls, ["p1", "p1"]);
+    assert.notEqual(s.asked().at(-1).id, s.asked()[0].id);
+    assert.equal(s.$('[data-edit="p1"]').value, "réécriture 2");
+    assert.equal(s.$('[data-fb="p1"]').value, "");
+    assert.equal(s.ok().at(-1), "Réécrit");
+  });
+}
+
+test("Réécrire, réponse lue mais rechargement en échec : rien n'est annoncé, et le clic suivant ne paie pas l'IA deux fois", async () => {
+  const s = await rewriteLost(false);
+  s.stateLost = 504;
+  await s.act("rewrite"); await s.act("rewrite");
+  assert.deepEqual(s.ok(), []);
+  assert.match(s.errors().at(-1), /^Le serveur ne répond pas/);
+  assert.equal(s.$('[data-edit="p1"]').value, "bonjour");
+  s.stateLost = 0;
+  await s.act("rewrite");
+  assert.equal(new Set(s.asked().map(x => x.id)).size, 1);
+  assert.deepEqual(s.calls, ["p1"]);
+  assert.deepEqual(s.ok(), ["Réécrit"]);
+  assert.equal(s.$('[data-edit="p1"]').value, "réécriture 1");
+  assert.equal(s.$('[data-fb="p1"]').value, "");
+});
+
+test("Réécrire, brouillon changé depuis, avec une frappe pendant l'attente : elle reste, sans promettre une version de l'IA", async () => {
+  const s = await rewriteLost();
+  restoreElsewhere(s);
+  const done = s.act("rewrite");
+  s.type('[data-edit="p1"]', "ma frappe");
+  await done;
+  assert.match(s.errors().at(-1), /Votre frappe est gardée à l'écran\./);
+  assert.equal(s.$('[data-edit="p1"]').value, "ma frappe");
+  assert.ok(!s.$('[data-act="ai-show"]'));
+  assert.ok(!s.ok().some(t => /Réécrit|version de l'IA/.test(t)));
+});
+
+test("Réécrire, brouillon planifié ou retiré depuis un autre appareil : le message n'invite pas à cliquer", async () => {
+  for (const leave of [s => { restoreElsewhere(s).status = "scheduled"; s.post.scheduledAt = later }, s => { s.server.posts.shift() }]) {
+    const s = await rewriteLost();
+    leave(s);
+    await s.act("rewrite");
+    assert.match(s.errors().at(-1), GONE);
+    assert.doesNotMatch(s.errors().at(-1), /cliquez/);
+    assert.ok(!s.ok().includes("Réécrit"));
+    assert.deepEqual(s.calls, ["p1"]);
+  }
 });
 
 // ---- validation

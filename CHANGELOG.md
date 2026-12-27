@@ -46,6 +46,10 @@ dernière version.
   consigne part quand la réécriture a réussi.
 - **« Réécrire » après une réponse perdue** : cliquer de nouveau, même quand l'écran s'est redessiné entre-temps, rend la
   réécriture déjà faite au lieu de rappeler l'IA. Si le brouillon a été restauré ou enregistré depuis, l'IA est rappelée.
+- **« Réécrit » seulement quand c'est vrai** : le message attend que le texte réécrit soit à l'écran. Si le brouillon a changé
+  entre-temps (restauré ici sans que la page le sache, ou depuis un autre appareil), l'écran le dit, montre le texte actuel
+  et garde la consigne : l'IA n'est rappelée que par un nouveau clic. Si l'écran n'a pas pu se mettre à jour, rien n'est
+  annoncé, et cliquer de nouveau rend la réécriture déjà faite.
 - **« Restaurer cette version »** n'efface plus ce qui est tapé après le clic : votre frappe reste à l'écran, et « Voir la
   version restaurée » montre l'autre texte.
 

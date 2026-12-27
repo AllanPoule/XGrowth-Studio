@@ -240,11 +240,24 @@ function aiKept(p) {
 }
 // Action après laquelle le serveur garde un autre texte, écrit par l'IA ou restauré. Une frappe faite avant ou pendant
 // reste dans le champ : le message le dit, aussi quand elle arrive après la réponse, pendant le rechargement.
-async function aiWrite(b, ask, done, opts) {
+// seen : le serveur peut rendre le résultat d'une demande déjà traitée. « done » attend alors le texte rechargé, et seen dit
+// si c'est bien celui de la réponse. Rechargement en échec : rien n'est annoncé.
+async function aiWrite(b, ask, done, { seen, ...opts } = {}) {
   const id = b.dataset.id, typed = r => id in edits && edits[id] !== r.text;
-  let told = false;
+  let told = false, msg = null, current = true;
+  const say = p => { told = typed(p); return msg = told ? `${done}. ${keptMsg(id)}` : done };
+  if (seen) opts.loaded = p => {
+    const post = S.posts.find(x => x.id === id);
+    current = post?.version === p.version;
+    seen(current);
+    if (current) return toast(msg);
+    aiReady.delete(id);
+    toast("Cette réécriture n'est plus le texte actuel : le brouillon a changé depuis." + (typed(p) ? " Votre frappe est gardée à l'écran." : "")
+      + (post && isDraft(post) ? " Votre consigne reste dans son champ : cliquez de nouveau sur « Réécrire » pour l'appliquer au texte actuel." : ""), true);
+  };
   const r = await run(b, async () => { const p = await ask(id); aiReady.set(id, { version: p.version, restored: b.dataset.act === "restore" }); return p },
-    p => (told = typed(p)) ? `${done}. ${keptMsg(id)}` : done, opts);
+    p => { say(p); return seen ? null : msg }, opts);
+  if (!current) return;
   if (!typed(r)) aiReady.delete(id);
   else if (!told) toast(keptMsg(id));
 }
@@ -462,7 +475,7 @@ async function run(btn, fn, okMsg, opts = {}) {
       const keepFocus = snap && (!btn
         ? (!document.activeElement || document.activeElement === document.body)
         : (document.activeElement === btn || (!btn.isConnected && (!document.activeElement || document.activeElement === document.body))));
-      await refresh(keepFocus ? snap : null);
+      await refresh(keepFocus ? snap : null, () => opts.loaded?.(r));
     }
     return r;
   } catch (e) { toast(e.message, true); throw e }
@@ -476,7 +489,8 @@ async function run(btn, fn, okMsg, opts = {}) {
   }
 }
 
-async function refresh(snap) { S = await freshState(); syncNote(""); render(snap) }
+// loaded : appelée avec le nouvel état dans S, juste avant qu'il soit affiché
+async function refresh(snap, loaded) { S = await freshState(); syncNote(""); loaded?.(); render(snap) }
 
 // Composition en cours (accent, clavier mobile) : redessiner le champ la couperait. Le rendu attend sa fin.
 let composing = null;
@@ -1881,6 +1895,7 @@ const actions = {
     if (!fb) return setFieldError(el, "Écrivez d'abord ce qu'il faut changer");
     // version connue du post : un texte modifié depuis donne une autre demande, même avec la même consigne
     const path = `/api/posts/${id}/rewrite`, version = () => S.posts.find(x => x.id === id)?.version || 0;
+    let key;
     const ask = async () => {
       const before = version();
       await pushEdit(id);
@@ -1888,11 +1903,18 @@ const actions = {
       // envoyée. Elle repart telle quelle. Une autre écriture depuis, ou une retouche enregistrée par ce clic : nouvelle demande.
       const now = version(), last = { feedback: fb, version: now - 1 };
       const again = now === before && unanswered.has(requestKey(path, last));
-      const r = await api(path, again ? last : { feedback: fb, version: now });
-      if (notes.get("fb-" + id) === typed) notes.delete("fb-" + id);
+      const body = again ? last : { feedback: fb, version: now };
+      key = requestKey(path, body);
+      const request = unanswered.get(key) || newRequestId();
+      unanswered.set(key, request);
+      const r = await api(path, body);
+      // réponse lue, texte pas encore affiché : si le rechargement échoue, le clic suivant rend ce résultat sans rappeler l'IA
+      unanswered.set(key, request);
       return r;
     };
-    await aiWrite(b, ask, "Réécrit", { wait: "Réécriture…" });
+    // la consigne ne part que si la réécriture est à l'écran
+    const seen = current => { unanswered.delete(key); if (current && notes.get("fb-" + id) === typed) notes.delete("fb-" + id) };
+    await aiWrite(b, ask, "Réécrit", { wait: "Réécriture…", seen });
   },
   async "li-reply-draft"(b) {
     const el = $("#rp-target"), target = el.value.trim(), url = $("#rp-url").value.trim();
