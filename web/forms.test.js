@@ -13,7 +13,8 @@ const A = '[data-acc="alice"] ', C1 = '[data-camp="c1"] ', NEW = '[data-camp=""]
 const pain = id => ({ id, text: "douleur " + id, searches: ["recherche"], solution: "solution", verifiedOn: "ici", active: true });
 const camp = id => ({ id, name: "Campagne " + id, account: "alice", active: false, repliesPerDay: 10, gapMinutes: 15, authorCooldown: 7, searchesPerDay: 12, hours: "08-22", notes: "", pains: [pain(id + "a"), pain(id + "b")] });
 
-// Le serveur range ce qu'il reçoit, sans les espaces autour. hooks[url] retient ou fait échouer une réponse ;
+// Le serveur range ce qu'il reçoit, sans les espaces autour. hooks[url] retient ou fait échouer une réponse, après le
+// travail du serveur ; hooks[url].fail le refuse, hooks[url].before l'attend ou le refuse avant tout travail ;
 // hooks.state, celle du rechargement.
 function open(route) {
   const hooks = {}, sent = [], server = {
@@ -32,11 +33,13 @@ function open(route) {
       if (body === undefined) return {};
       sent.push({ url, body });
       if (hooks[url]?.fail) throw new Error("refusé");
+      if (hooks[url]?.before) return hooks[url].before();
       const b = trim(body);
       if (url === "/api/settings") Object.assign(server.settings, b);
       if (url === "/api/ai/select") server.ai = { provider: b.provider, model: b.model };
       if (url === "/api/accounts") server.accounts = server.accounts.map(a => a.name === b.name ? b : a);
-      if (url === "/api/campaigns") b.id ? Object.assign(server.campaigns.find(c => c.id === b.id), b) : server.campaigns.push({ ...b, id: "c3" });
+      if (url === "/api/campaigns") b.id ? Object.assign(server.campaigns.find(c => c.id === b.id), b) : server.campaigns.push({ ...b, id: "c" + (server.campaigns.length + 1) });
+      if (url === "/api/learnings" && b.text) server.learnings.push({ ...b, id: "k" + (server.learnings.length + 1), at: "2026-01-01T10:00:00Z" });
       const inbox = url.match(/^\/api\/accounts\/(\w+)\/inbox$/);
       if (inbox) Object.assign(server.inboxState.find(x => x.account === inbox[1]), b);
       if (url === "/api/accounts/alice/sources") server.accounts[0].sources = b.sources;
@@ -208,7 +211,8 @@ for (const [name, route, url, button, sel, typed, saved, other] of [
     assert.equal(app.get(sel), saved, "l'ancienne saisie ne revient pas");
   });
 
-  test(`${name} : ce qui est tapé pendant l'enregistrement reste ; enregistrement refusé, tout reste`, async () => {
+  // un formulaire qui crée est verrouillé pendant l'envoi : voir plus bas
+  if (name !== "leçon") test(`${name} : ce qui est tapé pendant l'enregistrement reste ; enregistrement refusé, tout reste`, async () => {
     const app = open(route);
     app.fill({ [sel]: typed });
     const release = await slowly(app, url, () => app.click(button));
@@ -279,6 +283,198 @@ test("un mot de passe n'est ni gardé ni reposé", async () => {
   await elsewhere(app, "settings");
   assert.equal(app.get(sel), "");
   assert.equal(app.get("#comp"), "Globex");
+});
+
+// ---- formulaires qui créent : jamais de doublon, jamais de saisie perdue sur un refus
+const UNSURE = /n'a pas confirmé l'action/;
+for (const c of [
+  { name: "campagne", route: "comments", url: "/api/campaigns", list: "campaigns", button: NEW + '[data-act="camp-save"]', main: NEW + '[data-cf="name"]', select: NEW + '[data-cf="account"]', elsewhere: '[data-act="cprompt-save"]',
+    values: { [NEW + '[data-cf="name"]']: "Neuve", [NEW + '[data-cf="account"]']: "bob", [NEW + '[data-cf="active"]']: true, [NEW + '[data-cf="notes"]']: "contexte", [NEW + '[data-cf="gapMinutes"]']: "20",
+      [NEW + '[data-pf="text"]']: "douleur neuve", [NEW + '[data-pf="active"]']: true },
+    async open(app) { await app.click('[data-act="camp-new"]'); await app.click(NEW + '[data-act="pain-add"]') },
+    closed: app => assert.ok(!app.$(NEW) && app.$('[data-act="camp-new"]').getAttribute("aria-expanded") === "false", "le formulaire est fermé") },
+  { name: "leçon", route: "settings", url: "/api/learnings", list: "learnings", button: '[data-act="learn"]', main: "#lt", select: "#la", elsewhere: '[data-act="guards-save"]',
+    values: { "#la": "bob", "#lt": "une leçon" }, async open() {}, closed: app => assert.deepEqual([app.get("#la"), app.get("#lt")], ["", ""], "le formulaire est vide") },
+]) {
+  const fields = Object.keys(c.values);
+  // saisie faite, bouton d'envoi avec le focus ; made() : ce qui a été créé sur le serveur
+  const start = async () => {
+    const app = open(c.route), n = app.server[c.list].length;
+    await c.open(app);
+    app.fill(c.values);
+    app.$(c.button).focus();
+    return { app, made: () => app.server[c.list].length - n, send: () => app.click(c.button) };
+  };
+  const waiting = (app, on) => {
+    const b = app.$(c.button), state = on ? "true" : null;
+    assert.deepEqual([b.getAttribute("aria-disabled"), b.getAttribute("aria-busy"), b.innerHTML.includes("spin")], [state, state, on]);
+    for (const sel of fields) {
+      const el = app.$(sel);
+      assert.ok(!el.disabled, sel + " garderait le focus");
+      if (el.tagName === "SELECT" || el.type === "checkbox") assert.equal(el.getAttribute("aria-disabled"), state, sel);
+      else assert.equal(!!el.readOnly, on, sel);
+      if (el.type === "checkbox") assert.equal(app.d.click(el).defaultPrevented, on, sel);
+    }
+    assert.deepEqual(app.$(c.select).querySelectorAll("option").filter(o => !o.disabled).map(o => o.getAttribute("value")), on ? ["bob"] : app.$(c.select).querySelectorAll("option").map(o => o.getAttribute("value")));
+  };
+
+  test(`créer une ${c.name}, rien n'est parti : la saisie revient, modifiable, et ne crée qu'un élément`, async () => {
+    const { app, made, send } = await start();
+    app.render(); app.render();
+    assert.deepEqual(app.values(fields), c.values);
+    waiting(app, false);
+    await send();
+    assert.equal(made(), 1);
+    c.closed(app);
+  });
+
+  test(`créer une ${c.name}, envoi en cours : verrouillé dès le clic et après un rendu, focus gardé, un seul envoi`, async () => {
+    const { app, made, send } = await start(), release = await slowly(app, c.url, send);
+    for (let i = 0; i < 3; i++) {
+      assert.deepEqual(app.values(fields), c.values);
+      waiting(app, true);
+      assert.ok(app.d.activeElement === app.$(c.button), "le focus reste sur le bouton");
+      await send();
+      app.render();
+    }
+    // une autre action finit et recharge l'état, focus dans un champ verrouillé
+    app.$(c.main).focus();
+    await app.click(c.elsewhere);
+    waiting(app, true);
+    assert.ok(app.d.activeElement === app.$(c.main), "le focus reste dans le champ");
+    assert.equal(app.sent.filter(x => x.url === c.url).length, 1);
+    await release();
+    assert.equal(made(), 1);
+    c.closed(app);
+    assert.deepEqual(app.errors(), []);
+  });
+
+  for (const redrawn of [false, true]) test(`créer une ${c.name}, refus lu${redrawn ? " après un rendu" : ""} : saisie, champs et bouton sont rendus`, async () => {
+    const { app, made, send } = await start(), gate = deferred();
+    app.hooks[c.url] = { before: () => gate.promise.then(() => { throw new Error("refusé") }) };
+    const done = send();
+    await settle();
+    if (redrawn) app.render();
+    gate.resolve(); await done; await settle();
+    app.hooks[c.url] = null;
+    assert.deepEqual(app.errors(), ["refusé"]);
+    for (let i = 0; i < 2; i++) {
+      assert.deepEqual(app.values(fields), c.values);
+      waiting(app, false);
+      // la mise à jour automatique attend, comme pour toute saisie non enregistrée
+      const view = app.$("#view");
+      app.d._active = null;
+      await app.poll();
+      assert.ok(app.$("#view") === view);
+      app.render();
+    }
+    assert.equal(made(), 0);
+    app.set(c.main, "corrigé");
+    app.render();
+    assert.equal(app.get(c.main), "corrigé");
+    await send();
+    assert.equal(made(), 1);
+    c.closed(app);
+  });
+
+  test(`créer une ${c.name}, acceptée : jamais reposée, ni pendant le rechargement ni après son échec`, async () => {
+    const { app, made, send } = await start(), gate = deferred();
+    app.hooks.state = () => gate.promise;
+    const done = send();
+    await settle();
+    waiting(app, true); // rien à retaper tant que l'écran n'est pas à jour
+    app.render();
+    c.closed(app);
+    gate.resolve(); await done; await settle();
+    c.closed(app);
+
+    const two = await start();
+    two.app.hooks.state = () => { throw new Error("panne") };
+    await two.send();
+    assert.deepEqual(two.app.errors(), ["panne"]);
+    two.app.render();
+    c.closed(two.app);
+    two.app.hooks.state = null;
+    await two.app.click(c.elsewhere);
+    c.closed(two.app);
+    assert.deepEqual([made(), two.made()], [1, 1]);
+  });
+
+  for (const [how, lost, message] of [
+    ["connexion coupée", () => { throw new TypeError("Failed to fetch") }, UNSURE],
+    ["relais en échec", () => ({ status: 504, json: async () => { throw new SyntaxError("Unexpected token <") } }), UNSURE],
+    ["page d'erreur", () => ({ status: 500, json: async () => { throw new SyntaxError("Unexpected token <") } }), /réponse invalide/],
+    ["JSON d'un relais", () => ({ status: 504, json: async () => ({ message: "timeout" }) }), /erreur/],
+  ]) for (const redrawn of [false, true]) test(`créer une ${c.name}, réponse perdue (${how}${redrawn ? ", après un rendu" : ""}) : le message reste, le rendu suivant referme`, async () => {
+    const { app, made, send } = await start(), gate = deferred();
+    app.hooks[c.url] = () => gate.promise.then(() => { throw Object.assign(new Error(), { lost }) });
+    const done = send();
+    await settle();
+    if (redrawn) app.render();
+    gate.resolve(); await done; await settle();
+    assert.equal(app.errors().length, 1);
+    assert.match(app.errors()[0], message);
+    app.render();
+    c.closed(app);
+    assert.equal(app.errors().length, 1);
+    assert.equal(made(), 1);
+  });
+
+  test(`créer une ${c.name} : quitter l'écran pendant l'envoi oublie la saisie, et le retour montre un formulaire neuf`, async () => {
+    const { app, made, send } = await start(), release = await slowly(app, c.url, send);
+    for (const r of ["home", c.route]) { app.location.hash = "#/" + r; app.render() }
+    c.closed(app);
+    await c.open(app);
+    waiting(app, false);
+    await release();
+    assert.equal(made(), 1);
+  });
+}
+
+test("Nouvelle campagne, envoi en cours : ni ligne ajoutée ou retirée, ni panneau refermé", async () => {
+  const app = open("comments"), pains = () => app.d.querySelectorAll(NEW + ".pain").length;
+  await app.click('[data-act="camp-new"]');
+  await app.click(NEW + '[data-act="pain-add"]');
+  app.set(NEW + '[data-cf="name"]', "Neuve");
+  const gate = deferred();
+  app.hooks["/api/campaigns"] = { before: () => gate.promise.then(() => { throw new Error("refusé") }) };
+  const done = app.click(NEW + '[data-act="camp-save"]');
+  await settle();
+  const all = ['[data-act="camp-new"]', NEW + '[data-act="pain-add"]', NEW + '[data-act="pain-del"]'];
+  for (let i = 0; i < 2; i++) {
+    for (const sel of all) { await app.click(sel); assert.equal(pains(), 1, sel) }
+    app.render();
+  }
+  gate.resolve(); await done; await settle();
+  await app.click(all[1]);
+  assert.equal(pains(), 2);
+  await app.click(all[2]);
+  assert.equal(pains(), 1);
+  await app.click(all[0]);
+  assert.ok(!app.$(NEW));
+});
+
+test("Nouvelle campagne : un premier envoi refusé après un aller-retour ne déverrouille pas le second", async () => {
+  const app = open("comments"), gates = [deferred(), deferred()], waits = gates.map(g => g.promise.then(() => { throw new Error("refusé") }));
+  let n = 0;
+  app.hooks["/api/campaigns"] = { before: () => waits[n++] };
+  const send = async name => {
+    await app.click('[data-act="camp-new"]');
+    app.set(NEW + '[data-cf="name"]', name);
+    const done = app.click(NEW + '[data-act="camp-save"]');
+    await settle();
+    return done;
+  };
+  const first = send("Une"); await settle();
+  for (const r of ["home", "comments"]) { app.location.hash = "#/" + r; app.render() }
+  const second = send("Deux"); await settle();
+  gates[0].resolve(); await first; await settle();
+  await app.click('[data-act="camp-new"]');
+  assert.equal(app.get(NEW + '[data-cf="name"]'), "Deux", "le panneau est resté ouvert");
+  gates[1].resolve(); await second; await settle();
+  assert.equal(app.get(NEW + '[data-cf="name"]'), "Deux");
+  await app.click('[data-act="camp-new"]');
+  assert.ok(!app.$(NEW), "refus lu : le panneau se referme de nouveau");
 });
 
 // ---- fournisseur d'IA : une carte à choisir, pas un champ

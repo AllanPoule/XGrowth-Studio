@@ -248,7 +248,8 @@ function loadStudio({ api = () => ({}), fetch, names = [], hash = "" } = {}) {
       const body = opt.body ? JSON.parse(opt.body) : undefined;
       calls.push({ url, body });
       try { const data = await api(url, body); return { status: 200, json: async () => ({ ok: true, data }) } }
-      catch (e) { return { status: 500, json: async () => ({ ok: false, error: { message: e.message } }) } }
+      // e.lost : la réponse n'arrive pas entière ; la fonction rend ce que fetch rendrait, ou lève son erreur
+      catch (e) { if (e.lost) return e.lost(); return { status: 500, json: async () => ({ ok: false, error: { message: e.message } }) } }
     }),
     requestAnimationFrame: f => frames.push(f),
     setTimeout: noop, clearTimeout: noop, setInterval: (f, ms) => intervals.push({ f, ms }), clearInterval: noop, addEventListener: (t, f) => { windowListeners.push({ t, f }) }, scrollTo: noop, scrollBy: o => { scrolled.push(o.top) }, confirm: () => true,

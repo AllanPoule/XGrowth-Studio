@@ -54,6 +54,10 @@ dernière version.
   n'efface plus ce qui est modifié et pas encore enregistré, cases, listes, types de posts et douleurs compris. Le panneau
   concerné reste ouvert, avec le curseur. Après un enregistrement réussi, l'écran montre les valeurs du serveur. Quitter
   l'écran oublie la saisie, comme avant.
+- **« Nouvelle campagne » et « Nouvelle leçon »** : pendant l'envoi, le formulaire reste à l'écran, verrouillé, même si une
+  autre action redessine la page : pas de second envoi, donc pas de doublon. Si le studio refuse, tout redevient
+  modifiable, saisie comprise. Une fois l'élément créé, ou si la réponse s'est perdue, la mise à jour suivante de l'écran
+  ferme ou vide le formulaire.
 - **« Restaurer cette version »** n'efface plus ce qui est tapé après le clic : votre frappe reste à l'écran, et « Voir la
   version restaurée » montre l'autre texte.
 

@@ -321,8 +321,9 @@ async function api(path, body, extra, unreadable = {}) {
   }
   // réponse lue, réussite ou erreur : le clic suivant est une nouvelle demande
   if (id && unanswered.get(key) === id) unanswered.delete(key);
+  // refused : le studio a répondu non. Toute autre erreur laisse un doute, l'action a pu réussir.
   if (r.status === 401 && !path.startsWith("/api/auth/")) { boot(); throw new Error("session expirée") }
-  if (!e.ok) { const err = new Error(e.error?.message || "erreur"); err.data = e.data; throw err }
+  if (!e.ok) throw Object.assign(new Error(e.error?.message || "erreur"), { data: e.data, refused: e.ok === false });
   if (path === "/api/state" && e.data) {
     // toujours des listes, même vides : l'interface les parcourt sans test
     for (const k of ["accounts", "posts", "items", "learnings", "rules", "log", "calendar"]) if (!Array.isArray(e.data[k])) e.data[k] = [];
@@ -791,7 +792,7 @@ function formSnap() {
   const kept = new Map();
   for (const el of $$(FORM_FIELDS, $("#root"))) {
     const was = formShown.get(el);
-    if (!was || el.type === "password") continue;
+    if (!was || el.type === "password" || creations.has(el.closest("[data-create]"))) continue;
     const value = formValue(el), sent = formSent.get(was.key);
     // enregistré, et un état plus récent est là : c'est lui qu'on affiche, sauf frappe faite depuis le clic
     if (value !== was.value && !(sent && sent.state !== S && sent.value === value)) kept.set(was.key, { el, value, fresh: !!el.closest('[data-camp=""]') });
@@ -821,6 +822,45 @@ function formRestore(kept) {
     for (let d = el.closest("details"); d; d = d.parentElement.closest("details")) d.open = true;
   }
 }
+// Formulaires qui créent un élément ([data-create]) : un second envoi ferait un doublon. Pendant l'envoi, un rendu remet
+// le même formulaire, verrouillé, avec son bouton en attente. Refus lu : il redevient une saisie non enregistrée.
+// Création acceptée ou réponse perdue : plus aucun rendu ne le repose.
+const creations = new WeakMap(); // formulaire -> "sending" ou "closed" ; absent : rien n'est parti
+async function create(b, path, body, okMsg) {
+  const form = b.closest("[data-create]");
+  try {
+    await run(b, async () => {
+      creations.set(form, "sending");
+      createLock(form, true);
+      try { const r = await api(path, body); creations.set(form, "closed"); return r }
+      catch (e) { if (e.refused) creations.delete(form); else creations.set(form, "closed"); throw e }
+    }, okMsg);
+  } finally { if (form.isConnected) createLock(form, false) }
+}
+// Un champ désactivé perdrait le focus. Une liste n'a pas de lecture seule : ses autres choix sont désactivés. Une case
+// verrouillée refuse le clic (écouteur de clic). L'attente du bouton d'envoi est affichée puis retirée par run.
+function createLock(form, on) {
+  const off = el => on ? el.setAttribute("aria-disabled", "true") : el.removeAttribute("aria-disabled");
+  for (const el of $$("input,textarea,select", form)) {
+    if (el.matches("select")) { off(el); for (const o of $$("option", el)) o.disabled = on && o.value !== el.value }
+    else if (el.type === "checkbox") off(el);
+    else el.readOnly = on;
+  }
+  $$("[data-act]", form).forEach(off);
+  if (form.matches("[data-camp]")) off($('[data-act="camp-new"]')); // refermer le panneau perdrait la saisie en cas de refus
+}
+const createSnap = () => $$("[data-create]", $("#root")).filter(form => creations.get(form) === "sending");
+function createRestore(forms) {
+  for (const form of forms) {
+    if (form.matches("[data-camp]") && $("#camp-new")) newCampaign($('[data-act="camp-new"]'));
+    const slot = $(`[data-create="${form.dataset.create}"]`);
+    if (!slot) continue; // écran quitté
+    slot.insertAdjacentElement("afterend", form);
+    slot.remove();
+    createLock(form, true);
+    dirty = true;
+  }
+}
 // Supprime une ligne éditable et replace le focus sur la ligne suivante, précédente, ou le bouton d'ajout (WCAG 2.4.3).
 function removeRowFocus(row, targetSel, fallback) {
   if (!row) return;
@@ -840,7 +880,7 @@ function render(fallbackSnap) {
   restoreEdits();
   if (routeChanged) picked = "";
   else if (picked && S.ai?.provider !== picked) S.ai = { provider: picked, model: "" };
-  const forms = formSnap(); // écran quitté : ses champs n'existent plus, rien n'est reposé
+  const sending = createSnap(), forms = formSnap(); // écran quitté : ses champs n'existent plus, rien n'est reposé
   dirty = false;
   const r = route(), c = counts();
   document.title = pageTitle(r);
@@ -882,6 +922,7 @@ function render(fallbackSnap) {
   $("#view").insertAdjacentHTML("afterbegin", liBanner());
   formDrawn($("#view"));
   formRestore(forms);
+  createRestore(sending);
   restoreFieldErrors();
   syncScrollers();
   scrollRestore(scrolls);
@@ -1750,7 +1791,7 @@ function vSettings(v) {
       <div class="row mt-14"><span class="spacer"></span><button class="btn primary" data-act="guards-save">Enregistrer</button></div></div>
     <h2>Vos retours et règles apprises</h2>
     <div class="card"><p class="small muted mt-0">Relus par l'IA avant chaque rédaction. Vos corrections à la main, demandes de réécriture et motifs de rejet arrivent ici d'eux-mêmes ; vous pouvez aussi noter une leçon.</p>
-      <div class="row row-end">${field("la", "Compte concerné", `<select id="la" class="w-auto"><option value="">Tous les comptes</option>${S.accounts.map(a => `<option value="${esc(a.name)}">@${esc(a.handle || a.name)}</option>`).join("")}</select>`)}${field("lt", "Nouvelle leçon", `<input id="lt" placeholder="Ex. : jamais de question rhétorique en accroche">`, "fx-1")}<button class="btn" data-act="learn">Ajouter</button></div>
+      <div class="row row-end" data-create="lesson">${field("la", "Compte concerné", `<select id="la" class="w-auto"><option value="">Tous les comptes</option>${S.accounts.map(a => `<option value="${esc(a.name)}">@${esc(a.handle || a.name)}</option>`).join("")}</select>`)}${field("lt", "Nouvelle leçon", `<input id="lt" placeholder="Ex. : jamais de question rhétorique en accroche">`, "fx-1")}<button class="btn" data-act="learn">Ajouter</button></div>
       ${feedbackList()}
       ${rulesBlock()}</div>
     <h2>Journal</h2>
@@ -2171,7 +2212,7 @@ const actions = {
   async "rule-review"(b) { await run(b, () => api(`/api/rules/${b.dataset.id}/review`, { days: (i => i && i.value !== i.dataset.default ? Number(i.value) || 0 : 0)($(`[data-review-days="${b.dataset.id}"]`)) }), "Échéance enregistrée", { form: $$(`[data-review-days="${b.dataset.id}"]`) }) },
   async "rule-merge"(b) { if (!confirm("Fusionner ces deux règles ? La seconde sera retirée.")) return; await run(b, () => api("/api/rules/merge", { ids: b.dataset.ids.split(",") }), "Règles fusionnées") },
   async "rule-revoke"(b) { await run(b, () => api(`/api/rules/${b.dataset.id}/revoke`, {}), "Règle retirée") },
-  async learn(b) { await run(b, () => api("/api/learnings", { account: $("#la").value, text: $("#lt").value }), "Leçon ajoutée", { form: $$("#la,#lt") }) },
+  async learn(b) { await create(b, "/api/learnings", { account: $("#la").value, text: $("#lt").value }, "Leçon ajoutée") },
   async unlearn(b) { await run(b, () => api(`/api/learnings/${b.dataset.id}/remove`, {})) },
 };
 
@@ -2391,6 +2432,7 @@ document.addEventListener("click", async e => {
   if (e.target.closest("[data-skip]")) { e.preventDefault(); $("#view")?.focus(); return }
   const go = e.target.closest("[data-go]");
   if (go) { location.hash = "#/" + go.dataset.go; return }
+  if (e.target.matches('input[aria-disabled="true"]')) { e.preventDefault(); return } // case verrouillée (createLock)
   const b = e.target.closest("[data-act]");
   if (!b) return;
   if (b.getAttribute("aria-disabled") === "true") { e.preventDefault(); return }
@@ -2844,7 +2886,7 @@ function campaignForm(c) {
     <div class="row mt-16"><label class="toggle"><input type="checkbox" data-cf="active" ${c.active ? "checked" : ""}><span class="sw"></span>Campagne active</label><span class="spacer"></span>
       ${c.id ? `<button class="btn ghost danger sm" data-act="camp-del" data-id="${esc(c.id)}">Supprimer</button>` : ""}<button class="btn primary" data-act="camp-save" data-id="${esc(c.id || "")}">Enregistrer</button></div>`;
   return c.id ? `<div class="card camp" data-camp="${esc(c.id)}"><details class="tune"><summary>${esc(c.name)} <span class="small muted">· @${esc(handleOf(c.account))} · ${(c.pains || []).filter(p => p.active).length} douleur(s) active(s)</span></summary>${inner}</details></div>`
-    : `<div class="camp" data-camp="">${inner}</div>`;
+    : `<div class="camp" data-camp="" data-create="campaign">${inner}</div>`;
 }
 
 function newCampaign(b) {
@@ -2871,7 +2913,8 @@ Object.assign(actions, {
   async "camp-new"(b) { newCampaign(b); dirty = true },
   async "camp-save"(b) {
     const box = b.closest("[data-camp]"), c = readCampaign(box);
-    if (b.dataset.id) { c.id = b.dataset.id }
+    if (!b.dataset.id) return create(b, "/api/campaigns", c, "Campagne enregistrée");
+    c.id = b.dataset.id;
     await run(b, () => api("/api/campaigns", c), "Campagne enregistrée", { form: $$(FORM_FIELDS, box) });
   },
   async "camp-del"(b) { if (confirm("Supprimer cette campagne ? Ses réponses déjà rédigées restent dans l'onglet.")) await run(b, () => api(`/api/campaigns/${b.dataset.id}/remove`, {}), "Campagne supprimée") },
