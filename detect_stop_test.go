@@ -62,7 +62,8 @@ func TestDetectionTimeoutStopsTheProcessGroup(t *testing.T) {
 	for _, out := range []string{"", " >/dev/null 2>&1"} {
 		t.Run("sortie"+out, func(t *testing.T) {
 			p := newProcs(t)
-			fakeDetected(t, p.hang(out))
+			// une version écrite puis un arrêt au délai : elle n'est pas retenue
+			fakeDetected(t, "echo 'codex-cli partiel'\n"+p.hang(out))
 			setDetectTimeout(t, time.Second)
 			if v := codexVersion(DetectProviders(true)); v != "" {
 				t.Errorf("version %q", v)
@@ -157,9 +158,13 @@ func TestSignalDuringProvidersCommandLeavesNoProcess(t *testing.T) {
 	}
 	done := make(chan error, 1)
 	go func() { done <- cmd.Wait() }()
-	// bien moins que le délai de détection : c'est le signal qui l'arrête
+	start := time.Now()
 	if err := soon(t, done, "providers"); err != nil {
 		t.Logf("%v : %s %s", err, out, errOut)
+	}
+	// bien moins que le délai de détection : c'est le signal qui l'arrête
+	if d := time.Since(start); d > 5*time.Second {
+		t.Errorf("arrêt en %v", d)
 	}
 	gone(t, p, "cli", "enfant")
 }

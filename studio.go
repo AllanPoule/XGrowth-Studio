@@ -1390,7 +1390,7 @@ func (s *Studio) addItem(ctx context.Context, account, ref string) (it *Item, ex
 	it = itemFromTweet(a.Name, "manual", *t, s.now())
 	err = s.store.Update(func(d *Data) error {
 		for _, old := range d.Items {
-			if it.TweetID != "" && old.Account == it.Account && old.TweetID == it.TweetID {
+			if old.Account == it.Account && old.TweetID == id { // id : jamais vide
 				if old.Status == ItemIgnored {
 					old.Status = ItemPending
 				}
