@@ -7,9 +7,9 @@ const { loadStudio } = require("../scripts/minidom.js");
 const ATTR = 'mot" data-pwn="1', TAG = "<img src=x>";
 const settle = async () => { for (let i = 0; i < 8; i++) await new Promise(r => setImmediate(r)) };
 
-function open(route, { post = {}, account = "a", api = () => ({}) } = {}) {
+function open(route, { post = {}, account = "a", platform, api = () => ({}) } = {}) {
   const S = {
-    accounts: [{ name: account, handle: "a", timezone: "UTC" }],
+    accounts: [{ name: account, handle: "a", platform, timezone: "UTC" }],
     posts: [{ id: "p1", account, text: "texte", status: "draft", version: 1, createdAt: "2026-01-01T10:00:00Z", ...post }],
     items: [], learnings: [], rules: [], log: [], calendar: [], settings: {},
   };
@@ -60,6 +60,25 @@ test("tests d'échappement : la clé de défilement, qui contient le nom du comp
   assert.ok(week.dataset.scroll.startsWith(`Calendrier de la semaine|${ATTR}|`), week.dataset.scroll);
   app.clean();
 });
+
+// Aides LinkedIn : six textes écrits par l'IA, un test chacun. Chaque test ne piège que le sien : il échoue quand on retire
+// l'esc() de ce texte, et seulement celui-là.
+const AID_TEXTS = {
+  "le texte de l'accroche": ["li-hooks", { hooks: [TAG] }, out => out.querySelector("span.fx-1").textContent, TAG],
+  "l'attribut data-hook": ["li-hooks", { hooks: [ATTR] }, out => out.querySelector('[data-act="li-hook-apply"]').dataset.hook, ATTR],
+  "la version de l'Humanizer": ["li-humanize", { text: TAG, changes: ["changement"] }, out => out.querySelector(".sample").textContent, TAG],
+  "la liste des changements de l'Humanizer": ["li-humanize", { text: "version", changes: [TAG] }, out => out.querySelector("li").textContent, TAG],
+  "la zone d'une suggestion de l'audit": ["li-audit", { suggestions: [{ area: TAG, advice: "conseil" }] }, out => out.querySelector("li b").textContent, TAG],
+  "le conseil d'une suggestion de l'audit": ["li-audit", { suggestions: [{ area: "zone", advice: TAG }] }, out => out.querySelector("li").textContent, "zone : " + TAG],
+};
+for (const [what, [act, reply, read, want]] of Object.entries(AID_TEXTS)) {
+  test(`tests d'échappement : ${what}, écrit par l'IA`, async () => {
+    const app = open("queue", { platform: "linkedin", api: () => ({ chars: 1, hookChars: 1, tics: [], ...reply }) });
+    await app.d.click(app.$(`[data-act="${act}"]`)).done;
+    assert.equal(read(app.$('[data-li-out="p1"]')), want);
+    app.clean();
+  });
+}
 
 test("tests d'échappement : le message d'erreur des statistiques, sans chiffres puis avec", async () => {
   let fail = true;
