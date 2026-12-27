@@ -2432,7 +2432,7 @@ document.addEventListener("click", async e => {
   if (e.target.closest("[data-skip]")) { e.preventDefault(); $("#view")?.focus(); return }
   const go = e.target.closest("[data-go]");
   if (go) { location.hash = "#/" + go.dataset.go; return }
-  if (e.target.matches('input[aria-disabled="true"]')) { e.preventDefault(); return } // case verrouillée (createLock)
+  if (e.target.closest('input[aria-disabled="true"]')) { e.preventDefault(); return } // case verrouillée (createLock)
   const b = e.target.closest("[data-act]");
   if (!b) return;
   if (b.getAttribute("aria-disabled") === "true") { e.preventDefault(); return }
