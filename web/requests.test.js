@@ -38,7 +38,10 @@ function open(route, { posts = [], routes = {}, state = {} } = {}) {
   const app = loadStudio({
     hash: "#/" + route, names: ["api", "render", "edits", "store"],
     fetch: async (url, opt = {}) => {
-      if (opt.method !== "POST") return { status: 200, json: async () => ({ ok: true, data: structuredClone(server) }) };
+      if (opt.method !== "POST") {
+        if (url === "/api/state" && s.stateLost) return { status: s.stateLost, json: async () => { throw new SyntaxError("Unexpected token <") } };
+        return { status: 200, json: async () => ({ ok: true, data: structuredClone(server) }) };
+      }
       const body = JSON.parse(opt.body), id = opt.headers[HEADER];
       sent.push({ url, id, body });
       let envelope;
@@ -336,6 +339,46 @@ test("LinkedIn : contrôle refusé sans validation en attente, rien n'est valid�
   await s.click('[data-act="validate"]');
   assert.equal(s.validations().length, 0);
   assert.deepEqual(s.errors(), ["contrôle refusé"]);
+});
+
+// Tics acceptés, validation sans réponse, puis contrôle refusé alors que le serveur a le post dans l'état donné.
+async function refusedAfterLoss(change) {
+  let refused = false;
+  const s = linkedin({ tics: (b, p) => {
+    if (refused) throw new Error("écriture impossible");
+    return { post: p, needsAck: true, tics: [{ rule: "r", severity: "haute", excerpt: "e" }] };
+  } });
+  s.lost.push(502);
+  await s.click('[data-act="validate"]');
+  assert.deepEqual(s.validations().map(x => x.body), [{ by: "Alice", ackTics: true }]);
+  refused = true;
+  change(s);
+  await s.click('[data-act="validate"]');
+  return s;
+}
+
+for (const status of ["draft", "failed", "rejected", "absent"]) {
+  test(`LinkedIn : contrôle refusé et post ${status} sur le serveur, l'accord en attente ne repart pas`, async () => {
+    const s = await refusedAfterLoss(({ server }) => {
+      if (status === "absent") server.posts.length = 0;
+      else server.posts[0] = draft({ account: "li", line: "perso", status }); // la validation n'est jamais arrivée
+    });
+    assert.equal(s.validations().length, 1);
+    assert.equal(s.server.posts[0]?.status, status === "absent" ? undefined : status);
+    assert.equal(s.errors().at(-1), "écriture impossible");
+    assert.deepEqual(s.ok(), []);
+  });
+}
+
+test("LinkedIn : contrôle refusé et état illisible, rien ne repart ; état relu, la validation est retrouvée", async () => {
+  const s = await refusedAfterLoss(s => { s.stateLost = 504 });
+  assert.equal(s.validations().length, 1);
+  assert.match(s.errors().at(-1), /^Le serveur ne répond pas/);
+  s.stateLost = 0;
+  await s.click('[data-act="validate"]');
+  const [a, b] = s.validations();
+  assert.equal(b.id, a.id);
+  assert.match(s.ok().join(), /^Planifié/);
 });
 
 test("LinkedIn : contrôle resté sans réponse, la validation en attente ne repart pas", async () => {

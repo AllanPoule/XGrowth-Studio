@@ -2134,11 +2134,15 @@ async function doValidate(b, extra) {
     const post = S.posts.find(x => x.id === id);
     if (post && isLI(post.account)) {
       // contrôle anti-tics lancé au moment de la validation, résultat affiché avant confirmation
-      const c = await api(`/api/posts/${id}/tics`, {}).catch(e => {
+      const c = await api(`/api/posts/${id}/tics`, {}).catch(async e => {
         // Contrôle refusé par le serveur (e.data) alors qu'une validation est restée sans réponse : le post est sans
         // doute déjà validé. La même demande repart telle quelle ; le serveur la reconnaît, ou la refuse.
         const sent = "data" in e && [extra, { ...extra, ackTics: true }].find(x => unanswered.has(requestKey(path, { by, ...x })));
         if (!sent) throw e;
+        // Le contrôle peut aussi être refusé pour une autre raison (écriture impossible). Un post encore à valider
+        // serait alors planifié avec un ancien accord sur les tics : rien ne repart, ni si l'état ne se lit pas.
+        const now = (await api("/api/state")).posts.find(x => x.id === id);
+        if (!now || isDraft(now) || now.status === "rejected") throw e;
         extra = sent;
         return {};
       });
