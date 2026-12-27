@@ -4,8 +4,9 @@ package main
 // processus de son groupe, et l'arrêt du studio attend la fin des demandes qui
 // en ont lancé une.
 //
-// Limite : un sous-processus qui se détache exprès (setsid) quitte le groupe et
-// n'est pas arrêté. Il ne retient ni la demande ni l'arrêt du studio.
+// Limite : un sous-processus qui se détache exprès (setsid) ou qui change
+// seulement de groupe (setpgid) n'est pas arrêté. Il ne retient ni la demande ni
+// l'arrêt du studio.
 
 import (
 	"context"

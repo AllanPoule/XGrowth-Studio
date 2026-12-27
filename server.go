@@ -39,7 +39,8 @@ type ServeOptions struct {
 
 func serve(ctx context.Context, st *Studio, opt ServeOptions) error {
 	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
+	release := detectionsStopWith(ctx)
+	defer func() { cancel(); release() }()
 	opt.requests = newRequestLog(ctx, st.now)
 	clis := &cliRequests{ctx: ctx}
 	srv := &http.Server{Addr: opt.Addr, Handler: clis.handler(buildHandler(st, opt)), ReadHeaderTimeout: 10 * time.Second}

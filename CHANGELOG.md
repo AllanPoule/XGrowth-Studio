@@ -140,12 +140,15 @@ dernière version.
 - **Actualiser sans compte suivi** : l'écran affiche « Aucune cible suivie » au lieu d'une erreur technique, et
   `xgrowth fetch` rend une liste vide au lieu de `null`.
 - **Détection des IA** : une CLI dont un sous-processus garde la sortie ouverte ne retient plus la détection, ni l'écran
-  principal, au-delà du délai prévu (10 s, plus 1 s pour fermer la sortie).
+  principal, au-delà du délai prévu (10 s, plus 2 s pour fermer la sortie). Au délai, et à l'arrêt du studio, la CLI
+  et les processus de son groupe sont arrêtés.
 - **CLI d'IA arrêtée avec ses sous-processus** : délai dépassé, demande annulée ou studio arrêté, la CLI et les processus
   de son groupe s'arrêtent ensemble. Un sous-processus qui garde la sortie ouverte ne bloque plus la demande, qui rend la
   main 2 s au plus après le délai. L'arrêt du studio attend la fin des demandes qui ont lancé une CLI (5 s au plus), et
   fermer le terminal l'arrête proprement, sauf sous `nohup`. Une réponse complète déjà écrite par la CLI est gardée,
-  même si la CLI doit être arrêtée ensuite. Un sous-processus qui se détache exprès (`setsid`) n'est pas arrêté.
+  même si la CLI doit être arrêtée ensuite. Un sous-processus qui se détache exprès (`setsid`) ou qui change seulement
+  de groupe (`setpgid`) n'est pas arrêté. Une CLI Claude Code arrêtée après une sortie sans réponse dit le délai ou
+  l'interruption, et non un problème de connexion.
 - **Échecs de l'IA à l'écran** : un tri, une actualité, une analyse, une campagne ou une idée qui échoue s'affiche en
   erreur, sans coche verte, et un résultat partiel dit ce qui a réussi et ce qui a échoué. Le texte du fournisseur
   d'IA est remplacé partout (écran, API, CLI, journal) par une phrase fixe, qui dit la cause quand elle est reconnue
