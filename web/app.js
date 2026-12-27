@@ -275,10 +275,21 @@ const PROVIDER_STYLE = {
 };
 
 // ------------------------------------------------------------------ API
+// Demandes dont une répétition rappellerait l'IA, créerait un doublon ou afficherait une fausse erreur : elles portent un
+// identifiant que le serveur reconnaît (requests.go). Mêmes routes que postOnce dans server.go, plus la validation.
+const ONCE_RE = /^\/api\/(draft|write|reply|reply-draft|triage|news\/draft|reddit\/(draft|add-url)|rules\/(synthesize|analyze)|ideas\/(suggest|[^/]+\/draft)|inbox\/[^/]+\/draft|accounts\/[^/]+\/plan-week|campaigns\/[^/]+\/run|posts\/[^/]+\/(rewrite|validate))$/;
+// chemin et corps envoyés → identifiant, tant qu'aucune réponse n'a été lue : la même demande repart avec le même
+const unanswered = new Map();
+const requestKey = (path, body) => path + "\n" + JSON.stringify(body);
+// pas de crypto.randomUUID : absente quand le studio est ouvert en HTTP ailleurs que sur localhost
+const newRequestId = () => [...crypto.getRandomValues(new Uint8Array(16))].map(b => b.toString(16).padStart(2, "0")).join("");
 // extra : options de fetch en plus ; unreadable : phrase par statut quand la réponse n'est pas du JSON
 async function api(path, body, extra, unreadable = {}) {
   const opt = { ...(body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json", "X-XGrowth": "1" }, body: JSON.stringify(body) }), ...extra };
   const write = opt.method === "POST";
+  const key = body !== undefined && ONCE_RE.test(path) ? requestKey(path, body) : "";
+  const id = key && (unanswered.get(key) || newRequestId());
+  if (id) { unanswered.set(key, id); opt.headers["X-XGrowth-Request"] = id }
   // accès (connexion, installation, déconnexion) : aucun texte à vérifier
   const down = write && !path.startsWith("/api/auth/") ? UNSURE_MSG : DOWN_MSG;
   if (write) { writes++; writing++ }
@@ -294,6 +305,8 @@ async function api(path, body, extra, unreadable = {}) {
     if (x?.name !== "SyntaxError" || [502, 503, 504].includes(r.status)) throw new Error(down);
     throw new Error("réponse invalide du serveur (" + r.status + ")");
   }
+  // réponse lue, réussite ou erreur : le clic suivant est une nouvelle demande
+  if (id && unanswered.get(key) === id) unanswered.delete(key);
   if (r.status === 401 && !path.startsWith("/api/auth/")) { boot(); throw new Error("session expirée") }
   if (!e.ok) { const err = new Error(e.error?.message || "erreur"); err.data = e.data; throw err }
   if (path === "/api/state" && e.data) {
@@ -1796,7 +1809,9 @@ const actions = {
   async rewrite(b) {
     const id = b.dataset.id, el = $(`[data-fb="${id}"]`), fb = el.value.trim();
     if (!fb) return setFieldError(el, "Écrivez d'abord ce qu'il faut changer");
-    await aiWrite(b, () => pushThen(id, "rewrite", { feedback: fb }), "Réécrit", { wait: "Réécriture…" });
+    // version connue du post : un texte modifié depuis donne une autre demande, même avec la même consigne
+    const ask = async () => { await pushEdit(id); return api(`/api/posts/${id}/rewrite`, { feedback: fb, version: S.posts.find(x => x.id === id)?.version || 0 }) };
+    await aiWrite(b, ask, "Réécrit", { wait: "Réécriture…" });
   },
   async "li-reply-draft"(b) {
     const el = $("#rp-target"), target = el.value.trim(), url = $("#rp-url").value.trim();
@@ -2098,26 +2113,49 @@ function bindDraftEditors(root) {
   });
 }
 
+// Une demande répétée rend le post dans son état actuel : il a pu partir, ou échouer, depuis.
+function validatedMsg(p) {
+  switch (p.status) {
+    case "validated": case "publishing": return "Validé : publication dans la minute";
+    case "published": return "Publié";
+    case "manual": return "À publier à la main";
+    case "uncertain": return { err: true, msg: "Envoi non confirmé : vérifiez sur le compte avant de recommencer" };
+    case "failed": return { err: true, msg: "La publication a échoué" + (p.error ? " : " + p.error : "") };
+    default: return `Planifié ${rel(p.scheduledAt)} (${fmtDate(p.scheduledAt)})`;
+  }
+}
+
 async function doValidate(b, extra) {
   let by = who() || $("#who")?.value.trim();
   if (!by) { by = (prompt("Votre nom, pour signer la validation :") || "").trim(); if (!by) return; store.set("who", by) }
-  const id = b.dataset.id;
+  const id = b.dataset.id, path = `/api/posts/${id}/validate`;
   await run(b, async () => {
     await pushEdit(id);
     const post = S.posts.find(x => x.id === id);
     if (post && isLI(post.account)) {
       // contrôle anti-tics lancé au moment de la validation, résultat affiché avant confirmation
-      const c = await api(`/api/posts/${id}/tics`, {});
+      const c = await api(`/api/posts/${id}/tics`, {}).catch(async e => {
+        // Contrôle refusé par le serveur (e.data) alors qu'une validation est restée sans réponse : le post est sans
+        // doute déjà validé. La même demande repart telle quelle ; le serveur la reconnaît, ou la refuse.
+        const sent = "data" in e && [extra, { ...extra, ackTics: true }].find(x => unanswered.has(requestKey(path, { by, ...x })));
+        if (!sent) throw e;
+        // Le contrôle peut aussi être refusé pour une autre raison (écriture impossible). Un post encore à valider
+        // serait alors planifié avec un ancien accord sur les tics : rien ne repart, ni si l'état ne se lit pas.
+        const now = (await api("/api/state")).posts.find(x => x.id === id);
+        if (!now || isDraft(now) || now.status === "rejected") throw e;
+        extra = sent;
+        return {};
+      });
       if (c.needsAck) {
         const lines = c.tics.map(t => `- ${t.rule} (${t.severity}) : « ${t.excerpt} »`).join("\n");
         if (!confirm(`Tics d'IA repérés dans ce post :\n${lines}\n\nJe garde ces formulations et je valide ?`)) throw new Error("Validation annulée : corrigez les formulations repérées");
         extra = { ...extra, ackTics: true };
       }
     }
-    const done = await api(`/api/posts/${id}/validate`, { by, ...extra });
+    const done = await api(path, { by, ...extra });
     slotDrafts.delete(id);
     return done;
-  }, r => r.status === "validated" ? "Validé : publication dans la minute" : `Planifié ${rel(r.scheduledAt)} (${fmtDate(r.scheduledAt)})`);
+  }, validatedMsg);
 }
 
 async function mkReply(b, quote) {
