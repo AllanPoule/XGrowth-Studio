@@ -924,9 +924,10 @@ function liTools(p) {
 
 // Consigne de « Réécrire » et lien de « Marquer publié » pas encore envoyés : identifiant du champ -> saisie. Un rendu les
 // repose. La consigne est oubliée quand la réécriture a réussi, sauf si elle a changé depuis le clic ; un post publié ou
-// rejeté, lui, quitte la liste des brouillons.
+// rejeté, lui, quitte la liste des brouillons. Pas « change » : un champ retiré par un rendu peut l'émettre, et remettrait
+// la consigne qui vient de partir.
 const notes = new Map();
-for (const ev of ["input", "change"]) document.addEventListener(ev, e => {
+document.addEventListener("input", e => {
   const d = e.target?.dataset;
   if (d?.fb || d?.rurl) notes.set(e.target.id, e.target.value);
 });
@@ -1879,9 +1880,15 @@ const actions = {
     const id = b.dataset.id, el = $(`[data-fb="${id}"]`), typed = el.value, fb = typed.trim();
     if (!fb) return setFieldError(el, "Écrivez d'abord ce qu'il faut changer");
     // version connue du post : un texte modifié depuis donne une autre demande, même avec la même consigne
+    const path = `/api/posts/${id}/rewrite`, version = () => S.posts.find(x => x.id === id)?.version || 0;
     const ask = async () => {
+      const before = version();
       await pushEdit(id);
-      const r = await api(`/api/posts/${id}/rewrite`, { feedback: fb, version: S.posts.find(x => x.id === id)?.version || 0 });
+      // Réponse perdue, puis écran redessiné : le post montre la version écrite par cette demande, une de plus que celle
+      // envoyée. Elle repart telle quelle. Une autre écriture depuis, ou une retouche enregistrée par ce clic : nouvelle demande.
+      const now = version(), last = { feedback: fb, version: now - 1 };
+      const again = now === before && unanswered.has(requestKey(path, last));
+      const r = await api(path, again ? last : { feedback: fb, version: now });
       if (notes.get("fb-" + id) === typed) notes.delete("fb-" + id);
       return r;
     };

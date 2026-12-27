@@ -155,10 +155,11 @@ class El {
   querySelector(sel) { return this.querySelectorAll(sel)[0] || null }
   addEventListener(t, f) { (this._ls[t] ||= []).push(f) }
   removeEventListener(t, f) { this._ls[t] = (this._ls[t] || []).filter(x => x !== f) }
-  // comme un navigateur : sans effet sur un élément détaché, désactivé ou non focalisable
+  // comme un navigateur : sans effet sur un élément détaché, désactivé ou non focalisable. Le CSS n'est pas lu :
+  // un test qui a besoin des champs cachés pose document.concealed = el => …
   focus() {
     const natif = /^(BUTTON|INPUT|SELECT|TEXTAREA|SUMMARY)$/.test(this.tagName) || (this.tagName === "A" && this.hasAttribute("href"));
-    if (!this.isConnected || this.disabled || !(natif || this.hasAttribute("tabindex"))) return;
+    if (!this.isConnected || this.disabled || !(natif || this.hasAttribute("tabindex")) || this._doc.concealed?.(this)) return;
     const prev = this._doc.activeElement;
     if (prev === this) return;
     this._doc._active = this;

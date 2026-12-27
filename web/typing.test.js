@@ -24,7 +24,7 @@ function open({ route = "queue", kind = "" } = {}) {
     fetch: async (url, opt = {}) => {
       const reply = (data, status = 200) => ({ status, json: async () => ({ ok: status === 200, data, error: { message: data } }) });
       if (url === "/api/state") { const data = structuredClone(server); await hooks.state?.(); return reply(data) }
-      if (opt.method !== "POST") return reply({});
+      if (opt.method !== "POST") { await hooks[url]?.(); return reply(url.startsWith("/api/providers") ? [] : {}) }
       const body = JSON.parse(opt.body), [, id, act] = url.match(/^\/api\/posts\/(\w+)\/(.+)$/) || [], cur = server.posts.find(p => p.id === id);
       sent.push({ url, act, body, request: opt.headers["X-XGrowth-Request"] });
       const write = text => Object.assign(cur, { text, version: cur.version + 1 });
@@ -102,6 +102,20 @@ test("champ disparu : rien d'autre ne prend le focus et la page ne bouge pas", a
   assert.deepEqual(app.scrolled, []);
 });
 
+test("panneau refermé pendant l'action : sa saisie n'est pas reposée dans le champ caché", async () => {
+  const app = open(), at = () => app.$("#at-p1"), toggle = () => app.d.click(app.$('[data-act="validate-at"][data-id="p1"]'));
+  app.d.concealed = el => !!el.closest(".hidden");
+  toggle();
+  const release = await slowly(app, "restore", () => app.d.click(app.$('[data-act="restore"][data-id="p2"]')).done);
+  app.type(at(), "2026-01-07T10:00");
+  toggle(); // le clic ne déplace pas le focus, comme sur un téléphone
+  assert.ok(app.d.activeElement === at());
+  await release();
+  assert.ok(at().closest(".hidden"));
+  assert.equal(at().value, "");
+  assert.ok(app.d.activeElement !== at());
+});
+
 test("changement d'écran : le titre reçoit le focus, pas l'ancien champ", () => {
   const app = open(), who = () => app.$("#who"); // ce champ existe sur les deux écrans
   app.type(who(), "Alice");
@@ -130,6 +144,18 @@ test("un autre champ : ce qui est tapé pendant l'action reste, ce qui a été e
   const kept = ref();
   await app.poll();
   assert.ok(ref() === kept);
+});
+
+test("deux rendus à la suite : ce qui est tapé pendant l'action reste après le second aussi", async () => {
+  const app = open({ route: "compose" }), ref = () => app.$("#ref");
+  app.type(ref(), "https://x.com/a/status/1");
+  const release = await slowly(app, "state", () => app.d.click(app.$('[data-act="mk-reply"]')).done);
+  app.type(ref(), "https://x.com/a/status/2");
+  await release();
+  const first = ref();
+  app.render();
+  assert.ok(ref() !== first);
+  assert.equal(ref().value, "https://x.com/a/status/2");
 });
 
 test("sujet tapé pendant une génération : il reste, aussi dans le navigateur ; un nom fini par une espace ne casse rien", async () => {
@@ -167,6 +193,29 @@ test("composition en cours : l'écran attend sa fin, puis le curseur est gardé"
   assert.equal(app.area().value, "forê");
   assert.ok(app.d.activeElement === app.area());
 });
+
+// Chaque bouton redessine l'écran par son propre chemin : [écran, réponse retenue, bouton, champ en composition]
+for (const [name, route, hook, button, field] of [
+  ["Enregistrer", "queue", "state", '[data-act="save"][data-id="p1"]', '[data-fb="p2"]'],
+  ["Générer", "compose", "state", '[data-act="generate"]', "#brief-compose"],
+  ["Détecter à nouveau", "settings", "/api/providers?refresh=1", '[data-act="ai-refresh"]', '[data-setting="ruleReviewDays"]'],
+]) {
+  test(`composition pendant « ${name} » : l'écran attend sa fin`, async () => {
+    const app = open({ route });
+    if (route === "queue") app.type(app.area(), "ma retouche");
+    const release = await slowly(app, hook, () => app.d.click(app.$(button)).done);
+    const el = app.$(field);
+    el.focus();
+    app.d.dispatch(el, "compositionstart");
+    const done = release();
+    await settle();
+    assert.ok(app.$(field) === el, "le champ n'est pas touché pendant la composition");
+    app.d.dispatch(el, "compositionend");
+    await done;
+    assert.ok(app.$(field) !== el, "l'écran est redessiné ensuite");
+    assert.ok(app.d.activeElement === app.$(field));
+  });
+}
 
 test("composition pendant un conflit : l'écran attend aussi", async () => {
   const app = open();
@@ -229,6 +278,17 @@ test("après un conflit, la consigne de « Réécrire » est toujours dans son c
   await app.press("rewrite");
   assert.deepEqual(app.of("rewrite").map(x => x.body.feedback), ["plus court"]);
   assert.equal(app.fb().value, "", "envoyée : le champ se vide");
+});
+
+test("consigne envoyée, champ retiré avec le focus : elle ne revient pas", async () => {
+  const app = open(), sent = app.fb();
+  app.type(sent, "plus court");
+  // le champ garde le focus au clic, comme sur un téléphone ; le navigateur émet « change » quand le rendu le retire
+  await app.d.click(app.$('[data-act="rewrite"][data-id="p1"]')).done;
+  assert.ok(app.fb() !== sent);
+  app.d.dispatch(sent, "change");
+  app.render();
+  assert.equal(app.fb().value, "");
 });
 
 test("après un conflit, le lien Reddit est toujours dans son champ", async () => {

@@ -44,6 +44,8 @@ dernière version.
   l'écran attend sa fin.
 - **Lien Reddit et consigne de « Réécrire »** : ils restent dans leur champ après un conflit ou une mise à jour. La
   consigne part quand la réécriture a réussi.
+- **« Réécrire » après une réponse perdue** : cliquer de nouveau, même quand l'écran s'est redessiné entre-temps, rend la
+  réécriture déjà faite au lieu de rappeler l'IA. Si le brouillon a été restauré ou enregistré depuis, l'IA est rappelée.
 - **« Restaurer cette version »** n'efface plus ce qui est tapé après le clic : votre frappe reste à l'écran, et « Voir la
   version restaurée » montre l'autre texte.
 
