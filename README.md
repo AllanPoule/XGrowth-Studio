@@ -106,6 +106,8 @@ JSON Schema.
   et que le fichier d'origine n'a pas changé entre-temps.
   Claude Code lit sa connexion dans son dossier habituel. Une CLI compromise ou boguée verrait donc ces identifiants.
 - Le modèle peut toujours produire un texte trompeur ; c'est pourquoi rien ne se publie sans validation humaine.
+- À l'arrêt d'une CLI, les processus de son groupe s'arrêtent avec elle. Un sous-processus qui se détache exprès
+  (`setsid`) y échappe.
 - Une nouvelle version d'une CLI peut ajouter un outil que la configuration ne connaît pas encore : revérifier après
   une mise à jour majeure.
 
