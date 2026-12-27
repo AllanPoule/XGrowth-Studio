@@ -438,6 +438,7 @@ const segGroup = (label, items, id = "", cls = "") => `<div class="seg${cls && "
 function bindSeg(sel, root, pick) {
   const all = $$(sel + " button", root);
   for (const b of all) b.onclick = () => {
+    if (b.getAttribute("aria-disabled") === "true") return; // verrouillée (createLock)
     pick(b);
     for (const x of all) { x.classList.toggle("on", x === b); x.setAttribute("aria-pressed", String(x === b)) }
   };
@@ -769,30 +770,42 @@ function typingRestore(snap) {
   if (moved) window.scrollBy({ top: moved, behavior: "instant" });
   return true;
 }
-// Formulaires à plusieurs champs (Réglages, campagnes, boîte de réception) : un rendu causé par une autre action repose ce
-// qui est modifié et pas enregistré. Une liste de lignes (types de posts, douleurs) compte pour un seul champ. Tout reste
-// en mémoire, et quitter l'écran l'oublie. Un mot de passe n'est jamais gardé.
+// Formulaires (Réglages, campagnes, boîte de réception) et champs d'ajout (Veille, Reddit, Réponses, Créer) : un rendu causé
+// par une autre action repose ce qui est modifié et pas enregistré. Une liste de lignes (types de posts, douleurs) compte
+// pour un seul champ. Tout reste en mémoire, et quitter l'écran l'oublie. Un mot de passe n'est jamais gardé.
 const FORM_ROWS = "[data-types],.pains";
-const FORM_FIELDS = `${FORM_ROWS},[data-acc] [name],[data-prompt],[data-src],[data-primary],[data-srcg],[data-rule],[data-review-days],[data-cf],[data-keep],#model,#effort,#rules,#gap,#tmin,#maxi,#comp,#ban,#la,#lt,#cprompt`;
+// choix qui accompagnent un champ d'ajout : gardés, mais seuls ils ne retiennent pas la mise à jour automatique
+const ADD_CHOICES = "#wacc,#wk,#we,#rp-acc";
+const ADD_FORMS = ["watch", "thread", "hand", "reply", "post"].map(k => `[data-create="${k}"]`).join();
+const FORM_FIELDS = `${FORM_ROWS},[data-acc] [name],[data-prompt],[data-src],[data-primary],[data-srcg],[data-rule],[data-review-days],[data-cf],[data-keep],#model,#effort,#rules,#gap,#tmin,#maxi,#comp,#ban,#la,#lt,#cprompt,#wv,#rd-url,#rp-target,#rp-url,#ref,#manual,#media,${ADD_CHOICES}`;
 const FORM_ATTRS = ["name", "data-prompt", "data-src", "data-primary", "data-srcg", "data-rule", "data-review-days", "data-cf", "data-types"];
-const formShown = new WeakMap(); // champ -> { key, value } tels que l'écran les a dessinés
+const formShown = new WeakMap(); // champ -> { key, value } tels que l'écran les a dessinés, et sent, la valeur envoyée par create
 const formSent = new Map();      // clé -> { value, state } : valeur enregistrée, et l'état affiché à ce moment-là
 let picked = "";                 // fournisseur d'IA choisi, pas encore enregistré
 function formKey(el) {
   const at = a => el.closest(`[${a}]`)?.getAttribute(a) ?? null, id = el.id.startsWith("fld-") ? "" : el.id;
-  // un modèle ne vaut que pour son fournisseur
-  return JSON.stringify([at("data-acc"), at("data-camp"), id, el.matches(".pains"), id === "model" || id === "effort" ? S.ai?.provider : "", ...FORM_ATTRS.map(a => el.getAttribute(a))]);
+  // un modèle ne vaut que pour son fournisseur, un compte choisi dans un ajout que pour le compte affiché
+  return JSON.stringify([at("data-acc"), at("data-camp"), id, el.matches(".pains"), id === "model" || id === "effort" ? S.ai?.provider : id === "wacc" || id === "rp-acc" ? ctxName() : "", ...FORM_ATTRS.map(a => el.getAttribute(a))]);
 }
 function formValue(el) {
   if (el.matches(FORM_ROWS)) return JSON.stringify([...el.children].map(row => $$("input,select,textarea", row).map(formValue)));
-  return el.type === "checkbox" ? el.checked : el.value;
+  if (el.matches(".seg")) return $(".on", el).dataset.k;
+  return el.type === "checkbox" ? el.checked : el.type === "file" ? el.files?.[0] : el.value;
 }
 function formDrawn(root) { for (const el of $$(FORM_FIELDS, root)) formShown.set(el, { key: formKey(el), value: formValue(el) }) }
+// Champ d'un formulaire de création déjà envoyé (create, plus bas) : il n'est pas reposé. Exception, un champ d'ajout : ce qui
+// y est tapé depuis l'envoi est une nouvelle saisie, gardée avec ses choix.
+function spent(el) {
+  const form = el.closest("[data-create]");
+  if (!creations.has(form)) return false;
+  const typed = x => !x.matches(ADD_CHOICES) && formValue(x) !== formShown.get(x).sent;
+  return !form.matches(ADD_FORMS) || !(el.matches(ADD_CHOICES) ? $$(FORM_FIELDS, form).some(typed) : typed(el));
+}
 function formSnap() {
   const kept = new Map();
   for (const el of $$(FORM_FIELDS, $("#root"))) {
     const was = formShown.get(el);
-    if (!was || el.type === "password" || creations.has(el.closest("[data-create]"))) continue;
+    if (!was || el.type === "password" || spent(el)) continue;
     const value = formValue(el), sent = formSent.get(was.key);
     // enregistré, et un état plus récent est là : c'est lui qu'on affiche, sauf frappe faite depuis le clic
     if (value !== was.value && !(sent && sent.state !== S && sent.value === value)) kept.set(was.key, { el, value, fresh: !!el.closest('[data-camp=""]') });
@@ -809,12 +822,15 @@ function formRestore(kept) {
       el.innerHTML = "";
       el.append(...k.el.children);
       if (el.matches("[data-types]")) syncTypesEmpty(el);
-    } else if (el.type === "checkbox") el.checked = k.value;
+    } else if (el.matches(".seg")) $(`[data-k="${k.value}"]`, el).onclick();
+    else if (el.type === "checkbox") el.checked = k.value;
+    else if (el.type === "file") el.files = k.el.files;
     else {
       el.value = k.value;
       if (el.value !== k.value) { el.value = was.value; continue } // choix disparu de la liste
       if (el.matches("[data-timing-mode]")) el.onchange();
     }
+    if (el.matches(ADD_CHOICES)) continue;
     dirty = true;
     // le panneau qui le contient se rouvre : une saisie gardée se voit
     const body = el.closest(".acc-body.hidden");
@@ -824,29 +840,41 @@ function formRestore(kept) {
 }
 // Formulaires qui créent un élément ([data-create]) : un second envoi ferait un doublon. Pendant l'envoi, un rendu remet
 // le même formulaire, verrouillé, avec son bouton en attente. Refus lu : il redevient une saisie non enregistrée.
-// Création acceptée ou réponse perdue : plus aucun rendu ne le repose.
+// Création acceptée ou réponse perdue : plus aucun rendu ne le repose. Acceptée, mais rechargement en échec : il se vide
+// quand même, sinon un second clic ferait un doublon. after(réponse) : suite de la création, qui ne lève pas d'erreur.
 const creations = new WeakMap(); // formulaire -> "sending" ou "closed" ; absent : rien n'est parti
-async function create(b, path, body, okMsg) {
+async function create(b, path, body, okMsg, { after, ...opts } = {}) {
   const form = b.closest("[data-create]");
+  let made = false;
   try {
     await run(b, async () => {
       creations.set(form, "sending");
       createLock(form, true);
-      try { const r = await api(path, body); creations.set(form, "closed"); return r }
+      for (const el of $$(FORM_FIELDS, form)) formShown.get(el).sent = formValue(el);
+      let r;
+      try { r = await api(path, body); creations.set(form, "closed"); made = true }
       catch (e) { if (e.refused) creations.delete(form); else creations.set(form, "closed"); throw e }
-    }, okMsg);
-  } finally { if (form.isConnected) createLock(form, false) }
+      await after?.(r);
+      return r;
+    }, okMsg, opts);
+  } finally {
+    if (form.isConnected) {
+      createLock(form, false);
+      if (made) { await composed(); render() }
+    }
+  }
 }
-// Un champ désactivé perdrait le focus. Une liste n'a pas de lecture seule : ses autres choix sont désactivés. Une case
-// verrouillée refuse le clic (écouteur de clic). L'attente du bouton d'envoi est affichée puis retirée par run.
+// Un champ désactivé perdrait le focus. Une liste n'a pas de lecture seule : ses autres choix sont désactivés. Une case,
+// un choix de fichier (écouteur de clic) ou une barre de choix (ses boutons) verrouillés refusent le clic. L'attente du
+// bouton d'envoi est affichée puis retirée par run.
 function createLock(form, on) {
   const off = el => on ? el.setAttribute("aria-disabled", "true") : el.removeAttribute("aria-disabled");
   for (const el of $$("input,textarea,select", form)) {
     if (el.matches("select")) { off(el); for (const o of $$("option", el)) o.disabled = on && o.value !== el.value }
-    else if (el.type === "checkbox") off(el);
+    else if (el.type === "checkbox" || el.type === "file") off(el);
     else el.readOnly = on;
   }
-  $$("[data-act]", form).forEach(off);
+  $$("[data-act],.seg button", form).forEach(off);
   if (form.matches("[data-camp]")) off($('[data-act="camp-new"]')); // refermer le panneau perdrait la saisie en cas de refus
 }
 const createSnap = () => $$("[data-create]", $("#root")).filter(form => creations.get(form) === "sending");
@@ -1349,10 +1377,10 @@ function vCompose(v) {
     ${composerBox("compose")}
     ${ideaBank()}
     <h2>Répondre ou citer un post X</h2>
-    <div class="card"><div class="row row-end">${field("ref", "Lien du post X", `<input id="ref" placeholder="https://x.com/…/status/…">`, "fx-1")}
+    <div class="card"><div class="row row-end" data-create="reply">${field("ref", "Lien du post X", `<input id="ref" placeholder="https://x.com/…/status/…">`, "fx-1")}
       <button class="btn" data-act="mk-reply">${I.reply} Réponse</button><button class="btn" data-act="mk-quote">${I.quote} Citation</button></div></div>
     <h2>Écrire soi-même</h2>
-    <div class="card"><label class="l l-m0" for="manual">Texte du post</label><textarea id="manual" placeholder="Votre post…"></textarea>
+    <div class="card" data-create="post"><label class="l l-m0" for="manual">Texte du post</label><textarea id="manual" placeholder="Votre post…"></textarea>
       <div class="row mt-10"><label class="small muted fx-1">${I.image} Visuel (facultatif) <input id="media" type="file" accept="${MEDIA_ACCEPT}"></label><button class="btn" data-act="manual">Ajouter aux brouillons</button></div></div>`;
   bindComposer(v, "compose");
 }
@@ -1417,7 +1445,7 @@ function vWatch(v) {
   const lab = { pending: "À trier", kept: "Gardés", drafted: "Rédigés", ignored: "Ignorés", all: "Tout" };
   v.innerHTML = `<div class="head"><div><h1>Veille${fresh ? ` <span class="pill new" title="Récupérés depuis votre dernière visite">${fresh} nouveau${fresh > 1 ? "x" : ""}</span>` : ""}</h1><p>Les comptes et recherches que vous suivez. L'IA trie, vous choisissez quoi en faire.</p></div>
     <div class="row"><button class="btn sm" data-act="fetch">${I.refresh} Actualiser</button><button class="btn sm" data-act="bookmarks">Importer mes signets</button><button class="btn primary sm" data-act="triage">${I.spark} Trier avec l'IA</button></div></div>
-    <div class="card"><div class="row row-end">${accountSelect("wacc")}
+    <div class="card"><div class="row row-end" data-create="watch">${accountSelect("wacc")}
       ${segGroup("Type de cible", TARGET_KINDS, "wk")}
       ${field("wv", "Cible à suivre", `<input id="wv" placeholder="@handle à suivre">`, "fx-1")}${field("we", "Fréquence de relevé", `<select id="we" class="w-auto"><option value="30">toutes les 30 min</option><option value="60" selected>toutes les heures</option><option value="240">toutes les 4 h</option><option value="1440">une fois par jour</option></select>`)}
       <button class="btn primary sm" data-act="watch-add">Suivre</button></div>
@@ -1426,7 +1454,8 @@ function vWatch(v) {
     <div class="row my-seg">${segGroup("Filtrer la veille", Object.entries(lab).map(([k, l]) => [l, k === f, `data-act="wf" data-f="${k}"`]))}</div>
     ${f === "pending" && items.some(i => i.suggestion) ? `<p class="small muted m-hint">L'IA classe les contenus et signale ceux qui méritent un post. Rien n'est ignoré sans votre clic.</p>` : ""}
     ${items.length ? `<div class="items-grid">${items.slice(0, 120).map(itemCard).join("")}</div>` : empty(I.radar, "Rien ici", f === "pending" ? "Actualisez la veille ou ajoutez des cibles." : "Aucun contenu dans cette catégorie.")}`;
-  bindSeg("#wk", v, b => { $("#wv", v).placeholder = b.dataset.k === "user" ? "@handle à suivre" : "Requête X : agents IA lang:fr -is:retweet" });
+  // #wv cherché dans la page : un formulaire remis par createRestore n'est plus dans v
+  bindSeg("#wk", v, b => { $("#wv").placeholder = b.dataset.k === "user" ? "@handle à suivre" : "Requête X : agents IA lang:fr -is:retweet" });
 }
 const TARGET_KINDS = [["Compte", true, 'data-k="user"'], ["Recherche", false, 'data-k="search"']];
 
@@ -2021,7 +2050,7 @@ const actions = {
   async "li-reply-draft"(b) {
     const el = $("#rp-target"), target = el.value.trim(), url = $("#rp-url").value.trim();
     if (!target) return setFieldError(el, "Collez d'abord le texte");
-    await run(b, () => api("/api/reply-draft", { account: $("#rp-acc").value, target, url, comment: store.get("rmode", "reply") === "comment" }), "Brouillon ajouté : copiez-le puis postez-le vous-même", { wait: "Écriture…" });
+    await create(b, "/api/reply-draft", { account: $("#rp-acc").value, target, url, comment: store.get("rmode", "reply") === "comment" }, "Brouillon ajouté : copiez-le puis postez-le vous-même", { wait: "Écriture…" });
   },
   async "hand-copy"(b) {
     const id = b.dataset.id, ta = $(`[data-edit="${id}"]`), text = ta ? ta.value : (S.posts.find(x => x.id === id)?.text || "");
@@ -2128,20 +2157,17 @@ const actions = {
   async "mk-quote"(b) { await mkReply(b, true) },
   async manual(b) {
     const file = $("#media").files[0];
-    await run(b, async () => {
-      const p = await api("/api/write", { account: curAcc(), text: $("#manual").value });
-      if (file) {
-        try { await uploadMedia(p.id, file) } catch (e) { toast((e.message === UNSURE_MSG ? "Brouillon ajouté, image à vérifier : " : "Brouillon ajouté, mais l'image est refusée : ") + e.message, true) }
-      }
-      return p;
-    }, "Ajouté à la file");
+    await create(b, "/api/write", { account: curAcc(), text: $("#manual").value }, "Ajouté à la file", { async after(p) {
+      if (!file) return;
+      try { await uploadMedia(p.id, file) } catch (e) { toast((e.message === UNSURE_MSG ? "Brouillon ajouté, image à vérifier : " : "Brouillon ajouté, mais l'image est refusée : ") + e.message, true) }
+    } });
   },
   async fetch(b) { await run(b, () => api("/api/fetch", {}), fetchMsg, { wait: "Lecture…" }) },
   async bookmarks(b) { await run(b, () => api("/api/bookmarks", { account: $("#wacc").value, n: 20 }), r => `${r.added} signet(s) importé(s)`) },
   async triage(b) { await run(b, () => api("/api/triage", { account: $("#wacc").value }), triageMsg, { wait: "Tri…" }) },
   async "watch-add"(b) {
     const kind = $("#wk .on").dataset.k;
-    await run(b, () => api("/api/watch", { account: $("#wacc").value, kind, value: $("#wv").value, every: +$("#we").value }), "Ajouté à la veille");
+    await create(b, "/api/watch", { account: $("#wacc").value, kind, value: $("#wv").value, every: +$("#we").value }, "Ajouté à la veille");
   },
   async "watch-rm"(b) { await run(null, () => api(`/api/watch/${b.dataset.id}/remove`, {}), "Retiré") },
   async "item-add"(b) { await run(b, () => api("/api/items", { account: $("#wacc").value, ref: $("#iref").value }), "Ajouté") },
@@ -2373,7 +2399,7 @@ async function doValidate(b, extra) {
 async function mkReply(b, quote) {
   const el = $("#ref"), ref = el.value.trim();
   if (!ref) return setFieldError(el, "Collez d'abord le lien du post");
-  await run(b, () => api("/api/reply", { account: curAcc(), ref, quote }), quote ? "Citation ajoutée à « À valider »" : "Réponse ajoutée à « À valider »", { wait: "Écriture…" });
+  await create(b, "/api/reply", { account: curAcc(), ref, quote }, quote ? "Citation ajoutée à « À valider »" : "Réponse ajoutée à « À valider »", { wait: "Écriture…" });
 }
 
 function aiTestResult(r) {
@@ -2432,7 +2458,7 @@ document.addEventListener("click", async e => {
   if (e.target.closest("[data-skip]")) { e.preventDefault(); $("#view")?.focus(); return }
   const go = e.target.closest("[data-go]");
   if (go) { location.hash = "#/" + go.dataset.go; return }
-  if (e.target.closest('input[aria-disabled="true"]')) { e.preventDefault(); return } // case verrouillée (createLock)
+  if (e.target.closest('input[aria-disabled="true"]')) { e.preventDefault(); return } // case ou fichier verrouillé (createLock)
   const b = e.target.closest("[data-act]");
   if (!b) return;
   if (b.getAttribute("aria-disabled") === "true") { e.preventDefault(); return }
@@ -2729,7 +2755,7 @@ function vReddit(v) {
   const tabs = [["items", "Fils à traiter", items.length], ["drafts", "Brouillons", drafts.length], ["done", "Publiées", done.length]];
   const a = acct(cur), stats = (RDT?.accounts || []).find(x => x.account === cur)?.stats;
   v.innerHTML = `<div class="head"><div><h1>Reddit</h1><p>Les fils de vos subs arrivent dans la veille, lus via l'archive publique Arctic Shift : le studio n'appelle jamais Reddit et ne publie rien. L'IA rédige un brouillon ; vous le copiez, le publiez vous-même sur Reddit, puis vous cliquez « Marquer publié ».</p></div></div>
-    <div class="card"><div class="row row-end">${field("rd-acc", "Compte", `<select id="rd-acc" class="w-auto">${accs.map(x => `<option value="${esc(x.name)}" ${x.name === cur ? "selected" : ""}>${esc(x.displayName || x.name)}</option>`).join("")}</select>`)}
+    <div class="card"><div class="row row-end" data-create="thread">${field("rd-acc", "Compte", `<select id="rd-acc" class="w-auto">${accs.map(x => `<option value="${esc(x.name)}" ${x.name === cur ? "selected" : ""}>${esc(x.displayName || x.name)}</option>`).join("")}</select>`)}
       ${field("rd-url", "Lien du fil Reddit", `<input id="rd-url" placeholder="Secours si le relevé l'a raté">`, "fx-1")}<button class="btn primary sm" data-act="reddit-add-url">${I.spark} Ajouter et rédiger</button></div>
       <p class="hint mb-0">Le lien n'est jamais ouvert par le studio : le fil est lu dans Arctic Shift par son identifiant.
         ${stats ? ` Réponses publiées : ${stats.published} · mentions de KinFlux : ${stats.mentions} · ${a?.sources?.reddit?.warmup === false ? (stats.mentionOk ? "une mention est permise" : `prochaine mention possible dans ${stats.nextMentionIn} réponse(s)`) : "réchauffement actif : aucune mention"}.` : ""}
@@ -2753,10 +2779,11 @@ Object.assign(actions, {
   async "reddit-add-url"(b) {
     const el = $("#rd-url"), url = el.value.trim();
     if (!url) return setFieldError(el, "Collez d'abord le lien du fil");
-    const r = await run(b, () => api("/api/reddit/add-url", { account: $("#rd-acc").value, url, draft: true }), null, { wait: "Lecture et écriture…" });
-    if (r.draftError) { toast("Fil ajouté, mais pas de brouillon : " + r.draftError, true); store.set("rdf", "items") }
-    else { toast(r.existing ? "Fil déjà présent : son brouillon est affiché" : "Fil ajouté et brouillon prêt"); store.set("rdf", "drafts") }
-    render();
+    await create(b, "/api/reddit/add-url", { account: $("#rd-acc").value, url, draft: true }, r => {
+      store.set("rdf", r.draftError ? "items" : "drafts"); // onglet montré par le rendu qui suit
+      if (r.draftError) return { err: true, msg: "Fil ajouté, mais pas de brouillon : " + r.draftError };
+      return r.existing ? "Fil déjà présent : son brouillon est affiché" : "Fil ajouté et brouillon prêt";
+    }, { wait: "Lecture et écriture…" });
   },
   async "reddit-published"(b) {
     const id = b.dataset.id, url = ($(`[data-rurl="${id}"]`)?.value || "").trim();
@@ -2776,7 +2803,7 @@ function vReplies(v) {
   const all = S.posts.filter(p => inCtx(p.account) && isHand(p) && p.kind !== "reddit_reply").slice().reverse();
   const lists = { todo: all.filter(p => p.status === "draft"), done: all.filter(p => p.status === "handled"), out: all.filter(p => p.status === "rejected") };
   v.innerHTML = `<div class="head"><div><h1>Réponses LinkedIn</h1><p>Collez un commentaire reçu ou le post d'un autre : l'IA rédige un brouillon dans votre voix. Rien n'est lu ni envoyé sur LinkedIn : vous copiez le texte et le postez vous-même.</p></div></div>
-    <div class="card">
+    <div class="card" data-create="hand">
       <div class="row row-end">${field("rp-acc", "Compte", `<select id="rp-acc" class="w-auto">${lis.map(a => `<option value="${esc(a.name)}" ${a.name === cur ? "selected" : ""}>${esc(a.displayName || a.name)} · ${esc(a.line || "")}</option>`).join("")}</select>`)}
         ${segGroup("Type de réponse", [["reply", "Répondre à un commentaire"], ["comment", "Commenter le post d'un autre"]].map(([k, l]) => [l, k === mode, `data-m="${k}"`]), "rp-mode")}</div>
       <label class="l" for="rp-target">${mode === "comment" ? "Post à commenter" : "Commentaire reçu"}</label>
@@ -2788,7 +2815,7 @@ function vReplies(v) {
     ${segGroup("Filtrer les réponses", [["todo", "À traiter"], ["done", "Traités"], ["out", "Rejetés"]].map(([k, l]) => [`${l} (${lists[k].length})`, k === f, `data-f="${k}"`]), "rf", "my-seg")}
     ${lists[f].length ? lists[f].map(p => tweetCard(p, f === "todo" ? "hand" : "view")).join("") : empty(I.reply, f === "todo" ? "Aucun brouillon à traiter" : "Rien ici pour l'instant", f === "todo" ? "Collez un commentaire ou un post ci-dessus." : "")}`;
   $("#rp-acc", v).onchange = e => store.set("liReplyAcc", e.target.value);
-  $$("#rp-mode button", v).forEach(b => b.onclick = () => { store.set("rmode", b.dataset.m); render() });
+  $$("#rp-mode button", v).forEach(b => b.onclick = () => { if (b.getAttribute("aria-disabled") === "true") return; store.set("rmode", b.dataset.m); render() });
   $$("#rf button", v).forEach(b => b.onclick = () => { store.set("rf", b.dataset.f); render() });
   bindDraftEditors(v);
 }
