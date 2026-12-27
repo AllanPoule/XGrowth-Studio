@@ -19,6 +19,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -439,7 +440,14 @@ func buildHandler(st *Studio, opt ServeOptions) http.Handler {
 		return st.SetItemStatus(r.PathValue("id"), s(b, "status"))
 	})
 	post("/api/items", func(r *http.Request, b map[string]any) (any, error) {
-		return st.AddItem(r.Context(), s(b, "account"), s(b, "ref"))
+		it, existing, err := st.addItem(r.Context(), s(b, "account"), s(b, "ref"))
+		if err != nil {
+			return nil, err
+		}
+		return struct {
+			*Item
+			Existing bool `json:"existing,omitempty"`
+		}{it, existing}, nil
 	})
 	post("/api/watch/seen", func(r *http.Request, b map[string]any) (any, error) {
 		now := time.Now().UTC()
@@ -503,8 +511,12 @@ func buildHandler(st *Studio, opt ServeOptions) http.Handler {
 		name := r.PathValue("name")
 		return nil, st.store.Update(func(d *Data) error { return d.RemoveAccount(name) })
 	})
-	post("/api/watch", func(r *http.Request, b map[string]any) (any, error) {
-		return st.AddWatch(s(b, "account"), s(b, "kind"), s(b, "value"), n(b, "every", 60))
+	postOnce("/api/watch", func(r *http.Request, b map[string]any) (any, error) {
+		t, err := st.AddWatch(s(b, "account"), s(b, "kind"), s(b, "value"), n(b, "every", 60))
+		if err != nil {
+			return nil, err
+		}
+		return creation{t, func() bool { return st.store.Snapshot().hasWatch(t.ID) }}, nil
 	})
 	post("/api/accounts/{name}/sources", func(r *http.Request, b map[string]any) (any, error) {
 		raw, _ := json.Marshal(b["sources"])
@@ -567,21 +579,34 @@ func buildHandler(st *Studio, opt ServeOptions) http.Handler {
 		})
 		return out, err
 	})
-	post("/api/learnings", func(r *http.Request, b map[string]any) (any, error) {
+	postOnce("/api/learnings", func(r *http.Request, b map[string]any) (any, error) {
 		if s(b, "text") == "" {
 			return nil, errors.New("leçon vide")
 		}
 		l := Learning{ID: newID("l"), Account: s(b, "account"), Text: s(b, "text"), Source: FeedbackManual, CreatedAt: time.Now().UTC()}
-		return l, st.store.Update(func(d *Data) error { d.Learnings = append(d.Learnings, l); return nil })
+		if err := st.store.Update(func(d *Data) error { d.Learnings = append(d.Learnings, l); return nil }); err != nil {
+			return nil, err
+		}
+		return creation{l, func() bool { return st.store.Snapshot().hasLearning(l.ID) }}, nil
 	})
 	// ---- campagnes de réponses
-	post("/api/campaigns", func(r *http.Request, b map[string]any) (any, error) {
+	postOnce("/api/campaigns", func(r *http.Request, b map[string]any) (any, error) {
 		raw, _ := json.Marshal(b)
 		var c Campaign
 		if err := json.Unmarshal(raw, &c); err != nil {
 			return nil, err
 		}
-		return st.SaveCampaign(&c)
+		saved, err := st.SaveCampaign(&c)
+		if err != nil {
+			return nil, err
+		}
+		// Création ou modification : le résultat ne vaut que si la campagne est
+		// restée telle quelle. A, puis B, puis A de nouveau : A est réenregistrée.
+		id, left := saved.ID, saved.userFields()
+		return creation{saved, func() bool {
+			now := st.store.Snapshot().Campaign(id)
+			return now != nil && now.userFields() == left
+		}}, nil
 	})
 	post("/api/campaigns/{id}/remove", func(r *http.Request, b map[string]any) (any, error) {
 		return nil, st.RemoveCampaign(r.PathValue("id"))
@@ -729,6 +754,30 @@ func AgentxConnect(ctx context.Context, name, authToken, ct0 string) (*Profile, 
 		return nil, fmt.Errorf("session enregistrée mais X la refuse : %w", err)
 	}
 	return p, nil
+}
+
+func (d *Data) hasWatch(id string) bool {
+	for _, a := range d.Accounts {
+		for _, t := range a.Watch {
+			if t.ID == id {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (d *Data) hasLearning(id string) bool {
+	return slices.ContainsFunc(d.Learnings, func(l Learning) bool { return l.ID == id })
+}
+
+// userFields est la campagne sans ce que le studio tient lui-même (dates de
+// passage, compteurs) : deux valeurs égales, mêmes réglages de l'utilisateur.
+func (c Campaign) userFields() string {
+	c.CreatedAt, c.LastRunAt, c.SearchDay, c.SearchesDone = time.Time{}, time.Time{}, "", 0
+	c.LastRunError, c.LastRunSearched = "", 0
+	b, _ := json.Marshal(c) // champs simples : toujours encodable
+	return string(b)
 }
 
 // orEmpty remplace une liste nil par une liste vide (sérialisée en [] et non null).
