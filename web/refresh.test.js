@@ -17,7 +17,7 @@ function open(posts = [draft("p1", "texte un"), draft("p2", "texte deux")]) {
   const server = { state: state(posts), onState: null };
   const app = loadStudio({
     hash: "#/queue",
-    names: ["edits", "editBases", "pushEdit", "render", "run", "api", "actions", "store", "location", "window", "dropMedia"],
+    names: ["edits", "editBases", "pushEdit", "render", "run", "api", "actions", "store", "location", "window", "dropMedia", "localStorage"],
     api: (url, body) => {
       if (url === "/api/reddit") return server.reddit || {};
       if (url === "/api/sources") return {};
@@ -149,6 +149,58 @@ test("avec un texte en attente, la relève met à jour les compteurs et les autr
   await app.pushEdit("p1");
   assert.deepEqual(app.calls.at(-1), { url: "/api/posts/p1/edit", body: { text: "ma retouche non enregistrée", version: 1, clear: false } });
 });
+
+// Le serveur n'envoie pas « version » quand elle vaut 0 : un brouillon neuf arrive sans ce champ (KIN-1826).
+const fresh = (id, text) => { const { version, ...p } = draft(id, text); return p; };
+
+test("brouillon neuf, sans champ version, retouché : la relève met l'écran à jour et garde la frappe", async () => {
+  const app = open([fresh("p1", "texte un")]);
+  assert.ok(!("version" in app.server.state.posts[0]));
+  app.type(app.area("p1"), "ma retouche");
+  app.blur();
+  app.server.state = state([fresh("p1", "texte un"), fresh("p2", "texte deux")]);
+  await app.tick();
+
+  assert.equal(app.area("p1")?.value, "ma retouche");
+  assert.equal(app.area("p2")?.value, "texte deux", "l'autre brouillon arrive à l'écran");
+  assert.ok(!app.$('[data-act="ai-show"]'), "aucune version de l'IA n'est annoncée");
+});
+
+test("brouillon neuf, sans champ version, retouché : la page rechargée s'ouvre avec la frappe", async () => {
+  const before = open([fresh("p1", "texte un")]);
+  before.type(before.area("p1"), "ma retouche");
+  const kept = before.localStorage.getItem("xg.edit.p1");
+  assert.deepEqual(JSON.parse(kept), { text: "ma retouche", base: 0 });
+
+  // nouvelle page : même stockage, mémoire vide, démarrage complet
+  const app = loadStudio({
+    hash: "#/queue", names: ["boot", "localStorage"],
+    api: url => url === "/api/state" ? { ...state([fresh("p1", "texte un")]), settings: { onboarded: true } } : url === "/api/auth/status" ? { authenticated: true } : [],
+  });
+  const $ = s => app.document.querySelector(s);
+  app.localStorage.setItem("xg.edit.p1", kept);
+  await app.boot();
+
+  assert.doesNotMatch($("#root").textContent, /Studio injoignable/);
+  assert.equal($('[data-edit="p1"]')?.value, "ma retouche");
+  assert.ok(!$('[data-act="ai-show"]'));
+});
+
+for (const [name, answer, message] of [
+  ["rien n'est dû (le serveur rend null)", null, "Rien n'était dû"],
+  ["liste vide", [], "Rien n'était dû"],
+  ["deux posts traités", [{}, {}], "2 post(s) traité(s)"],
+]) {
+  test(`« Publier ce qui est dû », ${name} : « ${message} », sans erreur (KIN-1827)`, async () => {
+    const app = open();
+    app.go("calendar");
+    app.server.onPost = url => url === "/api/publish-due" ? answer : {};
+    await app.actions["publish-due"](app.$('[data-act="publish-due"]')).catch(() => {});
+
+    assert.deepEqual(app.document.querySelectorAll(".toast.err .toast-msg").map(t => t.textContent), []);
+    assert.deepEqual(app.document.querySelectorAll("#toasts-polite .toast-msg").map(t => t.textContent), [message]);
+  });
+}
 
 test("aucun rendu pendant la saisie : le champ sélectionné retient la relève, et l'écran le dit", async () => {
   const app = open();
