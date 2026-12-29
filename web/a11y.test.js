@@ -91,6 +91,10 @@ function loadApp(apiResponder) {
   tweetCard,
   itemCard,
   vPublished,
+  vCalendar,
+  historyHTML,
+  wordDiff,
+  authShell,
   store,
   setState(s) { S = s; },
   getEl(sel) { return document.querySelector(sel); },
@@ -343,4 +347,109 @@ test("Performances à 375 px : aucun texte .sr-only ne sort du bloc défilant de
     }
     assert.ok(box, "bloc conteneur attendu dans la page");
   }
+});
+
+test("vCalendar() pose aria-current=\"date\" et « Aujourd'hui » sur aujourd'hui, et « Publié » sur .ev.pub", () => {
+  const now = new Date();
+  const isoToday = now.toISOString();
+  const app = loadStudio({ hash: "#/calendar", names: ["vCalendar"] });
+  app.setState({
+    accounts: [{ name: "acc", handle: "alice", timezone: "UTC" }],
+    posts: [
+      { id: "p-pub", account: "acc", status: "published", text: "Post déjà publié", publishedAt: isoToday },
+      { id: "p-sch", account: "acc", status: "scheduled", text: "Post planifié", scheduledAt: isoToday },
+    ],
+    items: [],
+    learnings: [],
+    rules: [],
+    log: [],
+    calendar: [],
+    settings: {},
+  });
+  const root = app.document.querySelector("#root");
+  root.innerHTML = '<div id="view"></div>';
+  app.vCalendar(root.querySelector("#view"));
+
+  const todayCells = root.querySelectorAll(".day.today");
+  assert.equal(todayCells.length, 1);
+  assert.equal(todayCells[0].getAttribute("aria-current"), "date");
+  const todayBadge = todayCells[0].querySelector(".day-today");
+  assert.ok(todayBadge, "badge Aujourd'hui attendu sur .day.today");
+  assert.ok(todayBadge.classList.contains("pill"), "le badge réutilise .pill");
+  assert.equal(todayBadge.textContent.trim(), "Aujourd'hui");
+
+  const otherDays = root.querySelectorAll(".day").filter(d => !d.classList.contains("today"));
+  assert.equal(otherDays.length, 6);
+  for (const d of otherDays) {
+    assert.equal(d.getAttribute("aria-current"), null);
+    assert.equal(d.querySelector(".day-today"), null);
+  }
+
+  const pubEv = root.querySelector(".ev.pub");
+  assert.ok(pubEv, "événement publié attendu");
+  const pubBadge = pubEv.querySelector(".ev-pub");
+  assert.ok(pubBadge, "badge Publié attendu sur .ev.pub");
+  assert.ok(pubBadge.classList.contains("pill"), "le badge Publié réutilise .pill");
+  assert.equal(pubBadge.textContent.trim(), "Publié");
+  assert.match(computed(pubEv, "border-left"), /dashed/);
+
+  const schedEv = root.querySelectorAll(".ev").find(e => !e.classList.contains("pub"));
+  assert.ok(schedEv, "événement planifié attendu");
+  assert.equal(schedEv.querySelector(".ev-pub"), null);
+});
+
+test("historyHTML() et .tw-why ins/del conservent soulignement, barré, légende et contraste --ink", () => {
+  const app = loadStudio({ names: ["historyHTML"] });
+  const root = app.document.querySelector("#root");
+  root.innerHTML = app.historyHTML({
+    id: "d1",
+    text: "Bonjour nouveau monde",
+    history: [{ at: "2026-01-01T10:00:00Z", text: "Bonjour ancien monde", feedback: "plus direct" }],
+  });
+
+  const ins = root.querySelector(".tw-why ins");
+  const del = root.querySelector(".tw-why del");
+  assert.ok(ins, "<ins> attendu dans .tw-why");
+  assert.ok(del, "<del> attendu dans .tw-why");
+  assert.match(root.innerHTML, /\(<del>retiré<\/del> \/ <ins>ajouté<\/ins> par rapport au texte actuel\)/);
+
+  assert.equal(computed(ins, "text-decoration"), "underline");
+  assert.equal(computed(ins, "color"), "var(--ink)");
+  assert.equal(computed(ins, "background"), "var(--okbg)");
+  assert.equal(computed(del, "text-decoration"), "line-through");
+  assert.equal(computed(del, "color"), "var(--ink)");
+  assert.equal(computed(del, "background"), "var(--badbg)");
+});
+
+test("les liens inline sont soulignés par défaut tandis que .btn, .nav a, .mnav a et .a-block restent sans soulignement", () => {
+  const app = loadStudio({ names: ["authShell"] });
+  app.authShell("Connexion", "<p>Test</p>");
+  const root = app.document.querySelector("#root");
+  const footerLink = root.querySelector("p.faint a");
+  assert.ok(footerLink, "lien de pied de page auth attendu");
+  assert.equal(computed(footerLink, "text-decoration"), "underline");
+
+  root.innerHTML = `
+    <a class="btn primary" href="#/compose">Créer</a>
+    <nav class="nav"><a href="#/home">Accueil</a></nav>
+    <a class="a-block" href="#/queue">Carte</a>
+    <a class="skip" href="#/home">Aller au contenu</a>
+    <p class="hint"><a href="https://example.com">Aide</a></p>
+  `;
+  assert.equal(computed(root.querySelector("a.btn"), "text-decoration"), "none");
+  assert.equal(computed(root.querySelector(".nav a"), "text-decoration"), "none");
+  assert.equal(computed(root.querySelector("a.a-block"), "text-decoration"), "none");
+  assert.equal(computed(root.querySelector("a.skip"), "text-decoration"), "none");
+  assert.equal(computed(root.querySelector(".hint a"), "text-decoration"), "underline");
+});
+
+test("sous 900 px, l'onglet actif de .mnav affiche une barre haute, un texte gras en --ink et .mnav a reste sans soulignement", () => {
+  for (const file of ["app.css", "brand.css"]) {
+    const css = fs.readFileSync(path.join(__dirname, file), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+    const narrow = (css.match(/@media \(max-width:900px\)\s*\{(?:[^{}]*\{[^{}]*\})*[^{}]*\}/g) || []).join("");
+    assert.match(narrow, /\.mnav a\.on,\s*\.mnav \.mnav-more\.on\s*\{[^}]*color:\s*var\(--ink\)[^}]*font-weight:\s*700/, `${file} : .mnav a.on doit poser --ink et font-weight:700`);
+    assert.match(narrow, /\.mnav a\.on::before,\s*\.mnav \.mnav-more\.on::before\s*\{[^}]*height:\s*3px[^}]*background:\s*var\(--a1\)/, `${file} : .mnav a.on::before doit poser la barre d'accent 3px`);
+  }
+  const appCss = fs.readFileSync(path.join(__dirname, "app.css"), "utf8");
+  assert.match(appCss, /\.mnav a,\.mnav \.mnav-more\{[^}]*text-decoration:none/);
 });

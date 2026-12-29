@@ -15,7 +15,7 @@
 *{box-sizing:border-box}
 html,body{height:100%}
 body{margin:0;background:var(--bg);color:var(--ink);font:14.5px/1.5 var(--font);-webkit-font-smoothing:antialiased}
-a{color:var(--a2);text-decoration:none}a:hover{text-decoration:underline}
+a{color:var(--a2);text-decoration:underline;text-underline-offset:3px}
 button,input,textarea,select{font:inherit;color:inherit}
 ::selection{background:rgba(139,92,246,.35)}
 .hidden{display:none!important}
@@ -63,7 +63,7 @@ h3{font-size:15px;margin:0 0 4px}
 .muted{color:var(--muted)}.faint{color:var(--faint)}.small{font-size:12.5px}
 .grid{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(200px,1fr))}
 .grid2{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(280px,1fr))}
-.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;border:1px solid var(--control-border);background:var(--panel2);color:var(--ink);border-radius:999px;padding:8px 16px;font-weight:600;cursor:pointer;transition:transform .08s,border-color .15s,background .15s;white-space:nowrap}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;border:1px solid var(--control-border);background:var(--panel2);color:var(--ink);border-radius:999px;padding:8px 16px;font-weight:600;text-decoration:none;cursor:pointer;transition:transform .08s,border-color .15s,background .15s;white-space:nowrap}
 .btn:hover{border-color:var(--faint)}
 .btn:active{transform:scale(.98)}
 .btn svg{width:16px;height:16px}
@@ -94,8 +94,7 @@ textarea{min-height:96px;resize:vertical;line-height:1.5}
 .row.row-end,.tw-actions.row-end{align-items:flex-end}
 label.l,div.l{display:block;font-size:12.5px;font-weight:600;color:var(--ink2);margin:14px 0 6px}
 .hint{font-size:12.5px;color:var(--muted);margin-top:5px}
-/* a11y : un lien dans un paragraphe ne se distingue pas par la seule couleur (Lighthouse link-in-text-block) ; h2 qui garde le rendu d'un h3 (ordre des titres h1 > h2) */
-.hint a,.how a{text-decoration:underline}
+/* a11y : les liens inline sont soulignés par défaut (règle globale a) ; h2 qui garde le rendu d'un h3 (ordre des titres h1 > h2) */
 .h-sub{font-size:15px;margin:0 0 4px;font-weight:740;letter-spacing:-.022em}
 .pill{display:inline-flex;align-items:center;gap:6px;padding:2px 10px;border-radius:999px;font-size:12px;font-weight:600;background:var(--panel2);color:var(--muted);border:1px solid var(--line)}
 .pill.ok{color:var(--ok);background:var(--okbg);border-color:transparent}
@@ -175,8 +174,10 @@ label.chip input[type=checkbox]{width:auto;margin:0;padding:0;accent-color:var(-
 .day.today{border-color:var(--a1)}
 .day .d{font-size:12px;font-weight:700;color:var(--muted);text-transform:capitalize}
 .day .d b{display:block;font-size:20px;color:var(--ink)}
+.day .d .day-today{margin-top:4px;padding:1px 7px;font-size:10.5px;text-transform:none;letter-spacing:0}
 .ev{border-radius:8px;padding:6px 8px;font-size:12px;background:rgba(59,130,246,.14);border-left:3px solid var(--a2);cursor:default;overflow:hidden}
-.ev.pub{background:var(--okbg);border-left-color:var(--ok)}
+.ev.pub{background:var(--okbg);border-left:3px dashed var(--ok)}
+.ev .ev-pub{padding:1px 6px;font-size:10.5px}
 .ev .t{font-weight:700;font-size:11px;color:var(--muted)}
 .ev .x{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
 /* glisser-déposer de la file */
@@ -281,7 +282,9 @@ tr:last-child td{border-bottom:0}
   .mtop select{padding-inline:8px}
   .mnav a,.mnav .mnav-more{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;flex:1;min-width:0;font-size:11px;line-height:1.2;color:var(--muted);padding:4px 2px;border:0;background:none;margin:0;border-radius:10px;position:relative;text-decoration:none;cursor:pointer;white-space:nowrap}
   .mnav a svg,.mnav .mnav-more svg{width:22px;height:22px;flex:none}
-  .mnav a.on,.mnav .mnav-more.on{color:var(--ink)}
+  .mnav a.on,.mnav .mnav-more.on{color:var(--ink);font-weight:700}
+  .mnav a.on::before,.mnav .mnav-more.on::before{content:"";position:absolute;top:0;left:50%;transform:translateX(-50%);width:28px;height:3px;border-radius:3px;background:var(--a1)}
+  .mnav a.on svg,.mnav .mnav-more.on svg{color:var(--a1)}
   .mnav .count{position:absolute;top:0;right:4px;font-size:10px;min-width:16px;line-height:16px;border-radius:9px;background:var(--a1);color:#fff;padding:0 4px;font-weight:700;text-align:center}
   .mnav-backdrop{position:fixed;inset:0;z-index:28;background:rgba(0,0,0,.45)}
   .mnav-panel{position:fixed;left:8px;right:8px;bottom:calc(var(--mnav-h) + env(safe-area-inset-bottom) + 8px);z-index:29;max-height:calc(100dvh - var(--mtop-h) - var(--mnav-h) - env(safe-area-inset-bottom) - 24px);overflow-y:auto;overscroll-behavior:contain;background:var(--panel);border:1px solid var(--line);border-radius:var(--r);box-shadow:var(--shadow);padding:10px}
@@ -344,8 +347,8 @@ details.tune[open]>summary{margin-bottom:6px}
 mark.ph{background:var(--warnbg);color:var(--warn);border-radius:4px;padding:0 3px;font-weight:600}
 
 /* historique d'un brouillon : comparaison entre versions */
-.tw-why ins{background:rgba(46,160,67,.18);text-decoration:none;border-radius:2px}
-.tw-why del{background:rgba(248,81,73,.18);border-radius:2px}
+.tw-why ins{background:var(--okbg);color:var(--ink);text-decoration:underline;text-underline-offset:2px;border-radius:2px;padding:0 2px}
+.tw-why del{background:var(--badbg);color:var(--ink);text-decoration:line-through;border-radius:2px;padding:0 2px}
 
 /* contexte de compte, déplacement au clavier */
 .ctxbox{display:flex;flex-direction:column;gap:4px;padding:0 4px 8px}
@@ -395,7 +398,7 @@ svg.ico-14-va2{width:14px;height:14px;vertical-align:-2px}
 .fx-1{flex:1}
 .fx-1-min0{flex:1;min-width:0}
 .media-drop{position:relative;display:block;margin-top:8px;padding:12px;border:2px dashed var(--control-border,#888);border-radius:8px;text-align:center;cursor:pointer}
-.skip{position:fixed;left:12px;top:12px;z-index:60;padding:10px 16px;border-radius:var(--r2);background:var(--panel);color:var(--ink);font-weight:600;box-shadow:0 4px 16px rgba(0,0,0,.3)}
+.skip{position:fixed;left:12px;top:12px;z-index:60;padding:10px 16px;border-radius:var(--r2);background:var(--panel);color:var(--ink);font-weight:600;text-decoration:none;box-shadow:0 4px 16px rgba(0,0,0,.3)}
 .skip:not(:focus){width:1px;height:1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);clip-path:inset(50%);white-space:nowrap;box-shadow:none}
 .skip:focus{text-decoration:none}
 /* KB-2 : h1:focus (0,1,1) l'emporte sur le :focus-visible de brand.css (0,1,0) */
