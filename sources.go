@@ -40,14 +40,22 @@ type SourceSettings struct {
 
 // SourceState : ce que le studio a déjà vu, par compte (jamais envoyé par l'interface).
 type SourceState struct {
-	ChangelogSeen []string  `json:"changelogSeen,omitempty"` // empreintes des lignes déjà vues
-	ChangelogAt   time.Time `json:"changelogAt,omitzero"`
-	StarsSeen     []string  `json:"starsSeen,omitempty"`
-	StarsAt       time.Time `json:"starsAt,omitzero"`
-	NewsDone      []string  `json:"newsDone,omitempty"` // contenus déjà traités comme actualités
-	NewsDay       string    `json:"newsDay,omitempty"`
-	NewsCount     int       `json:"newsCount,omitempty"`
-	LastError     string    `json:"lastError,omitempty"`
+	ChangelogSeen         []string  `json:"changelogSeen,omitempty"` // empreintes des lignes déjà vues
+	ChangelogAt           time.Time `json:"changelogAt,omitzero"`
+	ChangelogSource       string    `json:"changelogSource,omitempty"`
+	ChangelogETag         string    `json:"changelogETag,omitempty"`
+	ChangelogLastModified string    `json:"changelogLastModified,omitempty"`
+	ChangelogModTime      time.Time `json:"changelogModTime,omitzero"`
+	ChangelogSize         int64     `json:"changelogSize,omitempty"`
+	ChangelogBodyHash     string    `json:"changelogBodyHash,omitempty"`
+	StarsSeen             []string  `json:"starsSeen,omitempty"`
+	StarsAt               time.Time `json:"starsAt,omitzero"`
+	StarsUser             string    `json:"starsUser,omitempty"`
+	StarsETag             string    `json:"starsETag,omitempty"`
+	NewsDone              []string  `json:"newsDone,omitempty"` // contenus déjà traités comme actualités
+	NewsDay               string    `json:"newsDay,omitempty"`
+	NewsCount             int       `json:"newsCount,omitempty"`
+	LastError             string    `json:"lastError,omitempty"`
 
 	RedditAfter   map[string]int64 `json:"redditAfter,omitempty"` // par sub : dernier created_utc vu
 	RedditAt      time.Time        `json:"redditAt,omitzero"`     // dernier relevé réussi
@@ -212,6 +220,11 @@ func lineHash(s string) string {
 	return hex.EncodeToString(h[:8])
 }
 
+func bodySHA256(b []byte) string {
+	h := sha256.Sum256(b)
+	return hex.EncodeToString(h[:])
+}
+
 type githubRepo struct {
 	ID          int64  `json:"id"`
 	FullName    string `json:"full_name"`
@@ -224,23 +237,50 @@ type githubRepo struct {
 	} `json:"owner"`
 }
 
-func fetchStars(ctx context.Context, user string) ([]githubRepo, error) {
+type starsFetchResult struct {
+	Repos       []githubRepo
+	NotModified bool
+	ETag        string
+}
+
+func fetchStarsConditional(ctx context.Context, user, etag string) (starsFetchResult, error) {
 	req, err := http.NewRequestWithContext(ctx, "GET", githubAPI+"/users/"+url.PathEscape(user)+"/starred?per_page=30", nil)
 	if err != nil {
-		return nil, err
+		return starsFetchResult{}, err
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("User-Agent", "xgrowth-studio")
+	if etag != "" {
+		req.Header.Set("If-None-Match", etag)
+	}
 	resp, err := httpClient.Do(req)
 	if err != nil {
-		return nil, errors.New("GitHub : injoignable")
+		return starsFetchResult{}, errors.New("GitHub : injoignable")
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotModified {
+		resETag := strings.TrimSpace(resp.Header.Get("ETag"))
+		if resETag == "" {
+			resETag = etag
+		}
+		return starsFetchResult{NotModified: true, ETag: resETag}, nil
+	}
 	if resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("GitHub : HTTP %d", resp.StatusCode)
+		return starsFetchResult{}, fmt.Errorf("GitHub : HTTP %d", resp.StatusCode)
 	}
 	var repos []githubRepo
-	return repos, json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&repos)
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&repos); err != nil {
+		return starsFetchResult{}, err
+	}
+	return starsFetchResult{
+		Repos: repos,
+		ETag:  strings.TrimSpace(resp.Header.Get("ETag")),
+	}, nil
+}
+
+func fetchStars(ctx context.Context, user string) ([]githubRepo, error) {
+	res, err := fetchStarsConditional(ctx, user, "")
+	return res.Repos, err
 }
 
 // SourcesResult : bilan d'un relevé des sources d'un compte.
@@ -272,77 +312,124 @@ func (s *Studio) PollSources(ctx context.Context, account string, force bool) []
 		var items []*Item
 		var errs []string
 		if c := a.Sources.Changelog; c != "" && (force || now.Sub(st.ChangelogAt) >= every) {
-			text, err := fetchChangelog(ctx, c, s.changelogDir)
+			src := strings.TrimSpace(c)
+			first := st.ChangelogAt.IsZero()
+			sameSource := !first && st.ChangelogSource == src
+			var opts changelogFetchOpts
+			if sameSource {
+				opts = changelogFetchOpts{
+					ETag:         st.ChangelogETag,
+					LastModified: st.ChangelogLastModified,
+					ModTime:      st.ChangelogModTime,
+					Size:         st.ChangelogSize,
+				}
+			} else {
+				st.ChangelogSource = ""
+				st.ChangelogETag = ""
+				st.ChangelogLastModified = ""
+				st.ChangelogModTime = time.Time{}
+				st.ChangelogSize = 0
+				st.ChangelogBodyHash = ""
+			}
+			res, err := fetchChangelogConditional(ctx, c, s.changelogDir, opts)
 			if err != nil {
 				errs = append(errs, "changelog : "+err.Error())
 			} else {
-				seen := map[string]bool{}
-				for _, h := range st.ChangelogSeen {
-					seen[h] = true
-				}
-				var fresh []string
-				for _, l := range strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n") {
-					if strings.TrimSpace(l) == "" {
-						continue
+				st.ChangelogSource = src
+				st.ChangelogETag = res.ETag
+				st.ChangelogLastModified = res.LastModified
+				st.ChangelogModTime = res.ModTime
+				st.ChangelogSize = res.Size
+				if res.NotModified {
+					st.ChangelogAt = now
+				} else {
+					bodyHash := bodySHA256(res.Body)
+					if sameSource && st.ChangelogBodyHash != "" && bodyHash == st.ChangelogBodyHash {
+						st.ChangelogAt = now
+					} else {
+						st.ChangelogBodyHash = bodyHash
+						seen := make(map[string]bool, len(st.ChangelogSeen))
+						for _, h := range st.ChangelogSeen {
+							seen[h] = true
+						}
+						var fresh []string
+						for _, l := range strings.Split(strings.ReplaceAll(string(res.Body), "\r\n", "\n"), "\n") {
+							if strings.TrimSpace(l) == "" {
+								continue
+							}
+							if h := lineHash(l); !seen[h] {
+								seen[h] = true
+								st.ChangelogSeen = append(st.ChangelogSeen, h)
+								fresh = append(fresh, l)
+							}
+						}
+						st.ChangelogSeen, st.ChangelogAt = keepLast(st.ChangelogSeen, 5000), now
+						if first {
+							r.Baseline = true
+						} else if len(fresh) > 0 {
+							body := strings.Join(fresh, "\n")
+							if len([]rune(body)) > 3000 {
+								body = string([]rune(body)[:3000]) + "…"
+							}
+							link := ""
+							if !filepath.IsAbs(src) {
+								link = src
+							}
+							items = append(items, &Item{ID: newID("i"), Account: a.Name, Source: "changelog", URL: link, Author: "changelog",
+								Text: "Nouveautés du changelog du produit :\n" + body, Status: ItemPending, FetchedAt: now})
+							r.Changelog = 1
+						}
 					}
-					if h := lineHash(l); !seen[h] {
-						seen[h] = true
-						st.ChangelogSeen = append(st.ChangelogSeen, h)
-						fresh = append(fresh, l)
-					}
-				}
-				first := st.ChangelogAt.IsZero()
-				st.ChangelogSeen, st.ChangelogAt = keepLast(st.ChangelogSeen, 5000), now
-				if first {
-					r.Baseline = true
-				} else if len(fresh) > 0 {
-					body := strings.Join(fresh, "\n")
-					if len([]rune(body)) > 3000 {
-						body = string([]rune(body)[:3000]) + "…"
-					}
-					link := ""
-					if !filepath.IsAbs(c) {
-						link = c
-					}
-					items = append(items, &Item{ID: newID("i"), Account: a.Name, Source: "changelog", URL: link, Author: "changelog",
-						Text: "Nouveautés du changelog du produit :\n" + body, Status: ItemPending, FetchedAt: now})
-					r.Changelog = 1
 				}
 			}
 		}
 		if u := a.Sources.GitHubUser; u != "" && (force || now.Sub(st.StarsAt) >= every) {
-			repos, err := fetchStars(ctx, u)
+			first := st.StarsAt.IsZero()
+			sameUser := !first && strings.EqualFold(st.StarsUser, u)
+			etag := ""
+			if sameUser {
+				etag = st.StarsETag
+			} else {
+				st.StarsUser = ""
+				st.StarsETag = ""
+			}
+			res, err := fetchStarsConditional(ctx, u, etag)
 			if err != nil {
 				errs = append(errs, err.Error())
 			} else {
-				seen := map[string]bool{}
-				for _, id := range st.StarsSeen {
-					seen[id] = true
+				st.StarsUser = u
+				st.StarsETag = res.ETag
+				if res.NotModified {
+					st.StarsAt = now
+				} else {
+					seen := make(map[string]bool, len(st.StarsSeen))
+					for _, id := range st.StarsSeen {
+						seen[id] = true
+					}
+					for _, rp := range res.Repos {
+						id := fmt.Sprint(rp.ID)
+						if seen[id] {
+							continue
+						}
+						seen[id] = true
+						st.StarsSeen = append(st.StarsSeen, id)
+						if first {
+							continue
+						}
+						text := rp.FullName
+						if rp.Description != "" {
+							text += " — " + rp.Description
+						}
+						if rp.Language != "" {
+							text += fmt.Sprintf(" (%s, %d étoiles)", rp.Language, rp.Stars)
+						}
+						items = append(items, &Item{ID: newID("i"), Account: a.Name, Source: "github:" + u, URL: rp.HTMLURL, Author: rp.Owner.Login,
+							Text: "Dépôt GitHub étoilé : " + text, Likes: rp.Stars, Status: ItemPending, FetchedAt: now})
+						r.Stars++
+					}
+					r.Baseline = r.Baseline || first
+					st.StarsSeen, st.StarsAt = keepLast(st.StarsSeen, 2000), now
 				}
-				first := st.StarsAt.IsZero()
-				for _, rp := range repos {
-					id := fmt.Sprint(rp.ID)
-					if seen[id] {
-						continue
-					}
-					seen[id] = true
-					st.StarsSeen = append(st.StarsSeen, id)
-					if first {
-						continue
-					}
-					text := rp.FullName
-					if rp.Description != "" {
-						text += " — " + rp.Description
-					}
-					if rp.Language != "" {
-						text += fmt.Sprintf(" (%s, %d étoiles)", rp.Language, rp.Stars)
-					}
-					items = append(items, &Item{ID: newID("i"), Account: a.Name, Source: "github:" + u, URL: rp.HTMLURL, Author: rp.Owner.Login,
-						Text: "Dépôt GitHub étoilé : " + text, Likes: rp.Stars, Status: ItemPending, FetchedAt: now})
-					r.Stars++
-				}
-				r.Baseline = r.Baseline || first
-				st.StarsSeen, st.StarsAt = keepLast(st.StarsSeen, 2000), now
 			}
 		}
 		r.Error = strings.Join(errs, " ; ")

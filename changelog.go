@@ -54,7 +54,7 @@ const (
 // autorisé, sinon URL http(s) publique.
 func validateChangelog(loc, dir string) error {
 	if filepath.IsAbs(loc) {
-		f, err := openLocalChangelog(loc, dir)
+		f, _, err := openLocalChangelog(loc, dir)
 		if err != nil {
 			return err
 		}
@@ -163,31 +163,31 @@ func localChangelogRel(loc, root string) (string, error) {
 
 // openLocalChangelog ouvre un fichier régulier du dossier autorisé. os.Root
 // refuse tout lien symbolique qui en sort, même remplacé entre-temps.
-func openLocalChangelog(loc, dir string) (*os.File, error) {
+func openLocalChangelog(loc, dir string) (*os.File, os.FileInfo, error) {
 	rel, err := localChangelogRel(loc, dir)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	root, err := os.OpenRoot(dir)
 	if err != nil {
-		return nil, errChangelogFile
+		return nil, nil, errChangelogFile
 	}
 	defer root.Close()
 	// O_NONBLOCK : l'ouverture d'un tube nommé attendrait sans limite
 	f, err := root.OpenFile(rel, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
-		return nil, errChangelogFile
+		return nil, nil, errChangelogFile
 	}
 	fi, err := f.Stat()
 	if err != nil {
 		f.Close()
-		return nil, errChangelogFile
+		return nil, nil, errChangelogFile
 	}
 	if !fi.Mode().IsRegular() {
 		f.Close()
-		return nil, errChangelogRegular
+		return nil, nil, errChangelogRegular
 	}
-	return f, nil
+	return f, fi, nil
 }
 
 // ---------------------------------------------------------------- URL
@@ -346,40 +346,94 @@ func changelogFetchError(err, fallback error) error {
 	return fallback
 }
 
-// fetchChangelog contrôle la source, toujours, puis la lit.
-func fetchChangelog(ctx context.Context, loc, dir string) (string, error) {
+type changelogFetchOpts struct {
+	ETag         string
+	LastModified string
+	ModTime      time.Time
+	Size         int64
+}
+
+type changelogFetchResult struct {
+	Body         []byte
+	NotModified  bool
+	ETag         string
+	LastModified string
+	ModTime      time.Time
+	Size         int64
+}
+
+// fetchChangelogConditional contrôle la source, toujours, puis la lit si elle a changé.
+func fetchChangelogConditional(ctx context.Context, loc, dir string, opts changelogFetchOpts) (changelogFetchResult, error) {
 	loc = strings.TrimSpace(loc)
-	if err := validateChangelog(loc, dir); err != nil {
-		return "", err
-	}
 	if filepath.IsAbs(loc) {
-		f, err := openLocalChangelog(loc, dir)
+		f, fi, err := openLocalChangelog(loc, dir)
 		if err != nil {
-			return "", err
+			return changelogFetchResult{}, err
 		}
 		defer f.Close()
+		modTime := fi.ModTime().UTC()
+		size := fi.Size()
+		if !opts.ModTime.IsZero() && modTime.Equal(opts.ModTime) && size == opts.Size {
+			return changelogFetchResult{NotModified: true, ModTime: modTime, Size: size}, nil
+		}
 		b, err := io.ReadAll(io.LimitReader(f, maxChangelogBytes))
 		if err != nil {
-			return "", errChangelogRead
+			return changelogFetchResult{}, errChangelogRead
 		}
-		return string(b), nil
+		return changelogFetchResult{Body: b, ModTime: modTime, Size: size}, nil
+	}
+	if err := validateChangelogURL(loc); err != nil {
+		return changelogFetchResult{}, err
 	}
 	req, err := http.NewRequestWithContext(ctx, "GET", loc, nil)
 	if err != nil {
-		return "", errChangelogForm
+		return changelogFetchResult{}, errChangelogForm
 	}
 	req.Header.Set("User-Agent", "xgrowth-studio")
+	if opts.ETag != "" {
+		req.Header.Set("If-None-Match", opts.ETag)
+	}
+	if opts.LastModified != "" {
+		req.Header.Set("If-Modified-Since", opts.LastModified)
+	}
 	resp, err := changelogHTTPClient.Do(req)
 	if err != nil {
-		return "", changelogFetchError(err, errChangelogConn)
+		return changelogFetchResult{}, changelogFetchError(err, errChangelogConn)
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotModified {
+		res := changelogFetchResult{
+			NotModified:  true,
+			ETag:         strings.TrimSpace(resp.Header.Get("ETag")),
+			LastModified: strings.TrimSpace(resp.Header.Get("Last-Modified")),
+		}
+		if res.ETag == "" {
+			res.ETag = opts.ETag
+		}
+		if res.LastModified == "" {
+			res.LastModified = opts.LastModified
+		}
+		return res, nil
+	}
 	if resp.StatusCode >= 300 {
-		return "", fmt.Errorf("HTTP %d", resp.StatusCode)
+		return changelogFetchResult{}, fmt.Errorf("HTTP %d", resp.StatusCode)
 	}
 	b, err := io.ReadAll(io.LimitReader(resp.Body, maxChangelogBytes))
 	if err != nil {
-		return "", changelogFetchError(err, errChangelogRead)
+		return changelogFetchResult{}, changelogFetchError(err, errChangelogRead)
 	}
-	return string(b), nil
+	return changelogFetchResult{
+		Body:         b,
+		ETag:         strings.TrimSpace(resp.Header.Get("ETag")),
+		LastModified: strings.TrimSpace(resp.Header.Get("Last-Modified")),
+	}, nil
+}
+
+// fetchChangelog contrôle la source, toujours, puis la lit.
+func fetchChangelog(ctx context.Context, loc, dir string) (string, error) {
+	res, err := fetchChangelogConditional(ctx, loc, dir, changelogFetchOpts{})
+	if err != nil {
+		return "", err
+	}
+	return string(res.Body), nil
 }
