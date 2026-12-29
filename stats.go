@@ -5,6 +5,7 @@ import (
 	"errors"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -17,6 +18,9 @@ const followersKeepDays = 400
 
 // followersRetryGap : au plus une tentative de relevé des abonnés par heure et par compte.
 const followersRetryGap = time.Hour
+
+// followersMaxConcurrency : nombre maximal d'appels Me simultanés lors d'un relevé.
+const followersMaxConcurrency = 4
 
 // StatsFilter : compte (vide = tous) et période en jours (0 = tout l'historique).
 type StatsFilter struct {
@@ -288,63 +292,123 @@ func followerSeries(d *Data, a *Account, since time.Time) FollowerSeries {
 // une erreur ne produisent aucune ligne : jamais de faux zéro.
 func (s *Studio) RecordFollowers(ctx context.Context) (int, error) {
 	d := s.store.Snapshot()
-	n := 0
-	var lastErr error
+	now := s.now()
+	type followerKey struct{ account, day string }
+	have := make(map[followerKey]struct{}, len(d.Followers))
+	for _, x := range d.Followers {
+		have[followerKey{account: x.Account, day: x.Day}] = struct{}{}
+	}
+	type dueAccount struct {
+		acc *Account
+		day string
+	}
+	var due []dueAccount
 	for _, a := range d.Accounts {
 		if !followersSupported(a) {
 			continue
 		}
-		day := s.now().In(location(a)).Format("2006-01-02")
-		done := false
-		for _, x := range d.Followers {
-			if x.Account == a.Name && x.Day == day {
-				done = true
-				break
-			}
-		}
-		if done {
+		day := now.In(location(a)).Format("2006-01-02")
+		if _, done := have[followerKey{account: a.Name, day: day}]; done {
 			continue
 		}
-		if t, ok := d.FollowersTriedAt[a.Name]; ok && s.now().Sub(t) < followersRetryGap {
+		if t, ok := d.FollowersTriedAt[a.Name]; ok && now.Sub(t) < followersRetryGap {
 			continue // tentative récente (réussie ou non) : pas de nouvel appel
 		}
-		// la tentative est mémorisée AVANT l'appel
-		name := a.Name
-		_ = s.store.Update(func(d *Data) error {
-			if d.FollowersTriedAt == nil {
-				d.FollowersTriedAt = map[string]time.Time{}
-			}
-			d.FollowersTriedAt[name] = s.now().UTC()
-			return nil
-		})
-		be, err := s.backendFor(a)
-		if err != nil {
-			lastErr = err
-			continue
-		}
-		me, err := be.Me(ctx)
-		if err != nil {
-			lastErr = err
-			continue
-		}
-		if me.FollowersCount <= 0 {
-			lastErr = errors.New("nombre d'abonnés non renvoyé par le backend")
-			continue
-		}
-		count := me.FollowersCount
-		_ = s.store.Update(func(d *Data) error {
-			d.Followers = append(d.Followers, FollowerSample{Account: name, Day: day, Count: count, At: s.now().UTC()})
-			cut := s.now().Add(-followersKeepDays * 24 * time.Hour)
-			kept := d.Followers[:0]
-			for _, x := range d.Followers {
-				if !x.At.Before(cut) {
-					kept = append(kept, x)
-				}
-			}
-			d.Followers = kept
-			return nil
-		})
-		n++
+		due = append(due, dueAccount{acc: a, day: day})
 	}
-	return n, lastErr
+	if len(due) == 0 {
+		return 0, nil
+	}
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
+	// les tentatives sont mémorisées AVANT les appels, en une seule écriture
+	triedAt := now.UTC()
+	_ = s.store.Update(func(d *Data) error {
+		if d.FollowersTriedAt == nil {
+			d.FollowersTriedAt = map[string]time.Time{}
+		}
+		for _, item := range due {
+			d.FollowersTriedAt[item.acc.Name] = triedAt
+		}
+		return nil
+	})
+
+	type followerResult struct {
+		count int
+		err   error
+	}
+	results := make([]followerResult, len(due))
+	sem := make(chan struct{}, followersMaxConcurrency)
+	var wg sync.WaitGroup
+	for i, item := range due {
+		wg.Add(1)
+		go func(i int, a *Account) {
+			defer wg.Done()
+			if err := ctx.Err(); err != nil {
+				results[i].err = err
+				return
+			}
+			select {
+			case sem <- struct{}{}:
+			case <-ctx.Done():
+				results[i].err = ctx.Err()
+				return
+			}
+			defer func() { <-sem }()
+			if err := ctx.Err(); err != nil {
+				results[i].err = err
+				return
+			}
+			be, err := s.backendFor(a)
+			if err != nil {
+				results[i].err = err
+				return
+			}
+			me, err := be.Me(ctx)
+			if err != nil {
+				results[i].err = err
+				return
+			}
+			if me == nil || me.FollowersCount <= 0 {
+				results[i].err = errors.New("nombre d'abonnés non renvoyé par le backend")
+				return
+			}
+			results[i].count = me.FollowersCount
+		}(i, item.acc)
+	}
+	wg.Wait()
+
+	recordedAt := s.now()
+	var samples []FollowerSample
+	var lastErr error
+	for i, item := range due {
+		r := results[i]
+		if r.err != nil {
+			lastErr = r.err
+			continue
+		}
+		samples = append(samples, FollowerSample{
+			Account: item.acc.Name,
+			Day:     item.day,
+			Count:   r.count,
+			At:      recordedAt.UTC(),
+		})
+	}
+	if len(samples) == 0 {
+		return 0, lastErr
+	}
+	_ = s.store.Update(func(d *Data) error {
+		d.Followers = append(d.Followers, samples...)
+		cut := recordedAt.Add(-followersKeepDays * 24 * time.Hour)
+		kept := d.Followers[:0]
+		for _, x := range d.Followers {
+			if !x.At.Before(cut) {
+				kept = append(kept, x)
+			}
+		}
+		d.Followers = kept
+		return nil
+	})
+	return len(samples), lastErr
 }
