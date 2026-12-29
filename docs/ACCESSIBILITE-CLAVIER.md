@@ -98,7 +98,7 @@ Lecture : l'anneau `outline` dépasse 3 : 1 sur les quatre fonds dans les deux t
 |---|---|---|---|---|
 | H-1 (corrigé le 26/12/2026) | Les tuiles « Prochains posts » ne se réordonnent qu'à la souris (glisser-déposer, `div.qtile[draggable]`, curseur `grab`, sans `tabindex`) ; l'aide affichée dit seulement « Glissez une tuile pour changer l'ordre ». L'équivalent au clavier existe dans le Calendrier (`.qrow`, flèches haut / bas) | Accueil : Tab sur toute la vue (27 arrêts) : aucune tuile n'est atteinte ; détecteur : `div.qtile « 11 déc. 2026, 01:00 … » cursor=grab`. | mineur (une alternative clavier existe ailleurs) | Ajouter à l'aide « Au clavier : Calendrier, flèches haut et bas sur la ligne », ou donner aux tuiles `tabindex="0"` et le même gestionnaire de flèches que `.qrow`. |
 
-Autre : liens « Derniers brouillons » (`a.a-block[draggable]`) atteints et activables normalement (vers `#/queue`).
+Autre : dans « Derniers brouillons », chaque carte (`div.draft-drag[draggable]`) a un seul arrêt propre, le lien « Ouvrir dans la file » (vers `#/queue`), atteint et activable normalement. Depuis le 29/12/2026, la carte entière n'est plus un lien (avant : `a.a-block[draggable]`, qui pouvait contenir un autre lien).
 
 ### À valider (file)
 

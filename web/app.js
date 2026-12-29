@@ -993,7 +993,7 @@ function tweetCard(p, mode) {
       ${li && mode === "edit" ? liTools(p) : ""}
       ${editable ? historyHTML(p) : ""}
       ${p.error ? `<div class="tw-err"${editable ? ` id="perr-${esc(p.id)}"` : ""}>${esc(p.error)}</div>` : ""}
-      ${mode === "hand" ? handActions(p) : mode === "edit" ? queueActions(p) : mode === "planned" ? `<div class="tw-actions"><span class="spacer"></span>${p.status === "manual" ? `<button class="btn sm primary" data-act="mark-published" data-id="${esc(p.id)}">Marquer comme publié</button>` : ""}${li && (p.status === "scheduled" || p.status === "validated") ? `<button class="btn sm" data-act="to-manual" data-id="${esc(p.id)}" title="Ne pas publier par l'API : vous publiez vous-même sur LinkedIn">Publier à la main</button>` : ""}<button class="btn sm ghost" data-act="unschedule" data-id="${esc(p.id)}">Repasser en brouillon</button></div>` : ""}
+      ${mode === "hand" ? handActions(p) : mode === "edit" ? queueActions(p) : mode === "planned" ? `<div class="tw-actions"><span class="spacer"></span>${p.status === "manual" ? `<button class="btn sm primary" data-act="mark-published" data-id="${esc(p.id)}">Marquer comme publié</button>` : ""}${li && (p.status === "scheduled" || p.status === "validated") ? `<button class="btn sm" data-act="to-manual" data-id="${esc(p.id)}" title="Ne pas publier par l'API : vous publiez vous-même sur LinkedIn">Publier à la main</button>` : ""}<button class="btn sm ghost" data-act="unschedule" data-id="${esc(p.id)}">Repasser en brouillon</button></div>` : mode === "home" ? `<div class="tw-actions"><span class="spacer"></span><a class="btn sm ghost" href="#/queue" data-id="${esc(p.id)}">Ouvrir dans la file</a></div>` : ""}
     </div></article>`;
 }
 
@@ -1181,7 +1181,7 @@ function vHome(v) {
       <div><h2>Prochains posts</h2>${next ? `<div class="qlist" data-dropqueue>${planned.slice(0, 6).map((p, i, list) => queueTile(p, list)).join("")}</div>
         <p class="hint">Changez l'ordre avec Monter et Descendre, ou en glissant une tuile : il vaut compte par compte, et les heures suivent la programmation du compte. Déposez ici un brouillon pour le valider à cet endroit.</p>`
         : `<div class="qlist" data-dropqueue>${empty(I.cal, "Rien de planifié", "Validez un brouillon, ou glissez-le ici : il prend le prochain créneau libre.")}</div>`}</div>
-      <div><h2>Derniers brouillons</h2>${drafts.length ? drafts.map(p => `<a href="#/queue" class="a-block" draggable="true" data-drag="draft" data-id="${esc(p.id)}">${tweetCard(p, "view")}</a>`).join("") : empty(I.inbox, "Aucun brouillon", "Générez-en depuis Créer ou la Veille.")}</div>
+      <div><h2>Derniers brouillons</h2>${drafts.length ? drafts.map(p => `<div class="draft-drag" draggable="true" data-drag="draft" data-id="${esc(p.id)}">${tweetCard(p, "home")}</div>`).join("") : empty(I.inbox, "Aucun brouillon", "Générez-en depuis Créer ou la Veille.")}</div>
     </div>`;
   bindComposer(v, "home");
   bindDnD(v);
@@ -1429,7 +1429,7 @@ function vCalendar(v) {
   bindDnD(v);
 }
 
-// « New » : contenus récupérés depuis la visite précédente de la veille. La
+// « Nouveau » : contenus récupérés depuis la visite précédente de la veille. La
 // référence est figée à l'entrée sur la page (les badges restent pendant la
 // visite, même après un rafraîchissement), puis la visite est enregistrée.
 let watchBaseline;
@@ -1491,7 +1491,7 @@ function itemCard(i) {
   const st = { kept: '<span class="pill accent">Gardé</span>', drafted: '<span class="pill ok">Rédigé</span>', ignored: '<span class="pill bad">Ignoré</span>' }[i.status] || "";
   const url = safeURL(i.url);
   return `<article class="card icard ${i.suggestion === "skip" && i.status === "pending" ? "dim" : ""}">
-    <div class="ic-head"><div class="av sm">${esc((i.author || "?")[0])}</div><div class="ic-who"><b>@${esc(i.author)}</b><span class="small muted">${rel(i.fetchedAt)} · ${esc(src)}</span></div>${isNew(i) ? `<span class="pill new" title="Récupéré depuis votre dernière visite">New</span>` : ""}</div>
+    <div class="ic-head"><div class="av sm">${esc((i.author || "?")[0])}</div><div class="ic-who"><b>@${esc(i.author)}</b><span class="small muted">${rel(i.fetchedAt)} · ${esc(src)}</span></div>${isNew(i) ? `<span class="pill new" title="Récupéré depuis votre dernière visite">Nouveau</span>` : ""}</div>
     ${sugg || st ? `<div class="ic-pills">${sugg}${st}</div>` : ""}
     <div class="ic-text">${esc(i.text)}</div>
     ${stoppedNote(i)}
