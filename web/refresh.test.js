@@ -620,3 +620,144 @@ test("réponse Reddit marquée publiée ailleurs : le texte du serveur, et la re
   assert.equal(app.$(".tw-text").textContent, "texte du serveur");
   assert.match(app.$(".kept-edit").textContent, /ma retouche/);
 });
+
+// ---- pause persistante de la relève et actualisation manuelle (WCAG 2.2 SC 2.2.2 & 4.1.3)
+const USER_PAUSE = "Mise à jour automatique en pause.";
+
+test("les barres bureau (.sidefoot) et mobile (.mnav-foot) affichent le bouton de pause et le bouton Actualiser", () => {
+  const app = open();
+  for (const [scope, labelCheck] of [[".sidefoot", b => b.getAttribute("aria-label")], [".mnav-foot", b => b.textContent]]) {
+    const pause = app.$(`${scope} [data-act="poll-pause"]`);
+    const manual = app.$(`${scope} [data-act="manual-refresh"]`);
+    assert.ok(pause, `${scope} contient le bouton de pause`);
+    assert.ok(manual, `${scope} contient le bouton Actualiser`);
+    assert.equal(pause.getAttribute("type"), "button");
+    assert.equal(manual.getAttribute("type"), "button");
+    assert.equal(pause.getAttribute("aria-pressed"), "false");
+    assert.ok(labelCheck(pause).trim().length > 0, `${scope} : nom accessible présent sur pause`);
+    assert.match(labelCheck(manual), /Actualiser/);
+    assert.ok(pause.nextElementSibling === manual, `${scope} : Actualiser est juste à côté de la pause`);
+  }
+});
+
+test("mettre en pause : persiste xg.pollPaused, annonce une seule fois, garde le focus et bloque les relèves", async () => {
+  const app = open();
+  const ta = app.area("p1");
+  const btn = app.$('.sidefoot [data-act="poll-pause"]');
+  btn.focus();
+  await app.document.click(btn);
+
+  assert.equal(app.store.get("pollPaused"), "true");
+  assert.equal(btn.getAttribute("aria-pressed"), "true");
+  assert.equal(app.$('.mnav-foot [data-act="poll-pause"]').getAttribute("aria-pressed"), "true");
+  assert.ok(app.document.activeElement === btn, "le focus reste sur le bouton de pause");
+  assert.equal(app.note(), USER_PAUSE);
+
+  const el = app.$("#sync-note"), written = [], replace = el._replace;
+  el._replace = nodes => { written.push(nodes[0]); replace.call(el, nodes); };
+  app.server.state = state([draft("p1", "modifié sur serveur", 2)]);
+  await app.tick();
+  await app.tick();
+
+  assert.equal(app.stateCalls(), 0, "aucune requête /api/state en pause");
+  assert.ok(app.area("p1") === ta, "#root n'est pas redessiné");
+  assert.deepEqual(written, [], "aucune réécriture de #sync-note sur les ticks suivants");
+});
+
+test("relève déjà en cours au moment de la pause : la réponse tardive est ignorée sans redessiner #root", async () => {
+  const app = open(), slow = deferred();
+  const ta = app.area("p1");
+  app.server.onState = () => slow.promise;
+  const pending = app.tick();
+
+  await app.document.click(app.$('.sidefoot [data-act="poll-pause"]'));
+  assert.equal(app.note(), USER_PAUSE);
+
+  slow.resolve(state([draft("p1", "réponse tardive", 2), draft("p9", "nouveau")]));
+  await pending;
+
+  assert.equal(app.stateCalls(), 1, "la requête était déjà partie");
+  assert.ok(app.area("p1") === ta, "#root n'est pas reconstruit");
+  assert.ok(!app.area("p9"), "le nouveau post n'est pas injecté");
+  assert.equal(app.note(), USER_PAUSE);
+});
+
+test("Actualiser en pause : charge /api/state, met à jour #root, garde la pause et conserve le focus", async () => {
+  const app = open();
+  await app.document.click(app.$('.sidefoot [data-act="poll-pause"]'));
+  assert.equal(app.note(), USER_PAUSE);
+
+  const el = app.$("#sync-note"), written = [], replace = el._replace;
+  el._replace = nodes => { written.push(nodes[0]); replace.call(el, nodes); };
+
+  app.server.state = state([draft("p1", "texte actualisé", 2), draft("p3", "nouveau post")]);
+  const refreshBtn = app.$('.sidefoot [data-act="manual-refresh"]');
+  refreshBtn.focus();
+  await app.actions["manual-refresh"](refreshBtn);
+
+  assert.equal(app.stateCalls(), 1);
+  assert.equal(app.area("p1").value, "texte actualisé");
+  assert.ok(app.area("p3"), "le nouveau post apparaît");
+  assert.equal(app.store.get("pollPaused"), "true", "la pause reste active");
+  assert.equal(app.$('.sidefoot [data-act="poll-pause"]').getAttribute("aria-pressed"), "true");
+  assert.equal(app.note(), USER_PAUSE);
+  assert.deepEqual(written, [], "la mention de pause n'est pas réannoncée");
+  assert.equal(app.document.activeElement.dataset.act, "manual-refresh", "le focus revient sur Actualiser");
+
+  // Les ticks automatiques restent bloqués après l'actualisation manuelle
+  await app.tick();
+  assert.equal(app.stateCalls(), 1);
+});
+
+test("reprendre la relève : efface la mention, enregistre l'état actif et laisse les ticks suivants fonctionner", async () => {
+  const app = open();
+  const btn = app.$('.sidefoot [data-act="poll-pause"]');
+  btn.focus();
+  await app.document.click(btn);
+  assert.equal(app.note(), USER_PAUSE);
+
+  await app.document.click(btn);
+  assert.equal(app.store.get("pollPaused"), "false");
+  assert.equal(btn.getAttribute("aria-pressed"), "false");
+  assert.equal(app.$('.mnav-foot [data-act="poll-pause"]').getAttribute("aria-pressed"), "false");
+  assert.equal(app.note(), "");
+  assert.ok(app.document.activeElement === btn, "le focus reste sur le bouton");
+
+  app.server.state = state([draft("p1", "repris", 2)]);
+  await app.tick();
+  assert.equal(app.stateCalls(), 1);
+  assert.equal(app.area("p1").value, "repris");
+});
+
+test("pause persistée dans localStorage : conservée au rechargement et au changement d'écran", async () => {
+  const app = open();
+  app.store.set("pollPaused", "true");
+  app.render();
+  assert.equal(app.$('.sidefoot [data-act="poll-pause"]').getAttribute("aria-pressed"), "true");
+  assert.equal(app.$('.mnav-foot [data-act="poll-pause"]').getAttribute("aria-pressed"), "true");
+
+  app.navigate("calendar");
+  assert.equal(app.note(), USER_PAUSE);
+  await app.tick();
+  assert.equal(app.stateCalls(), 0, "toujours en pause après changement d'écran");
+});
+
+test("panne réseau puis pause puis actualisation manuelle : retour annoncé et pause conservée", async () => {
+  const app = open();
+  const restore = cut(app);
+  await app.tick();
+  await app.tick();
+  assert.equal(app.note(), OFFLINE);
+
+  await app.document.click(app.$('.sidefoot [data-act="poll-pause"]'));
+  assert.equal(app.note(), OFFLINE, "la mention hors ligne reste visible tant que le serveur n'a pas répondu");
+  const before = app.stateCalls();
+  await app.tick();
+  assert.equal(app.stateCalls(), before, "plus de relève automatique en pause");
+
+  restore();
+  await app.actions["manual-refresh"](app.$('.sidefoot [data-act="manual-refresh"]'));
+  assert.deepEqual(toasts(app), ["Le serveur répond de nouveau"]);
+  assert.equal(app.note(), USER_PAUSE, "la mention de pause revient une fois le serveur joignable");
+  assert.equal(app.store.get("pollPaused"), "true");
+});

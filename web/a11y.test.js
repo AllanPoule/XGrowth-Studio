@@ -99,10 +99,10 @@ function loadApp(apiResponder) {
   return ctx.__exports;
 }
 
-test("toutes les 28 icônes SVG de I et icon() portent aria-hidden=\"true\" et focusable=\"false\"", () => {
+test("toutes les 30 icônes SVG de I et icon() portent aria-hidden=\"true\" et focusable=\"false\"", () => {
   const app = loadApp();
   const keys = Object.keys(app.I).filter(k => k !== "logo");
-  assert.equal(keys.length, 28);
+  assert.equal(keys.length, 30);
   for (const k of keys) {
     const raw = app.I[k];
     assert.match(raw, /^<svg\b[^>]*aria-hidden="true"[^>]*focusable="false"/, `I.${k} incomplet`);

@@ -108,6 +108,8 @@ const I = {
   arrowL: '<svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5M11 6l-6 6 6 6"/></svg>',
   ext: '<svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h6v6M10 14 21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg>',
   more: '<svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="5" cy="12" r="1.5" fill="currentColor"/><circle cx="12" cy="12" r="1.5" fill="currentColor"/><circle cx="19" cy="12" r="1.5" fill="currentColor"/></svg>',
+  pause: '<svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>',
+  play: '<svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="6 4 20 12 6 20 6 4"/></svg>',
 };
 
 function icon(name, cls) {
@@ -270,14 +272,25 @@ const DOWN_MSG = "Le serveur ne répond pas. Votre texte est conservé : réessa
 // écriture sans réponse : elle a pu réussir côté serveur, on n'invite donc pas à la relancer
 const UNSURE_MSG = "Le serveur n'a pas confirmé l'action. Votre texte est conservé : vérifiez le résultat avant de recommencer.";
 const OFFLINE_NOTE = "Le serveur ne répond pas : les données affichées datent. Nouvel essai automatique.";
+const USER_PAUSE_NOTE = "Mise à jour automatique en pause.";
 let pollFailures = 0;    // relèves en échec d'affilée
 let offline = false;     // la mention OFFLINE_NOTE est affichée
+let pollPausedMem = false;
+function pollPaused() {
+  const v = store.get("pollPaused", null);
+  return v === null ? pollPausedMem : v === "true";
+}
+function setPollPaused(on) {
+  pollPausedMem = !!on;
+  store.set("pollPaused", pollPausedMem ? "true" : "false");
+}
+const idleNote = () => offline ? OFFLINE_NOTE : pollPaused() ? USER_PAUSE_NOTE : "";
 // un état reçu, par la relève ou par une action : retire la mention et le dit une seule fois
 function serverBack() {
   pollFailures = 0;
   if (!offline) return;
   offline = false;
-  syncNote("");
+  syncNote(idleNote());
   toast("Le serveur répond de nouveau");
 }
 
@@ -495,7 +508,7 @@ async function run(btn, fn, okMsg, opts = {}) {
 }
 
 // loaded : appelée avec le nouvel état dans S, juste avant qu'il soit affiché
-async function refresh(snap, loaded) { S = await freshState(); syncNote(""); loaded?.(); render(snap) }
+async function refresh(snap, loaded) { S = await freshState(); syncNote(idleNote()); loaded?.(); render(snap) }
 
 // Composition en cours (accent, clavier mobile) : redessiner le champ la couperait. Le rendu attend sa fin.
 let composing = null;
@@ -599,6 +612,7 @@ async function boot() {
     [S, P] = await Promise.all([api("/api/state"), api("/api/providers")]);
     if (!S.settings.onboarded) return wizard.start();
     render();
+    syncNote(idleNote());
     liReturn();
   } catch (e) {
     document.title = titled("Studio injoignable");
@@ -643,6 +657,20 @@ function applyTheme() {
   }
 }
 systemLight?.addEventListener?.("change", () => { if (themePref() === "auto") applyTheme() });
+
+const pollPauseIcon = (paused = pollPaused()) => paused ? I.play : I.pause;
+const pollPauseTitle = (paused = pollPaused()) => paused ? "Mise à jour automatique en pause — cliquer pour reprendre" : "Mettre en pause la mise à jour automatique";
+function applyPollPause() {
+  const paused = pollPaused(), title = pollPauseTitle(paused), ico = pollPauseIcon(paused);
+  for (const b of $$('[data-act="poll-pause"]')) {
+    b.setAttribute("aria-pressed", paused ? "true" : "false");
+    b.classList.toggle("on", paused);
+    b.title = title;
+    const slot = b.querySelector(".mnav-poll-ico");
+    if (slot) slot.innerHTML = ico;
+    else b.innerHTML = ico;
+  }
+}
 
 // ------------------------------------------------------------------ écrans d'accès
 const titled = t => t + " · XGrowth Studio";
@@ -711,7 +739,7 @@ function setMobileMenu(open, { restoreFocus = false } = {}) {
   if (!mobileMenuOpen && restoreFocus) btn?.focus({ preventScroll: true });
 }
 // quitter l'écran lève aussi la raison d'une mise à jour en pause : la mention ne l'attend pas pour partir
-window.addEventListener("hashchange", () => { mobileMenuOpen = false; if (S) { if (!offline) syncNote(""); render() } });
+window.addEventListener("hashchange", () => { mobileMenuOpen = false; if (S) { syncNote(idleNote()); render() } });
 
 function counts() {
   const q = S.posts.filter(p => inCtx(p.account) && (p.status === "draft" || p.status === "failed") && !p.campaignId && !isHand(p)).length;
@@ -934,7 +962,7 @@ function render(fallbackSnap) {
         <span class="dot ${aiCls}"></span>
         <span class="minw-0"><b>${esc(providerName(prov))}</b><small>${S.ai?.model ? esc(S.ai.model) : "IA du studio"}</small><small class="ai-state ${aiCls}">${aiLabel}</small></span>
       </button>
-      <div class="sidefoot"><button class="btn ghost sm" data-act="theme" title="Thème : ${THEME_LABEL[themePref()]}" aria-label="Thème : ${THEME_LABEL[themePref()]}">${themeIcon()}</button><a class="btn ghost sm" href="${SOURCE_URL}" target="_blank" rel="noopener" title="Code source (AGPL-3.0)">Code source</a><span class="spacer"></span><button class="btn ghost sm" data-act="logout" title="Se déconnecter" aria-label="Se déconnecter">${I.out}</button></div>
+      <div class="sidefoot"><button class="btn ghost sm" data-act="theme" title="Thème : ${THEME_LABEL[themePref()]}" aria-label="Thème : ${THEME_LABEL[themePref()]}">${themeIcon()}</button><button type="button" class="btn ghost sm${pollPaused() ? " on" : ""}" data-act="poll-pause" aria-pressed="${pollPaused() ? "true" : "false"}" title="${pollPauseTitle()}" aria-label="Mettre en pause la mise à jour automatique">${pollPauseIcon()}</button><button type="button" class="btn ghost sm" data-act="manual-refresh" title="Actualiser" aria-label="Actualiser">${I.refresh}</button><a class="btn ghost sm" href="${SOURCE_URL}" target="_blank" rel="noopener" title="Code source (AGPL-3.0)">Code source</a><span class="spacer"></span><button class="btn ghost sm" data-act="logout" title="Se déconnecter" aria-label="Se déconnecter">${I.out}</button></div>
     </aside>
     <div>
       <div class="mtop"><span class="mark">${I.logo}</span><span class="brandword">XGrowth<span class="brand-sub">STUDIO</span></span><span class="spacer"></span>${S.accounts.length > 1 ? ctxSelect(true, "ctx-acc-m") : ""}<button class="btn ghost sm" data-go="settings">${esc(providerName(prov))}</button></div>
@@ -944,7 +972,7 @@ function render(fallbackSnap) {
     <div id="mnav-backdrop" class="mnav-backdrop" data-act="mnav-close"${mobileMenuOpen ? "" : " hidden"}></div>
     <div id="mnav-menu" class="mnav-panel" role="region" aria-label="Autres sections"${mobileMenuOpen ? "" : " hidden"}>
       <nav class="mnav-links" aria-label="Autres sections">${mOverflow.map(([k, l, ic]) => `<a href="#/${k}" data-mnav-link class="${k === r ? "on" : ""}"${k === r ? ' aria-current="page"' : ""}>${ic}<span>${l}</span>${c[k] ? `<span class="count">${c[k]}</span>` : ""}</a>`).join("")}</nav>
-      <div class="mnav-foot"><button type="button" class="btn ghost sm" data-act="theme" title="Thème : ${THEME_LABEL[themePref()]}" aria-label="Thème : ${THEME_LABEL[themePref()]}"><span class="mnav-theme-ico">${themeIcon()}</span><span class="mnav-theme-lbl">Thème : ${THEME_LABEL[themePref()]}</span></button><a class="btn ghost sm" href="${SOURCE_URL}" target="_blank" rel="noopener" title="Code source (AGPL-3.0)">Code source</a><span class="spacer"></span><button type="button" class="btn ghost sm danger" data-act="logout" title="Se déconnecter" aria-label="Se déconnecter">${I.out}<span>Déconnexion</span></button></div>
+      <div class="mnav-foot"><button type="button" class="btn ghost sm" data-act="theme" title="Thème : ${THEME_LABEL[themePref()]}" aria-label="Thème : ${THEME_LABEL[themePref()]}"><span class="mnav-theme-ico">${themeIcon()}</span><span class="mnav-theme-lbl">Thème : ${THEME_LABEL[themePref()]}</span></button><button type="button" class="btn ghost sm${pollPaused() ? " on" : ""}" data-act="poll-pause" aria-pressed="${pollPaused() ? "true" : "false"}" title="${pollPauseTitle()}"><span class="mnav-poll-ico">${pollPauseIcon()}</span><span class="mnav-poll-lbl">Pause mise à jour</span></button><button type="button" class="btn ghost sm" data-act="manual-refresh" title="Actualiser">${I.refresh}<span>Actualiser</span></button><a class="btn ghost sm" href="${SOURCE_URL}" target="_blank" rel="noopener" title="Code source (AGPL-3.0)">Code source</a><span class="spacer"></span><button type="button" class="btn ghost sm danger" data-act="logout" title="Se déconnecter" aria-label="Se déconnecter">${I.out}<span>Déconnexion</span></button></div>
     </div>
   </div>`;
   const views = { home: vHome, queue: vQueue, compose: vCompose, calendar: vCalendar, watch: vWatch, published: vPublished, settings: vSettings, comments: vComments, inbox: vInbox, replies: vReplies, reddit: vReddit, control: vControl };
@@ -1952,7 +1980,16 @@ const actions = {
     const next = THEMES[(THEMES.indexOf(themePref()) + 1) % THEMES.length];
     store.set("theme", next); applyTheme(); toast(`Thème : ${THEME_LABEL[next]}`);
   },
-  async logout() { mobileMenuOpen = false; await api("/api/auth/logout", {}); S = null; boot() },
+  "poll-pause"() {
+    const next = !pollPaused();
+    setPollPaused(next);
+    applyPollPause();
+    if (!offline) syncNote(next ? USER_PAUSE_NOTE : "");
+  },
+  async "manual-refresh"(b) {
+    await run(b, () => Promise.resolve(), null);
+  },
+  async logout() { mobileMenuOpen = false; syncNote(""); await api("/api/auth/logout", {}); S = null; boot() },
   "mnav-toggle"() { setMobileMenu(!mobileMenuOpen) },
   "mnav-close"() { setMobileMenu(false, { restoreFocus: true }) },
   async generate(b) {
@@ -1985,7 +2022,7 @@ const actions = {
     const next = await freshState();
     // saisie en cours : un rendu ferait perdre le curseur, et S ne change pas sans rendu. Il porte déjà ce post enregistré.
     if (id in edits) return;
-    S = next; syncNote(""); render();
+    S = next; syncNote(idleNote()); render();
   },
   // la retouche d'un post planifié ou publié n'est gardée que dans ce navigateur : seul ce clic, confirmé, l'efface
   async "edit-drop"(b) {
@@ -2966,7 +3003,7 @@ const holdNote = () => typing() || dirty ? PAUSE_NOTE : $$("[data-li-out]").some
 let polling = false; // une seule relève à la fois
 // Un brouillon non enregistré ne retient pas la relève : son texte et sa version de base restent dans `edits`.
 async function poll() {
-  if (polling || !S || busy || document.hidden || $(".overlay")) return;
+  if (polling || !S || busy || document.hidden || $(".overlay") || pollPaused()) return;
   // serveur muet : la relève interroge quand même, pour voir son retour ; S reste protégé au retour
   const hold = holdNote();
   if (hold && !offline) return syncNote(hold);
@@ -2979,11 +3016,11 @@ async function poll() {
       next = await api("/api/state", undefined, { signal: globalThis.AbortSignal?.timeout(20000) });
     } catch (e) {
       // un seul échec peut être un aléa : la mention vient au deuxième. Une session expirée n'en est pas un.
-      if (e.message !== "session expirée" && ++pollFailures >= 2) { offline = true; syncNote(OFFLINE_NOTE) }
+      if (!pollPaused() && e.message !== "session expirée" && ++pollFailures >= 2) { offline = true; syncNote(OFFLINE_NOTE) }
       return;
     }
-    // tout est revérifié au retour, avant de toucher à S : une action ou une saisie a pu commencer entre-temps
-    if (writes !== seen || writing || busy || $(".overlay")) return;
+    // tout est revérifié au retour, avant de toucher à S : une action, une saisie ou une pause a pu commencer entre-temps
+    if (writes !== seen || writing || busy || $(".overlay") || pollPaused()) return;
     const late = holdNote();
     if (late) return syncNote(late);
     S = next; syncNote(""); render();
