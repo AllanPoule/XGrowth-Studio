@@ -98,7 +98,7 @@ Lecture : l'anneau `outline` dépasse 3 : 1 sur les quatre fonds dans les deux t
 |---|---|---|---|---|
 | H-1 (corrigé le 26/12/2026) | Les tuiles « Prochains posts » ne se réordonnent qu'à la souris (glisser-déposer, `div.qtile[draggable]`, curseur `grab`, sans `tabindex`) ; l'aide affichée dit seulement « Glissez une tuile pour changer l'ordre ». L'équivalent au clavier existe dans le Calendrier (`.qrow`, flèches haut / bas) | Accueil : Tab sur toute la vue (27 arrêts) : aucune tuile n'est atteinte ; détecteur : `div.qtile « 11 déc. 2026, 01:00 … » cursor=grab`. | mineur (une alternative clavier existe ailleurs) | Ajouter à l'aide « Au clavier : Calendrier, flèches haut et bas sur la ligne », ou donner aux tuiles `tabindex="0"` et le même gestionnaire de flèches que `.qrow`. |
 
-Autre : liens « Derniers brouillons » (`a.a-block[draggable]`) atteints et activables normalement (vers `#/queue`).
+Autre : dans « Derniers brouillons », chaque carte (`div.draft-drag[draggable]`) a un seul arrêt propre, le lien « Ouvrir dans la file » (vers `#/queue`), atteint et activable normalement. Depuis le 29/12/2026, la carte entière n'est plus un lien (avant : `a.a-block[draggable]`, qui pouvait contenir un autre lien).
 
 ### À valider (file)
 
@@ -216,7 +216,7 @@ Lecteur d'écran (annonces, ordre de lecture, noms des liens de navigation) ; Fi
 
 ## KB-1 corrigé (11/12/2026)
 
-Correctif : `web/app.js` (`render()`) ajoute en première position de `.app` le lien `<a class="skip" href="#/<vue courante>" data-skip>Aller au contenu</a>` et pose `tabindex="-1"` sur `#view`. Un `href="#view"` changerait `location.hash` et le routeur (qui lit le hash) afficherait la vue « view », donc inexistante (Accueil par défaut) : le gestionnaire de clic existant intercepte `[data-skip]`, fait `preventDefault()` puis `#view.focus()`. Le `href` (la route courante) n'est qu'un repli inoffensif. `web/app.css` : `.skip` (fixe en haut à gauche, fond `--panel`, texte `--ink`), masqué hors focus par un découpage (`clip`/`clip-path`, 1 px) et non par un décalage hors écran (une capture pleine page le montrait), visible à `:focus` ; `#view:focus{outline:none}` (conteneur non interactif, focalisé par programme). L'indicateur du lien est le `:focus-visible` global (`outline:2px solid var(--a1)`, `brand.css:41`). Règle `brand.css` par élément : `a{color}` et `a:hover{color:var(--ink)}` (`brand.css:39-40`) : `.skip` pose sa propre couleur (0,1,0) et reste lisible au survol ; aucune règle `brand.css` sur `.app > a`, `#view` ni `.skip`. Aucun `style="` ajouté (`web/app.js` : 88 lignes / 104 attributs, avant comme après).
+Correctif : `web/app.js` (`render()`) ajoute au tout début de la page le lien `<a class="skip" href="#/<vue courante>" data-skip>Aller au contenu</a>` (depuis le 29/12/2026 dans son propre repère `<nav aria-label="Accès rapide">`, juste avant `.app` ; avant, en première position de `.app`) et pose `tabindex="-1"` sur `#view`. Un `href="#view"` changerait `location.hash` et le routeur (qui lit le hash) afficherait la vue « view », donc inexistante (Accueil par défaut) : le gestionnaire de clic existant intercepte `[data-skip]`, fait `preventDefault()` puis `#view.focus()`. Le `href` (la route courante) n'est qu'un repli inoffensif. `web/app.css` : `.skip` (fixe en haut à gauche, fond `--panel`, texte `--ink`), masqué hors focus par un découpage (`clip`/`clip-path`, 1 px) et non par un décalage hors écran (une capture pleine page le montrait), visible à `:focus` ; `#view:focus{outline:none}` (conteneur non interactif, focalisé par programme). L'indicateur du lien est le `:focus-visible` global (`outline:2px solid var(--a1)`, `brand.css:41`). Règle `brand.css` par élément : `a{color}` et `a:hover{color:var(--ink)}` (`brand.css:39-40`) : `.skip` pose sa propre couleur (0,1,0) et reste lisible au survol ; aucune règle `brand.css` sur `.app > a`, `#view` ni `.skip`. Aucun `style="` ajouté (`web/app.js` : 88 lignes / 104 attributs, avant comme après).
 
 Preuve (Chrome headless, vraies touches, script hors dépôt, données fictives, bureau 1280 px, avant = `main`, après = branche) :
 
@@ -319,3 +319,12 @@ Mesuré dans un navigateur à 375 et 1366 px, en clair et en sombre, sur des don
 - **Version de l'IA et frappe gardée.** Quand une frappe est gardée pendant une « Réécriture », le message est annoncé (zone polie) et la carte porte un bouton « Voir la version de l'IA » (`aria-expanded`, `aria-controls`), juste après le champ dans la tabulation. « Remplacer ma frappe » demande une confirmation, puis le focus va à la carte du post.
 
 Tests : `web/states.test.js`, `web/moves.test.js`, `web/entry.test.js`, `web/scroll.test.js` et `web/kept.test.js`.
+
+## Actualiser, cartes du Calendrier et refus sous le champ (29/12/2026)
+
+- **« Actualiser l'écran »** (`manual-refresh`). Un bouton dans l'en-tête du menu du bureau, donc un arrêt de tabulation de plus avant le contenu, et un autre dans le menu « Plus » du téléphone. Le focus reste sur le bouton, et « Écran à jour » est annoncé dans la zone polie, seulement après une réussite. Le résultat d'une aide LinkedIn reste sous son post.
+- **« Lire la suite »** (`ev-toggle`). Le bouton porte `aria-expanded` et `aria-controls`, et son nom dit de quel post il s'agit. Il est `hidden`, donc hors tabulation, quand le texte tient dans la carte ; la mesure est refaite au redimensionnement. Une carte ouverte le reste après une mise à jour, et le focus reste sur son bouton.
+- **Refus du serveur.** Dans la Veille et à la connexion, un refus qui porte sur la valeur envoyée s'écrit sous son champ, sans message volant en plus. Le champ prend le focus seulement si celui-ci est encore sur le bouton, sur ce champ ou nulle part. Tout autre échec (réponse perdue, rechargement, essais épuisés) reste un message, et le champ n'est pas marqué.
+- **Noms.** Un champ qui a un libellé visible n'a plus d'`aria-label` : le libellé est son nom.
+
+Tests : `web/a11y.test.js`, `web/refresh.test.js`, `web/moves.test.js`, `web/adds.test.js` et `web/forms.test.js`.

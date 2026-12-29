@@ -26,7 +26,7 @@ function open(route) {
     ai: { provider: "claude-code", model: "" },
   };
   const app = loadStudio({
-    hash: "#/" + route, names: ["render", "poll", "location"],
+    hash: "#/" + route, names: ["render", "poll", "location", "linkLabels"],
     api: async (url, body) => {
       if (url === "/api/state") { const s = structuredClone(server); await hooks.state?.(); return s }
       if (url.startsWith("/api/providers")) return PROVIDERS;
@@ -502,4 +502,81 @@ test("fournisseur choisi, pas enregistré : quitter l'écran l'oublie, comme ava
   for (const r of ["comments", "settings"]) { app.location.hash = "#/" + r; app.render() }
   await elsewhere(app, "settings");
   assert.equal(app.$('[data-act="pick"][aria-pressed="true"]').dataset.p, "claude-code");
+});
+
+// ---- connexion : un mot de passe refusé s'écrit sous le champ ; tout autre échec reste une notification
+function login(answer) {
+  const sent = [];
+  const app = loadStudio({ names: ["renderLogin"], fetch: async (url, opt = {}) => {
+    if (opt.method !== "POST") return { status: 200, json: async () => ({ ok: true, data: { authenticated: false } }) };
+    sent.push([url, JSON.parse(opt.body)]);
+    return answer();
+  } });
+  app.renderLogin();
+  const d = app.document, f = d.querySelector("#f"), pw = d.querySelector("#login-pw");
+  f.pw = pw;
+  return { d, f, pw, sent, box: () => d.getElementById("err-login-pw"), toasts: () => d.querySelectorAll(".toast.err .toast-msg").map(t => t.textContent),
+    send: async v => { pw.value = v; f.querySelector("button").focus(); await f.onsubmit({ preventDefault() {}, target: f }); await settle() } };
+}
+const no = message => () => ({ status: 400, json: async () => ({ ok: false, error: { message } }) });
+
+test("connexion : mot de passe refusé, un seul envoi et un seul message, sous le champ, jusqu'à la frappe", async () => {
+  const app = login(no("mot de passe incorrect"));
+  assert.equal(app.d.querySelector('label[for="login-pw"]').textContent, "Mot de passe");
+  assert.equal(app.pw.getAttribute("autocomplete"), "current-password");
+  await app.send(" mauvais secret ");
+  assert.deepEqual(app.sent, [["/api/auth/login", { password: " mauvais secret " }]], "le mot de passe part tel quel, une fois");
+  assert.equal(app.box().textContent, "mot de passe incorrect");
+  assert.equal(app.box().getAttribute("role"), "alert");
+  assert.equal(app.pw.getAttribute("aria-invalid"), "true");
+  assert.equal(app.pw.getAttribute("aria-describedby"), "err-login-pw");
+  assert.deepEqual(app.toasts(), [], "pas de seconde annonce");
+  assert.ok(app.d.activeElement === app.pw, "le champ est prêt pour un nouvel essai");
+  app.d.dispatch(app.pw, "input");
+  assert.equal(app.pw.hasAttribute("aria-invalid"), false);
+  assert.ok(!app.box(), "le message part à la frappe");
+});
+
+for (const [name, answer, said] of [
+  ["essais épuisés", no("trop d'essais, réessayez dans 15 minutes"), /trop d'essais/],
+  ["serveur injoignable", () => { throw new TypeError("Failed to fetch") }, /ne répond pas/],
+]) test(`connexion, ${name} : une notification, le mot de passe n'est pas marqué faux`, async () => {
+  const app = login(answer);
+  await app.send("secret");
+  assert.equal(app.sent.length, 1);
+  assert.equal(app.toasts().length, 1);
+  assert.match(app.toasts()[0], said);
+  assert.equal(app.pw.hasAttribute("aria-invalid"), false);
+  assert.ok(!app.box());
+});
+
+// ---- chaque champ a un nom : le libellé visible est souvent le seul, le retirer rendrait le champ muet
+const nameless = root => root.querySelectorAll("input,select,textarea").filter(el => {
+  if (el.getAttribute("type") === "hidden" || (el.getAttribute("aria-label") || "").trim()) return false;
+  const label = el.closest("label") || (el.id && root.querySelectorAll("label").find(l => (l.getAttribute("for") || l.htmlFor) === el.id)); // htmlFor : linkLabels
+  return !label?.textContent.trim();
+}).map(el => el.getAttribute("name") || el.id || el.outerHTML?.slice(0, 80) || el.tagName);
+
+test("chaque champ affiché a un nom, et aucun identifiant n'est en double", () => {
+  const li = { name: "li", handle: "li", platform: "linkedin", line: "perso", backend: "manual", timezone: "Europe/Paris", slots: [], watch: [] };
+  let seen = 0;
+  const check = (where, app) => {
+    const root = app.document.querySelector("#root"), ids = root.querySelectorAll("[id]").map(el => el.id);
+    app.linkLabels(root); // fait par un MutationObserver dans un navigateur
+    assert.deepEqual(nameless(root), [], where);
+    assert.deepEqual(ids.filter((id, i) => ids.indexOf(id) !== i), [], where + " : identifiants en double");
+    seen += root.querySelectorAll("input,select,textarea").length;
+  };
+  for (const route of ["settings", "comments", "compose", "queue", "watch", "reddit", "replies"]) {
+    const app = open(route);
+    app.setState({ ...structuredClone(app.server), accounts: [...structuredClone(app.server.accounts), li] }, PROVIDERS);
+    app.render();
+    check(route, app);
+  }
+  for (const f of ["renderLogin", "renderSetup"]) {
+    const app = loadStudio({ names: ["linkLabels", f] });
+    app[f]();
+    check(f, app);
+  }
+  assert.ok(seen > 80, `${seen} champs vus : les écrans sont bien rendus`);
 });

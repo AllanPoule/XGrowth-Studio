@@ -17,7 +17,7 @@ function open(posts = [draft("p1", "texte un"), draft("p2", "texte deux")]) {
   const server = { state: state(posts), onState: null };
   const app = loadStudio({
     hash: "#/queue",
-    names: ["edits", "editBases", "pushEdit", "render", "run", "api", "actions", "store", "location", "window", "dropMedia"],
+    names: ["edits", "editBases", "pushEdit", "render", "run", "api", "actions", "store", "location", "window", "dropMedia", "localStorage"],
     api: (url, body) => {
       if (url === "/api/reddit") return server.reddit || {};
       if (url === "/api/sources") return {};
@@ -148,6 +148,76 @@ test("avec un texte en attente, la relève met à jour les compteurs et les autr
 
   await app.pushEdit("p1");
   assert.deepEqual(app.calls.at(-1), { url: "/api/posts/p1/edit", body: { text: "ma retouche non enregistrée", version: 1, clear: false } });
+});
+
+// Le serveur n'envoie pas « version » quand elle vaut 0 : un brouillon neuf arrive sans ce champ (KIN-1826).
+const fresh = (id, text) => { const { version, ...p } = draft(id, text); return p; };
+
+test("brouillon neuf, sans champ version, retouché : la relève met l'écran à jour et garde la frappe", async () => {
+  const app = open([fresh("p1", "texte un")]);
+  assert.ok(!("version" in app.server.state.posts[0]));
+  app.type(app.area("p1"), "ma retouche");
+  app.blur();
+  app.server.state = state([fresh("p1", "texte un"), fresh("p2", "texte deux")]);
+  await app.tick();
+
+  assert.equal(app.area("p1")?.value, "ma retouche");
+  assert.equal(app.area("p2")?.value, "texte deux", "l'autre brouillon arrive à l'écran");
+  assert.ok(!app.$('[data-act="ai-show"]'), "aucune version de l'IA n'est annoncée");
+});
+
+test("brouillon neuf, sans champ version, retouché : la page rechargée s'ouvre avec la frappe", async () => {
+  const before = open([fresh("p1", "texte un")]);
+  before.type(before.area("p1"), "ma retouche");
+  const kept = before.localStorage.getItem("xg.edit.p1");
+  assert.deepEqual(JSON.parse(kept), { text: "ma retouche", base: 0 });
+
+  // nouvelle page : même stockage, mémoire vide, démarrage complet
+  const app = loadStudio({
+    hash: "#/queue", names: ["boot", "localStorage"],
+    api: url => url === "/api/state" ? { ...state([fresh("p1", "texte un")]), settings: { onboarded: true } } : url === "/api/auth/status" ? { authenticated: true } : [],
+  });
+  const $ = s => app.document.querySelector(s);
+  app.localStorage.setItem("xg.edit.p1", kept);
+  await app.boot();
+
+  assert.doesNotMatch($("#root").textContent, /Studio injoignable/);
+  assert.equal($('[data-edit="p1"]')?.value, "ma retouche");
+  assert.ok(!$('[data-act="ai-show"]'));
+});
+
+for (const [name, answer, message] of [
+  ["rien n'est dû (le serveur rend null)", null, "Rien n'était dû"],
+  ["liste vide", [], "Rien n'était dû"],
+  ["deux posts traités", [{}, {}], "2 post(s) traité(s)"],
+]) {
+  test(`« Publier ce qui est dû », ${name} : « ${message} », sans erreur (KIN-1827)`, async () => {
+    const app = open();
+    app.go("calendar");
+    app.server.onPost = url => url === "/api/publish-due" ? answer : {};
+    await app.actions["publish-due"](app.$('[data-act="publish-due"]')).catch(() => {});
+
+    assert.deepEqual(app.document.querySelectorAll(".toast.err .toast-msg").map(t => t.textContent), []);
+    assert.deepEqual(app.document.querySelectorAll("#toasts-polite .toast-msg").map(t => t.textContent), [message]);
+  });
+}
+
+for (const [name, answer, message] of [
+  ["boîte désactivée ailleurs (le serveur rend null)", null, "Rien à relever (boîte désactivée ?)"],
+  ["liste vide", [], "Rien à relever (boîte désactivée ?)"],
+  ["deux comptes relevés", [{ new: 2 }, { new: 1 }], "3 nouvelle(s) réponse(s)"],
+]) test(`Réponses reçues, « Actualiser », ${name} : « ${message} », sans erreur`, async () => {
+  const app = open();
+  app.server.state.inboxState = [{ account: "alice", enabled: true, everyMinutes: 60, dailyCap: 100, windowDays: 7, readToday: 0 }];
+  app.setState(structuredClone(app.server.state), []);
+  app.go("inbox");
+  app.server.onPost = url => url === "/api/inbox/sync" ? answer : {};
+  const button = app.$('[data-act="inbox-sync"]');
+  assert.ok(button, "le bouton est à l'écran");
+  await app.actions["inbox-sync"](button).catch(() => {});
+
+  assert.deepEqual(app.document.querySelectorAll(".toast.err .toast-msg").map(t => t.textContent), []);
+  assert.deepEqual(app.document.querySelectorAll("#toasts-polite .toast-msg").map(t => t.textContent), [message]);
 });
 
 test("aucun rendu pendant la saisie : le champ sélectionné retient la relève, et l'écran le dit", async () => {
@@ -621,23 +691,103 @@ test("réponse Reddit marquée publiée ailleurs : le texte du serveur, et la re
   assert.match(app.$(".kept-edit").textContent, /ma retouche/);
 });
 
+// ---- « Actualiser l'écran » (KIN-1829)
+const FRESH = "Écran à jour";
+const refreshIn = (app, scope) => app.$(`${scope} [data-act="manual-refresh"]`);
+
+test("« Actualiser l'écran » : en haut du menu de bureau et dans le menu mobile, sous un nom qui n'est pas celui du bouton de la Veille", () => {
+  const app = open();
+  const desk = refreshIn(app, ".side .brand"), mobile = refreshIn(app, "#mnav-menu .mnav-foot");
+  assert.ok(desk, "bouton de bureau dans l'en-tête du menu");
+  assert.equal(desk.getAttribute("aria-label"), "Actualiser l'écran");
+  assert.ok(mobile, "bouton du menu mobile");
+  assert.equal(mobile.textContent, "Actualiser l'écran");
+  for (const b of [desk, mobile]) assert.equal(b.getAttribute("type"), "button");
+});
+
+test("menu mobile : « Actualiser l'écran » laisse « Code source » et « Déconnexion » à leur place, chacun à part", () => {
+  const foot = open().document.querySelector("#mnav-menu .mnav-foot");
+  assert.deepEqual(foot.children.map(e => e.tagName), ["BUTTON", "BUTTON", "BUTTON", "A", "SPAN", "BUTTON"]);
+  const link = foot.querySelector("a.btn");
+  assert.equal(link.textContent, "Code source");
+  assert.match(link.getAttribute("href"), /^https:/);
+});
+
+for (const scope of [".side .brand", "#mnav-menu .mnav-foot"]) {
+  test(`« Actualiser l'écran » (${scope}) : recharge, garde la frappe et le focus, puis dit que c'est fait`, async () => {
+    const app = open();
+    app.type(app.area("p1"), "ma retouche");
+    app.server.state = state([draft("p1", "texte un"), draft("p2", "changé ailleurs", 2), draft("p3", "nouveau")]);
+    let early;
+    app.server.onState = () => { early = toasts(app); return structuredClone(app.server.state); };
+    refreshIn(app, scope).focus();
+    await app.actions["manual-refresh"](refreshIn(app, scope));
+
+    assert.equal(app.stateCalls(), 1);
+    assert.deepEqual(early, [], "rien n'est annoncé avant la réponse");
+    assert.deepEqual(toasts(app), [FRESH]);
+    assert.equal(app.area("p1").value, "ma retouche");
+    assert.equal(app.area("p2").value, "changé ailleurs");
+    assert.ok(app.area("p3"), "le nouveau post est à l'écran");
+    assert.ok(app.document.activeElement === refreshIn(app, scope), "le focus reste sur le bouton");
+  });
+}
+
+test("« Actualiser l'écran » en panne : l'erreur est dite, jamais la réussite", async () => {
+  const app = open();
+  cut(app);
+  await assert.rejects(app.actions["manual-refresh"](refreshIn(app, ".side")));
+  assert.equal(toasts(app).length, 1);
+  assert.match(toasts(app)[0], /Le serveur ne répond pas/);
+});
+
+for (const act of ["li-hooks", "li-humanize", "li-audit", "li-tics"]) {
+  test(`${act} : « Actualiser l'écran » garde le résultat affiché`, async () => {
+    const app = await openWithAid(act);
+    const html = app.out();
+    app.server.state = { ...liState("ma retouche", 2), posts: [...liState("ma retouche", 2).posts, { ...draft("p2", "nouveau"), account: "li" }] };
+    await app.actions["manual-refresh"](refreshIn(app, ".side"));
+
+    assert.ok(app.area("p2"), "l'écran a bien été redessiné");
+    assert.equal(app.out(), html);
+    assert.equal(app.document.querySelectorAll('[data-li-out="p1"]').length, 1, "une seule zone par post");
+    assert.deepEqual(toasts(app), [FRESH]);
+  });
+}
+
+test("Humanizer : la version proposée s'applique encore après « Actualiser l'écran »", async () => {
+  const app = await openWithAid("li-humanize");
+  await app.actions["manual-refresh"](refreshIn(app, ".side"));
+  app.server.state = liState("PROPOSITION", 3);
+  await app.actions["li-humanize-apply"](app.$('[data-act="li-humanize-apply"]'));
+  assert.deepEqual(app.calls.find(c => c.url.endsWith("/humanize/apply")).body, { text: "PROPOSITION" });
+  assert.equal(app.out(), "", "proposition appliquée : la zone se vide, comme avant");
+});
+
+test("« Actualiser l'écran » : l'aide d'un post qui n'est plus à valider part avec lui", async () => {
+  const app = await openWithAid("li-audit");
+  app.server.state = liState("ma retouche", 2);
+  app.server.state.posts[0].status = "rejected";
+  await app.actions["manual-refresh"](refreshIn(app, ".side"));
+  assert.equal(app.document.querySelectorAll("[data-li-out]").length, 0);
+  assert.deepEqual(toasts(app), [FRESH]);
+});
+
 // ---- pause persistante de la relève et actualisation manuelle (WCAG 2.2 SC 2.2.2 & 4.1.3)
 const USER_PAUSE = "Mise à jour automatique en pause.";
 
-test("les barres bureau (.sidefoot) et mobile (.mnav-foot) affichent le bouton de pause et le bouton Actualiser", () => {
+test("les barres bureau (.sidefoot) et mobile (.mnav-foot) affichent le bouton de pause", () => {
   const app = open();
   for (const [scope, labelCheck] of [[".sidefoot", b => b.getAttribute("aria-label")], [".mnav-foot", b => b.textContent]]) {
     const pause = app.$(`${scope} [data-act="poll-pause"]`);
-    const manual = app.$(`${scope} [data-act="manual-refresh"]`);
     assert.ok(pause, `${scope} contient le bouton de pause`);
-    assert.ok(manual, `${scope} contient le bouton Actualiser`);
     assert.equal(pause.getAttribute("type"), "button");
-    assert.equal(manual.getAttribute("type"), "button");
     assert.equal(pause.getAttribute("aria-pressed"), "false");
     assert.ok(labelCheck(pause).trim().length > 0, `${scope} : nom accessible présent sur pause`);
-    assert.match(labelCheck(manual), /Actualiser/);
-    assert.ok(pause.nextElementSibling === manual, `${scope} : Actualiser est juste à côté de la pause`);
   }
+  const mPause = app.$('.mnav-foot [data-act="poll-pause"]');
+  const mManual = app.$('.mnav-foot [data-act="manual-refresh"]');
+  assert.ok(mPause.nextElementSibling === mManual, ".mnav-foot : Actualiser l'écran est juste à côté de la pause");
 });
 
 test("mettre en pause : persiste xg.pollPaused, annonce une seule fois, garde le focus et bloque les relèves", async () => {
@@ -691,7 +841,7 @@ test("Actualiser en pause : charge /api/state, met à jour #root, garde la pause
   el._replace = nodes => { written.push(nodes[0]); replace.call(el, nodes); };
 
   app.server.state = state([draft("p1", "texte actualisé", 2), draft("p3", "nouveau post")]);
-  const refreshBtn = app.$('.sidefoot [data-act="manual-refresh"]');
+  const refreshBtn = refreshIn(app, ".side .brand");
   refreshBtn.focus();
   await app.actions["manual-refresh"](refreshBtn);
 
@@ -756,8 +906,8 @@ test("panne réseau puis pause puis actualisation manuelle : retour annoncé et 
   assert.equal(app.stateCalls(), before, "plus de relève automatique en pause");
 
   restore();
-  await app.actions["manual-refresh"](app.$('.sidefoot [data-act="manual-refresh"]'));
-  assert.deepEqual(toasts(app), ["Le serveur répond de nouveau"]);
+  await app.actions["manual-refresh"](refreshIn(app, ".side .brand"));
+  assert.deepEqual(toasts(app), ["Le serveur répond de nouveau", FRESH]);
   assert.equal(app.note(), USER_PAUSE, "la mention de pause revient une fois le serveur joignable");
   assert.equal(app.store.get("pollPaused"), "true");
 });
