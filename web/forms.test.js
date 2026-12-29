@@ -503,3 +503,98 @@ test("fournisseur choisi, pas enregistré : quitter l'écran l'oublie, comme ava
   await elsewhere(app, "settings");
   assert.equal(app.$('[data-act="pick"][aria-pressed="true"]').dataset.p, "claude-code");
 });
+
+// ---- erreurs inline reliées au champ (WCAG 3.3.1) : connexion et veille
+test("renderLogin : mot de passe vide ou refusé affiche une erreur inline reliée à #login-pw et s'efface à la frappe", async () => {
+  const app = loadStudio({
+    names: ["renderLogin"],
+    api: async url => {
+      if (url === "/api/auth/login") throw new Error("mot de passe incorrect");
+      return {};
+    },
+  });
+  app.renderLogin();
+  const d = app.document, f = d.querySelector("#f"), pw = d.querySelector("#login-pw");
+  assert.ok(pw, "#login-pw est à l'écran");
+  assert.equal(pw.hasAttribute("aria-label"), false);
+  assert.equal(d.querySelector('label[for="login-pw"]')?.textContent, "Mot de passe");
+  f.pw = pw;
+
+  // champ vide : erreur inline, focus, aucun appel API
+  pw.value = "";
+  await f.onsubmit({ preventDefault() {}, target: f });
+  assert.equal(pw.getAttribute("aria-invalid"), "true");
+  assert.equal(pw.getAttribute("aria-describedby"), "err-login-pw");
+  let box = d.getElementById("err-login-pw");
+  assert.ok(box && box.classList.contains("tw-err"));
+  assert.equal(box.getAttribute("role"), "alert");
+  assert.ok(d.activeElement === pw);
+  assert.equal(app.calls.length, 0);
+
+  // saisie suivante : l'erreur disparaît
+  pw.value = "mauvais-secret";
+  d.dispatch(pw, "input");
+  assert.equal(pw.hasAttribute("aria-invalid"), false);
+  assert.equal(pw.hasAttribute("aria-describedby"), false);
+  assert.ok(!d.getElementById("err-login-pw"));
+
+  // rejet serveur : erreur inline sans fuiter le mot de passe
+  await f.onsubmit({ preventDefault() {}, target: f });
+  await settle();
+  assert.equal(pw.getAttribute("aria-invalid"), "true");
+  assert.equal(pw.getAttribute("aria-describedby"), "err-login-pw");
+  box = d.getElementById("err-login-pw");
+  assert.ok(box && box.classList.contains("tw-err"));
+  assert.equal(box.getAttribute("role"), "alert");
+  assert.equal(box.textContent, "mot de passe incorrect");
+  assert.ok(!box.textContent.includes("mauvais-secret"));
+  assert.ok(d.activeElement === pw);
+
+  pw.value = "nouveau";
+  d.dispatch(pw, "input");
+  assert.equal(pw.hasAttribute("aria-invalid"), false);
+  assert.ok(!d.getElementById("err-login-pw"));
+});
+
+test("vWatch : watch-add et item-add relient les erreurs de champ vide ou refusé via setFieldError()", async () => {
+  const app = open("watch");
+  for (const [act, sel, url, sample] of [
+    ["watch-add", "#wv", "/api/watch", "agents IA"],
+    ["item-add", "#iref", "/api/items", "https://x.com/alice/status/42"],
+  ]) {
+    const el = app.$(sel), errId = "err-" + el.id;
+    // champ vide
+    await app.click(`[data-act="${act}"]`);
+    assert.equal(el.getAttribute("aria-invalid"), "true", act + " vide : aria-invalid");
+    assert.equal(el.getAttribute("aria-describedby"), errId, act + " vide : aria-describedby");
+    let box = app.d.getElementById(errId);
+    assert.ok(box && box.classList.contains("tw-err"), act + " vide : .tw-err");
+    assert.equal(box.getAttribute("role"), "alert", act + " vide : role=alert");
+    assert.ok(app.d.activeElement === el, act + " vide : focus");
+    assert.equal(app.sent.filter(x => x.url === url).length, 0, act + " vide : aucun envoi");
+
+    // effacement à la frappe
+    app.set(sel, sample);
+    assert.equal(el.hasAttribute("aria-invalid"), false, act + " frappe : aria-invalid retiré");
+    assert.ok(!app.d.getElementById(errId), act + " frappe : message retiré");
+
+    // refus serveur
+    app.hooks[url] = { fail: true };
+    await app.click(`[data-act="${act}"]`);
+    await settle();
+    app.hooks[url] = null;
+    const cur = app.$(sel);
+    assert.equal(cur.getAttribute("aria-invalid"), "true", act + " refus : aria-invalid");
+    assert.equal(cur.getAttribute("aria-describedby"), errId, act + " refus : aria-describedby");
+    box = app.d.getElementById(errId);
+    assert.ok(box && box.classList.contains("tw-err"), act + " refus : .tw-err");
+    assert.equal(box.getAttribute("role"), "alert", act + " refus : role=alert");
+    assert.equal(box.textContent, "refusé", act + " refus : texte");
+    assert.ok(app.d.activeElement === cur, act + " refus : focus");
+
+    // effacement à la frappe après refus
+    app.set(sel, sample + "2");
+    assert.equal(cur.hasAttribute("aria-invalid"), false, act + " après refus : aria-invalid retiré");
+    assert.ok(!app.d.getElementById(errId), act + " après refus : message retiré");
+  }
+});
