@@ -17,7 +17,7 @@ const ORDER = "Nouvel ordre enregistré";
 function open(route, posts = MIXED(), { ctx = "", gate, moveTo } = {}) {
   let server = { accounts: ACCS, posts, items: [], learnings: [], rules: [], log: [], calendar: [], settings: {} };
   const app = loadStudio({
-    hash: "#/" + route, names: ["render", "store", "clock: Date"],
+    hash: "#/" + route, names: ["render", "store", "poll", "clock: Date"],
     api: async (url, body) => {
       if (url === "/api/state") return structuredClone(server);
       await gate?.();
@@ -224,10 +224,76 @@ test("le créneau est oublié une fois le brouillon planifié, gardé si le serv
 });
 
 // ---- déplier un post dans le calendrier au clavier
+// Mise en page simulée : trois lignes au plus quand la carte est repliée, 20 px et 30 caractères par ligne.
+const LONG = "Un texte long " + "encore ".repeat(40);
+let perLine = 30;
+function withLayout(app) {
+  perLine = 30;
+  app.d.layout = el => {
+    if (!el.classList.contains("x")) return null;
+    const scrollHeight = 20 * Math.ceil(el.textContent.length / perLine);
+    return { scrollHeight, clientHeight: el.closest(".ev").classList.contains("expanded") ? scrollHeight : Math.min(60, scrollHeight) };
+  };
+  app.d.hidden = false;
+  app.render();
+  return app;
+}
+const more = (app, id) => app.$(`[data-act="ev-toggle"][data-id="${id}"]`);
+const isOpen = (app, id) => more(app, id).closest(".ev").classList.contains("expanded");
+
+test("Calendrier : « Lire la suite » seulement si le texte est coupé, et recalculé quand la largeur change", async () => {
+  const app = withLayout(open("calendar", [post("long", "a", 9, { text: LONG }), post("court", "a", 10, { text: "Bref." })], { ctx: "a" }));
+  assert.equal(more(app, "long").hidden, false);
+  assert.equal(more(app, "court").hidden, true, "rien à lire de plus");
+  const resize = () => { for (const { t, f } of app.windowListeners) if (t === "resize") f() };
+  perLine = 1000; resize();
+  assert.equal(more(app, "long").hidden, true, "tout tient sur la carte élargie");
+  perLine = 30; resize();
+  assert.equal(more(app, "long").hidden, false);
+  more(app, "long").focus();
+  perLine = 1000; resize();
+  assert.equal(more(app, "long").hidden, false, "le bouton qui a le focus ne disparaît pas");
+});
+
+test("Calendrier : une carte dépliée le reste après une relève, avec le focus sur « Réduire »", async () => {
+  const app = withLayout(open("calendar", [post("p1", "a", 9, { text: LONG }), post("p2", "a", 10, { text: LONG })], { ctx: "a" }));
+  await press(app, more(app, "p1"));
+  const before = more(app, "p1");
+  app.server().posts.push(post("p3", "a", 11));
+  await app.poll();
+  assert.ok(more(app, "p3"), "la relève a redessiné l'écran");
+  assert.ok(more(app, "p1") !== before);
+  assert.equal(isOpen(app, "p1"), true);
+  assert.equal(more(app, "p1").getAttribute("aria-expanded"), "true");
+  assert.equal(more(app, "p1").textContent, "Réduire");
+  assert.match(more(app, "p1").getAttribute("aria-label"), /^Réduire : /);
+  assert.equal(more(app, "p1").hidden, false, "une carte dépliée peut toujours se replier");
+  assert.ok(app.d.activeElement === more(app, "p1"), "le focus reste sur le bouton");
+  assert.equal(isOpen(app, "p2"), false, "l'autre carte reste repliée");
+  await press(app, more(app, "p1"));
+  await app.poll();
+  assert.equal(isOpen(app, "p1"), false, "repliée, elle le reste aussi");
+});
+
+test("Calendrier : une carte dépliée le reste quand son post change de jour", async () => {
+  const app = withLayout(open("calendar", [post("p1", "a", 9, { text: LONG })], { ctx: "a" }));
+  await press(app, more(app, "p1"));
+  await press(app, app.btn("p1", 1, "ev-move"));
+  assert.equal(app.server().posts[0].scheduledAt.slice(0, 10), "2026-01-06");
+  assert.equal(isOpen(app, "p1"), true);
+});
+
+test("Calendrier : déplié, le texte n'est plus coupé à l'écran, et un bouton caché ne prend pas de place", () => {
+  const css = require("node:fs").readFileSync(require("node:path").join(__dirname, "app.css"), "utf8");
+  assert.match(css, /\n\.ev \.x\{[^}]*-webkit-line-clamp:3[^}]*overflow:hidden/);
+  assert.match(css, /\n\.ev\.expanded \.x\{display:block;-webkit-line-clamp:unset;overflow:visible;/);
+  assert.match(css, /\n\.ev \.btn\.ev-toggle\[hidden\]\{display:none\}/);
+});
+
 test("Calendrier : chaque carte (publiée ou planifiée) a un bouton natif pour déplier et réduire le texte au clavier", async () => {
   const pub = { id: "p1", account: "a", text: "Post publié très long " + "mot ".repeat(40), status: "published", version: 1, createdAt: at(0), publishedAt: at(9) };
   const sched = post("s1", "a", 11, { text: "Post planifié long " + "suite ".repeat(40) });
-  const app = open("calendar", [pub, sched], { ctx: "a" });
+  const app = withLayout(open("calendar", [pub, sched], { ctx: "a" }));
 
   assert.equal(app.$$(".ev[tabindex]").length, 0, "les cartes elles-mêmes restent non focalisables");
   assert.equal(app.$$(".ev[title]").length, 0, "plus d'attribut title réservé au survol sur .ev");
@@ -264,12 +330,11 @@ test("Calendrier : chaque carte (publiée ou planifiée) a un bouton natif pour 
   assert.equal(app.writes().length, 0, "aucune requête réseau au dépliage");
 });
 
-test("Calendrier : le nom accessible d'un post publié utilise publishedAt", () => {
-  const pub = { id: "pub1", account: "a", text: "Annonce publiée hier", status: "published", version: 1, createdAt: at(0), publishedAt: at(9) };
+test("Calendrier : le nom accessible d'un post publié utilise publishedAt, même s'il avait été planifié à une autre date", () => {
+  const pub = { id: "pub1", account: "a", text: "Annonce publiée hier", status: "published", version: 1, createdAt: at(0), scheduledAt: "2026-01-04T09:00:00Z", publishedAt: at(9) };
   const app = open("calendar", [pub], { ctx: "a" });
   const btn = app.$('[data-act="ev-toggle"][data-id="pub1"]');
   const label = btn.getAttribute("aria-label");
   assert.match(label, /^Lire la suite : le post de @alpha, 5 janv\. 2026.* : « Annonce publiée hier »$/);
   assert.doesNotMatch(label, /Invalid Date|NaN/);
 });
-
