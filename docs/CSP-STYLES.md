@@ -65,7 +65,7 @@ Une vue par lot, chacune dans une PR légère (relecture + tests, Lighthouse acc
 | 1 | `vInbox` (`app.js:1908-1934`) — **fait** (10/12/2026) | 9 (9) | utilitaires du lot 0 (7 règles) |
 | 2 | `vComments` + `vReplies` (`1886-1972`, hors `vInbox`) — **fait** (10/12/2026) | 13 (13) | 9 classes (`.mt-0/10/12/18`, `.m-0`, `.my-seg`, `.w-auto`, `.w-150`, `.txt-bad`) |
 | 3 | Cartes partagées : `tweetCard`, `historyHTML`, `mediaBox`, `liTools` (`374-506`) — **fait** (10/12/2026) | 25 (27) | 13 règles (`svg.ico-*`, `.media-*`, `.fx-1*`, `.tw-why.blk`…) |
-| 4 | `vControl` + `vHome` (`519-578`) — **fait** (10/12/2026) | 8 (9) | 5 règles (`.my-8`, `.mt-4`, `.mt-8-b0`, `.card.bd-bad`, `a.a-block`) |
+| 4 | `vControl` + `vHome` (`519-578`) — **fait** (10/12/2026) | 8 (9) | 5 règles (`.my-8`, `.mt-4`, `.mt-8-b0`, `.card.bd-bad`, `a.a-block`, cette dernière retirée le 29/12/2026) |
 | 5 | `vQueue`, `vCompose`, `ideaBank` (`715-764`) — **fait** (10/12/2026) | 8 (9) | 0 (classes des lots 2 et 3 réutilisées) |
 | 6 | `vWatch` + `vPublished` (`796-908`) — **fait** (10/12/2026) | 11 (15) | 7 règles (`.minw-180`, `a.rm-x`, `.m-hint`, `.card.tbl-wrap`, `.chart-bars`, `.nowrap`) |
 | 7 | `vSettings` + `providerCards` + `rulesBlock`, `feedbackList` (`932-942`, `1016-1081`, `1091-1135` après recompte) — **fait** (11/12/2026) ; inclut le seul style dynamique (logo fournisseur, 4 classes `.p-*`) | 29 (36) | 12 règles (4 `.p-*`, `.m-10-b0`, `.m-6-b0`, `.mt-14`, `.mt-22`, `.w-90`, `.w-1pc`, `.lbl-flex`, `.card.log-box`) |

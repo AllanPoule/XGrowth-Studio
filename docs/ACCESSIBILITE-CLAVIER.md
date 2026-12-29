@@ -319,3 +319,12 @@ Mesuré dans un navigateur à 375 et 1366 px, en clair et en sombre, sur des don
 - **Version de l'IA et frappe gardée.** Quand une frappe est gardée pendant une « Réécriture », le message est annoncé (zone polie) et la carte porte un bouton « Voir la version de l'IA » (`aria-expanded`, `aria-controls`), juste après le champ dans la tabulation. « Remplacer ma frappe » demande une confirmation, puis le focus va à la carte du post.
 
 Tests : `web/states.test.js`, `web/moves.test.js`, `web/entry.test.js`, `web/scroll.test.js` et `web/kept.test.js`.
+
+## Actualiser, cartes du Calendrier et refus sous le champ (29/12/2026)
+
+- **« Actualiser l'écran »** (`manual-refresh`). Un bouton dans l'en-tête du menu du bureau, donc un arrêt de tabulation de plus avant le contenu, et un autre dans le menu « Plus » du téléphone. Le focus reste sur le bouton, et « Écran à jour » est annoncé dans la zone polie, seulement après une réussite. Le résultat d'une aide LinkedIn reste sous son post.
+- **« Lire la suite »** (`ev-toggle`). Le bouton porte `aria-expanded` et `aria-controls`, et son nom dit de quel post il s'agit. Il est `hidden`, donc hors tabulation, quand le texte tient dans la carte ; la mesure est refaite au redimensionnement. Une carte ouverte le reste après une mise à jour, et le focus reste sur son bouton.
+- **Refus du serveur.** Dans la Veille et à la connexion, un refus qui porte sur la valeur envoyée s'écrit sous son champ, sans message volant en plus. Le champ prend le focus seulement si celui-ci est encore sur le bouton, sur ce champ ou nulle part. Tout autre échec (réponse perdue, rechargement, essais épuisés) reste un message, et le champ n'est pas marqué.
+- **Noms.** Un champ qui a un libellé visible n'a plus d'`aria-label` : le libellé est son nom.
+
+Tests : `web/a11y.test.js`, `web/refresh.test.js`, `web/moves.test.js`, `web/adds.test.js` et `web/forms.test.js`.
