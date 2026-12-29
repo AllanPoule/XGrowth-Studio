@@ -11,19 +11,20 @@ const deferred = () => { let resolve; const promise = new Promise(r => { resolve
 
 // Brouillon LinkedIn, serveur comme le vrai : version à chaque écriture, base périmée refusée.
 // hooks retient une réponse : ai (texte déjà écrit), edit (déjà enregistré), state (rechargement).
-function open(route = "queue") {
+// version 0 : le champ est absent, comme dans la réponse du vrai serveur.
+function open(route = "queue", version = 1) {
   const hooks = {}, server = {
     accounts: [{ name: "li", handle: "li", platform: "linkedin", timezone: "UTC" }],
-    posts: [{ id: "p1", account: "li", kind: route === "replies" ? "reply" : "", text: "origine", status: "draft", version: 1, createdAt: "2026-01-01T10:00:00Z" }],
+    posts: [{ id: "p1", account: "li", kind: route === "replies" ? "reply" : "", text: "origine", status: "draft", ...(version ? { version } : {}), createdAt: "2026-01-01T10:00:00Z" }],
     items: [], learnings: [], rules: [], log: [], calendar: [], settings: {},
   };
   const app = loadStudio({
     hash: "#/" + route, names: ["edits", "render", "window", "poll"],
     api: async (url, body) => {
-      const cur = server.posts[0], write = text => { Object.assign(cur, { text, version: cur.version + 1 }); return structuredClone(cur) };
+      const cur = server.posts[0], write = text => { Object.assign(cur, { text, version: (cur.version || 0) + 1 }); return structuredClone(cur) };
       if (url === "/api/state") { await hooks.state?.(); return structuredClone(server) }
       if (url.endsWith("/edit")) {
-        if (body.version !== cur.version) throw new Error("le texte a changé entre-temps : rechargez le brouillon avant d'enregistrer");
+        if (body.version !== (cur.version || 0)) throw new Error("le texte a changé entre-temps : rechargez le brouillon avant d'enregistrer");
         const r = write(body.text);
         await hooks.edit?.();
         return r;
@@ -70,6 +71,26 @@ for (const route of ["queue", "replies"]) {
     assert.equal(app.btn("ai-show").getAttribute("aria-expanded"), "false");
   });
 }
+
+test("brouillon neuf, sans champ version : la frappe est gardée et annoncée, un rendu pendant l'attente ne casse rien", async () => {
+  const app = open("queue", 0), slow = deferred();
+  assert.ok(!("version" in app.server.posts[0]));
+  app.hooks.ai = () => slow.promise;
+  const done = app.ask();
+  await settle();
+  app.type(MINE);
+  app.render();
+  assert.equal(app.area()?.value, MINE);
+  assert.ok(!app.btn("ai-show"), "la réponse n'est pas encore là : rien n'est annoncé");
+  slow.resolve();
+  await done;
+
+  assert.deepEqual(app.toasts(), ["Réécrit. " + KEPT]);
+  assert.deepEqual(app.errors(), []);
+  assert.equal(app.area().value, MINE);
+  assert.match(app.$("#view").textContent, new RegExp(KEPT));
+  assert.ok(app.btn("ai-show"));
+});
 
 test("le bouton montre la version de l'IA sans toucher à la frappe, et reste ouvert après une mise à jour", async () => {
   const app = await typedWhileWaiting(), box = () => app.$("#ai-p1");

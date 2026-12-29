@@ -345,6 +345,135 @@ test("Performances à 375 px : aucun texte .sr-only ne sort du bloc défilant de
   }
 });
 
+test("Veille : les contrôles segmentés .seg passent à la ligne et restent bornés à 100 % (WCAG 1.4.10)", () => {
+  const app = loadStudio({ hash: "#/watch", names: ["vWatch"], api: () => ({}) });
+  app.setState({ accounts: [{ name: "acc", handle: "alice", watch: [] }], posts: [], items: [], learnings: [], rules: [], log: [], calendar: [], settings: {} });
+  const root = app.document.querySelector("#root");
+  root.innerHTML = '<div id="view"></div>';
+  app.vWatch(root.querySelector("#view"));
+  const segs = root.querySelectorAll(".seg");
+  assert.ok(segs.length >= 2, "la vue Veille rend le sélecteur de type et la barre de filtres");
+  const filterSeg = segs.find(el => el.getAttribute("aria-label") === "Filtrer la veille");
+  assert.ok(filterSeg, "barre de filtres de la veille présente");
+  assert.equal(filterSeg.querySelectorAll("button").length, 5, "les 5 boutons de filtre sont présents");
+  for (const seg of segs) {
+    assert.equal(computed(seg, "flex-wrap"), "wrap");
+    assert.equal(computed(seg, "max-width"), "100%");
+    for (const btn of seg.querySelectorAll("button")) {
+      assert.equal(computed(btn, "max-width"), "100%");
+    }
+  }
+});
+
+test("brand.css n'injecte pas le libellé anglais non marqué WORKSPACE via .nav:before (WCAG 3.1.2)", () => {
+  const brand = fs.readFileSync(path.join(__dirname, "brand.css"), "utf8");
+  assert.doesNotMatch(brand, /content\s*:\s*["']WORKSPACE["']/i);
+  assert.match(brand, /\.nav:before\s*\{[^}]*content\s*:\s*["']ESPACE["']/);
+});
+
+test("itemCard() affiche le badge français « Nouveau » sans texte anglais non marqué (WCAG 3.1.2)", () => {
+  const app = loadStudio({ hash: "#/watch", names: ["render"] });
+  app.setState({
+    accounts: [{ name: "acc", handle: "alice" }],
+    posts: [],
+    items: [{
+      id: "i-new",
+      account: "acc",
+      source: "watch:user:bob",
+      author: "bob",
+      text: "Nouveau sujet",
+      likes: 10,
+      views: 200,
+      fetchedAt: "2026-06-02T10:00:00Z",
+      status: "pending",
+    }],
+    settings: { watchSeenAt: "2026-06-01T10:00:00Z" },
+  });
+  app.render();
+  const badges = app.document.querySelectorAll(".icard .pill.new");
+  assert.equal(badges.length, 1);
+  assert.equal(badges[0].textContent, "Nouveau");
+  assert.doesNotMatch(badges[0].textContent, /^New$/);
+});
+
+test("vHome() n'imbrique aucun <a> dans les cartes de brouillons et conserve le glisser-déposer (WCAG 4.1.2)", () => {
+  const app = loadStudio({ hash: "#/home", names: ["render"] });
+  app.setState({
+    accounts: [
+      { name: "acc-x", handle: "alice", displayName: "Alice" },
+      { name: "acc-li", handle: "alice-li", displayName: "Alice LI", platform: "linkedin" },
+    ],
+    posts: [
+      {
+        id: "d-url",
+        account: "acc-x",
+        status: "draft",
+        text: "Brouillon avec lien externe X",
+        createdAt: "2026-06-01T10:00:00Z",
+        tweetId: "1234567890",
+      },
+      {
+        id: "d-li",
+        account: "acc-li",
+        status: "draft",
+        text: "Brouillon avec lien LinkedIn",
+        createdAt: "2026-06-01T11:00:00Z",
+        postUrn: "https://www.linkedin.com/feed/update/urn:li:activity:999/",
+      },
+      {
+        id: "d-plain",
+        account: "acc-x",
+        status: "draft",
+        text: "Brouillon sans lien externe",
+        createdAt: "2026-06-01T12:00:00Z",
+      },
+    ],
+    items: [],
+    learnings: [],
+    rules: [],
+    log: [],
+    calendar: [],
+    settings: {},
+  });
+  app.render();
+  const doc = app.document;
+  assert.equal(doc.querySelectorAll("a a").length, 0, "aucun lien <a> ne doit être imbriqué dans un autre <a>");
+  assert.equal(doc.querySelectorAll("a.a-block").length, 0, "l'ancien conteneur a.a-block ne doit plus exister");
+
+  const wrappers = doc.querySelectorAll('div.draft-drag[draggable="true"][data-drag="draft"]');
+  assert.equal(wrappers.length, 3, "chaque brouillon reste glissable dans un div.draft-drag");
+  assert.deepEqual(wrappers.map(w => w.getAttribute("data-id")).sort(), ["d-li", "d-plain", "d-url"]);
+
+  for (const w of wrappers) {
+    const queueLinks = w.querySelectorAll('.tw-actions a[href="#/queue"]');
+    assert.equal(queueLinks.length, 1, "chaque carte expose un lien dédié vers #/queue");
+    assert.equal(queueLinks[0].textContent.trim(), "Ouvrir dans la file");
+  }
+
+  const extLinks = doc.querySelectorAll('div.draft-drag .tw-meta a[target="_blank"]');
+  assert.equal(extLinks.length, 2, "les liens externes Voir sur X et Voir sur LinkedIn restent présents comme frères");
+});
+
+test("accueil : le focus reste sur « Ouvrir dans la file » du même brouillon quand un autre brouillon arrive", () => {
+  const app = loadStudio({ hash: "#/home", names: ["render"] });
+  const draft = (id, h) => ({ id, account: "acc", status: "draft", text: "Brouillon " + id, createdAt: `2026-06-01T${h}:00:00Z` });
+  const show = posts => { app.setState({ accounts: [{ name: "acc", handle: "alice" }], posts, items: [], learnings: [], rules: [], log: [], calendar: [], settings: {} }); app.render(); };
+  const link = id => app.document.querySelector(`.tweet[data-id="${id}"] a[href="#/queue"]`);
+  show([draft("a", 10), draft("b", 11)]);
+  link("a").focus();
+  show([draft("a", 10), draft("b", 11), draft("c", 12)]);
+  assert.ok(link("c"), "le nouveau brouillon est affiché");
+  assert.ok(app.document.activeElement === link("a"), "le focus reste sur le brouillon a");
+});
+
+test("tweetCard() : « Ouvrir dans la file » n'existe que sur les cartes de l'accueil", () => {
+  const app = loadStudio({ names: ["tweetCard"] });
+  app.setState({ accounts: [{ name: "acc", handle: "alice" }], posts: [], items: [], settings: {} });
+  const p = { id: "p1", account: "acc", status: "draft", text: "Bonjour", createdAt: "2026-06-01T10:00:00Z" };
+  assert.match(app.tweetCard(p, "home"), /Ouvrir dans la file/);
+  for (const mode of ["view", "edit", "hand", "planned"]) assert.doesNotMatch(app.tweetCard(p, mode), /Ouvrir dans la file/, mode);
+});
+
 function renderShell({ ai = { provider: "claude-code" }, providers = [{ id: "claude-code", name: "Claude Code", kind: "cli", available: true }] } = {}) {
   const app = loadStudio({ hash: "#/home", names: ["render"] });
   app.setState({
@@ -362,6 +491,7 @@ test("menu mobile : le bouton Déconnexion expose son texte visible sans aria-la
   const mobileLogout = d.querySelector('#mnav-menu .danger[data-act="logout"]');
   assert.ok(mobileLogout, "bouton Déconnexion attendu dans #mnav-menu");
   assert.equal(mobileLogout.getAttribute("aria-label"), null);
+  assert.equal(mobileLogout.getAttribute("title"), null, "pas de second nom à côté du texte visible");
   assert.equal(mobileLogout.textContent.trim(), "Déconnexion");
 
   const desktopLogout = d.querySelector('.sidefoot [data-act="logout"]');
@@ -392,16 +522,16 @@ test("repères de structure : .skip dans <nav>, .mtop et .ob-top en <header>", (
   assert.ok(skip, "lien d'évitement attendu");
   assert.equal(skip.parentElement.tagName, "NAV");
   assert.equal(skip.parentElement.getAttribute("aria-label"), "Accès rapide");
-  assert.equal(skip.closest(".app"), null, ".skip reste hors de la grille .app");
-  assert.equal(skip.closest(".side"), null, ".skip reste hors de .side");
-  assert.equal(skip.closest(".mtop"), null, ".skip reste hors de .mtop");
+  assert.ok(skip.closest(".app") === null, ".skip reste hors de la grille .app");
+  assert.ok(skip.closest(".side") === null, ".skip reste hors de .side");
+  assert.ok(skip.closest(".mtop") === null, ".skip reste hors de .mtop");
   d.click(skip);
   assert.equal(d.activeElement.id, "view");
 
   const mtop = d.querySelector(".mtop");
   assert.ok(mtop, ".mtop attendu");
   assert.equal(mtop.tagName, "HEADER");
-  assert.equal(mtop.closest("main, aside, nav"), null, ".mtop expose un repère banner");
+  assert.ok(mtop.closest("main, aside, nav") === null, ".mtop expose un repère banner");
 
   const wiz = loadStudio({ names: ["wizard"] });
   wiz.setState({ accounts: [], posts: [], items: [], learnings: [], rules: [], log: [], calendar: [], settings: { onboarded: false } }, []);
@@ -409,7 +539,7 @@ test("repères de structure : .skip dans <nav>, .mtop et .ob-top en <header>", (
   const obTop = wiz.document.querySelector(".ob-top");
   assert.ok(obTop, ".ob-top attendu dans l'assistant");
   assert.equal(obTop.tagName, "HEADER");
-  assert.equal(obTop.closest("main, aside, nav"), null, ".ob-top expose un repère banner");
+  assert.ok(obTop.closest("main, aside, nav") === null, ".ob-top expose un repère banner");
   assert.equal(obTop.nextElementSibling?.tagName, "MAIN");
 });
 
@@ -431,4 +561,141 @@ test("en-tête mobile : le bouton IA a type=\"button\" et un aria-label commenç
   assert.equal(btnMissing.textContent, "");
   assert.equal(btnMissing.getAttribute("aria-label"), "Réglages IA (État inconnu)");
   assert.ok(btnMissing.getAttribute("aria-label").startsWith(btnMissing.textContent));
+});
+
+test("en-tête mobile : le bouton IA garde le focus quand l'état de l'IA, donc son nom, change", () => {
+  const cli = available => [{ id: "claude-code", name: "Claude Code", kind: "cli", available }];
+  const state = { accounts: [{ name: "acc", handle: "alice" }], posts: [], items: [], learnings: [], rules: [], log: [], calendar: [], settings: { onboarded: true }, ai: { provider: "claude-code" } };
+  const app = renderShell(), btn = () => app.document.querySelector('.mtop button[data-go="settings"]');
+  btn().focus();
+  app.setState(state, cli(false));
+  app.render();
+  assert.match(btn().getAttribute("aria-label"), /Non installé/, "le nom a changé");
+  assert.ok(app.document.activeElement === btn(), "le focus reste sur le bouton IA");
+});
+
+test("en-tête mobile : un nom de fournisseur piégé est échappé dans le nom du bouton IA", () => {
+  const name = 'X" onfocus="alert(1)"><img src=x>';
+  const { document: d } = renderShell({ providers: [{ id: "claude-code", name, kind: "cli", available: true }] });
+  const btn = d.querySelector('.mtop button[data-go="settings"]');
+  assert.equal(btn.getAttribute("aria-label"), name + " : réglages IA (Installé)");
+  assert.equal(btn.hasAttribute("onfocus"), false);
+  assert.equal(d.querySelectorAll('.mtop img[src="x"]').length, 0);
+});
+
+test("vCalendar() pose aria-current=\"date\" et « Aujourd'hui » sur aujourd'hui, et « Publié » sur .ev.pub", () => {
+  const isoToday = "2026-06-03T12:00:00Z"; // un mercredi ; l'heure est figée
+  const app = loadStudio({ hash: "#/calendar", names: ["vCalendar", "clock: Date"] });
+  app.clock.now = () => Date.parse(isoToday);
+  app.setState({
+    accounts: [{ name: "acc", handle: "alice", timezone: "UTC" }],
+    posts: [
+      { id: "p-pub", account: "acc", status: "published", text: "Post déjà publié", publishedAt: isoToday },
+      { id: "p-sch", account: "acc", status: "scheduled", text: "Post planifié", scheduledAt: isoToday },
+    ],
+    items: [],
+    learnings: [],
+    rules: [],
+    log: [],
+    calendar: [],
+    settings: {},
+  });
+  const root = app.document.querySelector("#root");
+  root.innerHTML = '<div id="view"></div>';
+  app.vCalendar(root.querySelector("#view"));
+
+  const todayCells = root.querySelectorAll(".day.today");
+  assert.equal(todayCells.length, 1);
+  assert.equal(todayCells[0].getAttribute("aria-current"), "date");
+  const todayBadge = todayCells[0].querySelector(".day-today");
+  assert.ok(todayBadge, "badge Aujourd'hui attendu sur .day.today");
+  assert.ok(todayBadge.classList.contains("pill"), "le badge réutilise .pill");
+  assert.equal(todayBadge.textContent.trim(), "Aujourd'hui");
+
+  const otherDays = root.querySelectorAll(".day").filter(d => !d.classList.contains("today"));
+  assert.equal(otherDays.length, 6);
+  for (const d of otherDays) {
+    assert.equal(d.getAttribute("aria-current"), null);
+    assert.ok(d.querySelector(".day-today") === null, "« Aujourd'hui » n'est écrit que sur le jour même");
+  }
+
+  const pubEv = root.querySelector(".ev.pub");
+  assert.ok(pubEv, "événement publié attendu");
+  const pubBadge = pubEv.querySelector(".ev-pub");
+  assert.ok(pubBadge, "badge Publié attendu sur .ev.pub");
+  assert.ok(pubBadge.classList.contains("pill"), "le badge Publié réutilise .pill");
+  assert.equal(pubBadge.textContent.trim(), "Publié");
+  assert.match(computed(pubEv, "border-left"), /dashed/);
+
+  const schedEv = root.querySelectorAll(".ev").find(e => !e.classList.contains("pub"));
+  assert.ok(schedEv, "événement planifié attendu");
+  assert.ok(schedEv.querySelector(".ev-pub") === null, "« Publié » n'est écrit que sur un post publié");
+});
+
+test("historyHTML() et .tw-why ins/del conservent soulignement, barré, légende et contraste --ink", () => {
+  const app = loadStudio({ names: ["historyHTML"] });
+  const root = app.document.querySelector("#root");
+  root.innerHTML = app.historyHTML({
+    id: "d1",
+    text: "Bonjour nouveau monde",
+    history: [{ at: "2026-01-01T10:00:00Z", text: "Bonjour ancien monde", feedback: "plus direct" }],
+  });
+
+  const ins = root.querySelector(".tw-why ins");
+  const del = root.querySelector(".tw-why del");
+  assert.ok(ins, "<ins> attendu dans .tw-why");
+  assert.ok(del, "<del> attendu dans .tw-why");
+  assert.match(root.innerHTML, /\(<del>retiré<\/del> \/ <ins>ajouté<\/ins> par rapport au texte actuel\)/);
+
+  assert.equal(computed(ins, "text-decoration"), "underline");
+  assert.equal(computed(ins, "color"), "var(--ink)");
+  assert.equal(computed(ins, "background"), "var(--okbg)");
+  assert.equal(computed(del, "text-decoration"), "line-through");
+  assert.equal(computed(del, "color"), "var(--ink)");
+  assert.equal(computed(del, "background"), "var(--badbg)");
+});
+
+test("les liens inline sont soulignés par défaut tandis que .btn, .nav a, .skip et le lien d'un post du tableau Historique restent sans soulignement", () => {
+  const app = loadStudio({ names: ["authShell"] });
+  app.authShell("Connexion", "<p>Test</p>");
+  const root = app.document.querySelector("#root");
+  const footerLink = root.querySelector("p.faint a");
+  assert.ok(footerLink, "lien de pied de page auth attendu");
+  assert.equal(computed(footerLink, "text-decoration"), "underline");
+
+  root.innerHTML = `
+    <a class="btn primary" href="#/compose">Créer</a>
+    <nav class="nav"><a href="#/home">Accueil</a></nav>
+    <table><tr><td><a class="post-link" href="https://example.com">Un post</a></td></tr></table>
+    <a class="skip" href="#/home">Aller au contenu</a>
+    <p class="hint"><a href="https://example.com">Aide</a></p>
+  `;
+  assert.equal(computed(root.querySelector("a.btn"), "text-decoration"), "none");
+  assert.equal(computed(root.querySelector(".nav a"), "text-decoration"), "none");
+  assert.equal(computed(root.querySelector("a.post-link"), "text-decoration"), "none");
+  assert.equal(computed(root.querySelector("a.skip"), "text-decoration"), "none");
+  assert.equal(computed(root.querySelector(".hint a"), "text-decoration"), "underline");
+});
+
+test("sous 900 px, l'onglet actif de .mnav affiche une barre haute, un texte gras en --ink et .mnav a reste sans soulignement", () => {
+  for (const file of ["app.css", "brand.css"]) {
+    const css = fs.readFileSync(path.join(__dirname, file), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+    const narrow = (css.match(/@media \(max-width:900px\)\s*\{(?:[^{}]*\{[^{}]*\})*[^{}]*\}/g) || []).join("");
+    assert.match(narrow, /\.mnav a\.on,\s*\.mnav \.mnav-more\.on\s*\{[^}]*color:\s*var\(--ink\)[^}]*font-weight:\s*700/, `${file} : .mnav a.on doit poser --ink et font-weight:700`);
+    assert.match(narrow, /\.mnav a\.on::before,\s*\.mnav \.mnav-more\.on::before\s*\{[^}]*height:\s*3px[^}]*background:\s*var\(--a1\)/, `${file} : .mnav a.on::before doit poser la barre d'accent 3px`);
+  }
+  const appCss = fs.readFileSync(path.join(__dirname, "app.css"), "utf8");
+  assert.match(appCss, /\.mnav a,\.mnav \.mnav-more\{[^}]*text-decoration:none/);
+  // menu « Plus » : liens sans soulignement ; barre du bas : icône de l'onglet actif à la couleur d'accent
+  assert.match(appCss, /\.mnav-links a\{[^}]*text-decoration:none/);
+  for (const file of ["app.css", "brand.css"]) assert.match(fs.readFileSync(path.join(__dirname, file), "utf8"), /\.mnav a\.on svg,\s*\.mnav \.mnav-more\.on svg\s*\{\s*color:\s*var\(--a1\)/, file);
+});
+
+test("Performances, tableau Historique : le lien d'un post n'est souligné qu'au survol et au focus", async () => {
+  const app = loadApp(() => ({ totals: { posts: 1, measured: 0 }, note: "", compare: { kind: [], length: [], media: [], origin: [] }, followers: [], posts: [{ id: "p1", text: "Un post", publishedAt: "2026-01-02T10:00:00Z" }] }));
+  app.setState({ accounts: [{ name: "acc", handle: "alice" }], posts: [{ id: "p1", account: "acc", text: "Un post", tweetId: "1" }], settings: {} });
+  app.vPublished({ innerHTML: "" });
+  await new Promise(r => setImmediate(r));
+  assert.match(app.getEl("#statbody").innerHTML, /<td><a class="post-link" href="https:\/\/x\.com\/alice\/status\/1"[^>]*>Un post<\/a><\/td>/);
+  assert.match(fs.readFileSync(path.join(__dirname, "app.css"), "utf8"), /\.post-link:hover,\.post-link:focus-visible\{text-decoration:underline\}/);
 });
