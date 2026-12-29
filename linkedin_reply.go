@@ -93,13 +93,21 @@ func cleanTargetURL(raw string) (string, error) {
 // handWarnings : avertissements anti-tics sur un brouillon à poster à la main.
 // Rien n'est bloquant (il n'y a rien à valider) : le texte reste copiable.
 func handWarnings(d *Data, p *Post) {
+	var g *RedditGuard
+	if p.Kind == kindRedditReply {
+		g = redditPostGuard(d, p)
+	}
+	handWarningsWithGuard(p, g)
+}
+
+func handWarningsWithGuard(p *Post, g *RedditGuard) {
 	p.Warnings = nil
 	p.Tics = TicCheck(p.Text)
 	if len(p.Tics) > 0 {
 		p.Warnings = append(p.Warnings, "tics d'IA repérés (à retoucher avant de copier) : "+ticSummary(p.Tics))
 	}
 	if p.Kind == kindRedditReply {
-		p.Warnings = append(p.Warnings, redditWarnings(d, p)...)
+		p.Warnings = append(p.Warnings, redditWarningsWithGuard(g, p)...)
 	}
 }
 

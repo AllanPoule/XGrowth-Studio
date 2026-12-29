@@ -557,11 +557,10 @@ func (s *Studio) EditPostOpts(id, text string, o EditOptions) (*Post, error) {
 		recordCorrection(d, p, s.now().UTC())
 		resetValidation(p)
 		resetTicCheck(p)
-		if handOnly(d.Account(p.Account), p) {
-			handWarnings(d, p)
-		}
 		if p.Kind == kindRedditReply {
 			refreshRedditWarnings(d, p.Account)
+		} else if handOnly(d.Account(p.Account), p) {
+			handWarnings(d, p)
 		}
 		p.UpdatedAt = s.now().UTC()
 		out = p
@@ -595,11 +594,10 @@ func (s *Studio) RestorePost(id string, index int) (*Post, error) {
 		p.Version++
 		resetValidation(p)
 		resetTicCheck(p)
-		if handOnly(d.Account(p.Account), p) {
-			handWarnings(d, p)
-		}
 		if p.Kind == kindRedditReply {
 			refreshRedditWarnings(d, p.Account)
+		} else if handOnly(d.Account(p.Account), p) {
+			handWarnings(d, p)
 		}
 		p.UpdatedAt = now
 		out = p
@@ -720,11 +718,10 @@ func (s *Studio) RewritePost(ctx context.Context, id, feedback string) (*Post, e
 		p.AIText = p.Text
 		resetValidation(p)
 		resetTicCheck(p)
-		if handOnly(d.Account(p.Account), p) {
-			handWarnings(d, p)
-		}
 		if p.Kind == kindRedditReply {
 			refreshRedditWarnings(d, p.Account)
+		} else if handOnly(d.Account(p.Account), p) {
+			handWarnings(d, p)
 		}
 		p.UpdatedAt = s.now().UTC()
 		d.Learnings = append(d.Learnings, Learning{ID: newID("l"), Account: p.Account, Text: feedback, Source: FeedbackRewrite, PostID: p.ID, CreatedAt: s.now().UTC()})

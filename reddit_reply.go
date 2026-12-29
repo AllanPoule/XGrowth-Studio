@@ -375,9 +375,69 @@ func namesBeforeCue(s string) []string {
 	return out
 }
 
+func foldEqualRune(a, b rune) bool {
+	if a == b {
+		return true
+	}
+	if a < utf8.RuneSelf && b < utf8.RuneSelf {
+		if 'A' <= a && a <= 'Z' {
+			a += 'a' - 'A'
+		}
+		if 'A' <= b && b <= 'Z' {
+			b += 'a' - 'A'
+		}
+		return a == b
+	}
+	for r := unicode.SimpleFold(a); r != a; r = unicode.SimpleFold(r) {
+		if r == b {
+			return true
+		}
+	}
+	return false
+}
+
+func foldPrefixMatch(s, word string) (int, bool) {
+	si, wi := 0, 0
+	for wi < len(word) {
+		if si >= len(s) {
+			return 0, false
+		}
+		sr, sw := utf8.DecodeRuneInString(s[si:])
+		wr, ww := utf8.DecodeRuneInString(word[wi:])
+		if !foldEqualRune(sr, wr) {
+			return 0, false
+		}
+		si += sw
+		wi += ww
+	}
+	return si, true
+}
+
 func redditHasWord(text, word string) bool {
-	re, err := regexp.Compile(`(?i)(?:^|[^\p{L}])` + regexp.QuoteMeta(word) + `(?:[^\p{L}]|$)`)
-	return err == nil && re.MatchString(text)
+	if word == "" || text == "" {
+		return false
+	}
+	firstWordRune, firstWordSize := utf8.DecodeRuneInString(word)
+	restWord := word[firstWordSize:]
+	prevIsLetter := false
+	for i := 0; i < len(text); {
+		r, w := utf8.DecodeRuneInString(text[i:])
+		if !prevIsLetter && foldEqualRune(r, firstWordRune) {
+			if n, ok := foldPrefixMatch(text[i+w:], restWord); ok {
+				end := i + w + n
+				if end == len(text) {
+					return true
+				}
+				nextR, _ := utf8.DecodeRuneInString(text[end:])
+				if !unicode.IsLetter(nextR) {
+					return true
+				}
+			}
+		}
+		prevIsLetter = unicode.IsLetter(r)
+		i += w
+	}
+	return false
 }
 
 // redditDadditCheck : aucun prénom d'enfant ni détail identifiant dans un
@@ -386,14 +446,32 @@ func redditHasWord(text, word string) bool {
 func redditDadditCheck(g *RedditGuard, text, thread string) []string {
 	t := redditClean(text)
 	var v []string
-	names := append([]string(nil), g.ChildNames...)
-	names = append(names, namesAfterCue(redditClean(thread))...)
-	names = append(names, namesBeforeCue(redditClean(thread))...)
-	for _, n := range names {
+	foundName := false
+	for _, n := range g.ChildNames {
 		if redditHasWord(t, n) {
-			v = append(v, "r/daddit : le brouillon cite un prénom d'enfant")
+			foundName = true
 			break
 		}
+	}
+	if !foundName && thread != "" {
+		cleanThread := redditClean(thread)
+		for _, n := range namesAfterCue(cleanThread) {
+			if redditHasWord(t, n) {
+				foundName = true
+				break
+			}
+		}
+		if !foundName {
+			for _, n := range namesBeforeCue(cleanThread) {
+				if redditHasWord(t, n) {
+					foundName = true
+					break
+				}
+			}
+		}
+	}
+	if foundName {
+		v = append(v, "r/daddit : le brouillon cite un prénom d'enfant")
 	}
 	if len(namesAfterCue(t)) > 0 || len(namesBeforeCue(t)) > 0 {
 		v = append(v, "r/daddit : un prénom accompagne « mon fils / ma fille / my son… » (décrire en termes génériques : « mon aîné »)")
@@ -477,13 +555,7 @@ type RedditStats struct {
 	MentionOK     bool `json:"mentionOk"`
 }
 
-func redditStats(d *Data, account string) RedditStats {
-	var ps []*Post
-	for _, p := range d.Posts {
-		if p.Kind == kindRedditReply && p.Account == account && p.Status == StatusHandled && p.HandledAt != nil {
-			ps = append(ps, p)
-		}
-	}
+func redditStatsFromHandled(ps []*Post) RedditStats {
 	sort.SliceStable(ps, func(i, j int) bool { return ps[i].HandledAt.Before(*ps[j].HandledAt) })
 	var st RedditStats
 	for _, p := range ps {
@@ -500,6 +572,16 @@ func redditStats(d *Data, account string) RedditStats {
 		st.NextMentionIn = redditMentionEvery - st.SinceMention
 	}
 	return st
+}
+
+func redditStats(d *Data, account string) RedditStats {
+	var ps []*Post
+	for _, p := range d.Posts {
+		if p.Kind == kindRedditReply && p.Account == account && p.Status == StatusHandled && p.HandledAt != nil {
+			ps = append(ps, p)
+		}
+	}
+	return redditStatsFromHandled(ps)
 }
 
 // ---------------------------------------------------------------- consigne
@@ -594,13 +676,100 @@ func redditPostGuard(d *Data, p *Post) *RedditGuard {
 	return redditLiveGuard(d, a, p.Reddit.Sub, p.Reddit.Lang, p.ID)
 }
 
+// redditRefreshCtx pré-calcule en un seul passage sur d.Posts le compteur et
+// les réservations d'un compte pour rafraîchir tous ses brouillons ouverts en O(P + H log H + D).
+type redditRefreshCtx struct {
+	account          *Account
+	drafts           []*Post
+	stats            RedditStats
+	warmup           bool
+	domain           string
+	childNames       []string
+	hasBrandDraft    bool
+	firstBrandID     string
+	multipleBrandIDs bool
+}
+
+func newRedditRefreshCtx(d *Data, account string) *redditRefreshCtx {
+	a := d.Account(account)
+	ctx := &redditRefreshCtx{
+		account: a,
+		warmup:  a == nil || a.Sources.Reddit.WarmupOn(),
+	}
+	var handled []*Post
+	for _, p := range d.Posts {
+		if p.Kind != kindRedditReply || p.Account != account {
+			continue
+		}
+		switch p.Status {
+		case StatusDraft:
+			ctx.drafts = append(ctx.drafts, p)
+		case StatusHandled:
+			if !ctx.warmup && p.HandledAt != nil {
+				handled = append(handled, p)
+			}
+		}
+	}
+	if len(ctx.drafts) == 0 {
+		return ctx
+	}
+	if a != nil {
+		cfg := a.Sources.Reddit
+		ctx.domain = cfg.Domain
+		ctx.childNames = append([]string(nil), cfg.ChildNames...)
+	}
+	if !ctx.warmup {
+		ctx.stats = redditStatsFromHandled(handled)
+		if ctx.stats.MentionOK {
+			for _, p := range ctx.drafts {
+				if redditMentionsBrand(p.Text) {
+					if !ctx.hasBrandDraft {
+						ctx.hasBrandDraft = true
+						ctx.firstBrandID = p.ID
+					} else if p.ID != ctx.firstBrandID {
+						ctx.multipleBrandIDs = true
+						break
+					}
+				}
+			}
+		}
+	}
+	return ctx
+}
+
+func (c *redditRefreshCtx) otherDraftMentionsBrand(exceptID string) bool {
+	if !c.hasBrandDraft {
+		return false
+	}
+	if c.multipleBrandIDs {
+		return true
+	}
+	return c.firstBrandID != exceptID
+}
+
+func (c *redditRefreshCtx) guardFor(p *Post) *RedditGuard {
+	if p.Reddit == nil {
+		return nil
+	}
+	if c.account == nil {
+		return &RedditGuard{Sub: p.Reddit.Sub, Lang: p.Reddit.Lang, Warmup: true} // compte disparu : le plus strict
+	}
+	return &RedditGuard{
+		Sub:        p.Reddit.Sub,
+		Lang:       p.Reddit.Lang,
+		Warmup:     c.warmup,
+		MentionOK:  !c.warmup && c.stats.MentionOK && !c.otherDraftMentionsBrand(p.ID),
+		Domain:     c.domain,
+		ChildNames: c.childNames,
+	}
+}
+
 // refreshRedditWarnings recalcule les avertissements des brouillons ouverts d'un
 // compte : une publication, un rejet, une retouche ou un réglage change le droit de mention des autres.
 func refreshRedditWarnings(d *Data, account string) {
-	for _, p := range d.Posts {
-		if p.Kind == kindRedditReply && p.Account == account && p.Status == StatusDraft {
-			handWarnings(d, p)
-		}
+	ctx := newRedditRefreshCtx(d, account)
+	for _, p := range ctx.drafts {
+		handWarningsWithGuard(p, ctx.guardFor(p))
 	}
 }
 
@@ -675,7 +844,10 @@ func (s *Studio) DraftRedditReply(ctx context.Context, account, itemID string) (
 // redditWarnings : ce qu'Allan voit avec le brouillon (réchauffement,
 // transparence, daddit) et les corrections à faire si son texte viole un contrôle.
 func redditWarnings(d *Data, p *Post) []string {
-	g := redditPostGuard(d, p)
+	return redditWarningsWithGuard(redditPostGuard(d, p), p)
+}
+
+func redditWarningsWithGuard(g *RedditGuard, p *Post) []string {
 	if g == nil {
 		return nil
 	}
@@ -920,15 +1092,39 @@ type RedditAccountState struct {
 	Stats   RedditStats `json:"stats"`
 }
 
+func redditStatsAll(d *Data, accounts map[string]bool) map[string]RedditStats {
+	out := make(map[string]RedditStats, len(accounts))
+	if len(accounts) == 0 {
+		return out
+	}
+	handledByAccount := make(map[string][]*Post, len(accounts))
+	for _, p := range d.Posts {
+		if p.Kind == kindRedditReply && p.Status == StatusHandled && p.HandledAt != nil && accounts[p.Account] {
+			handledByAccount[p.Account] = append(handledByAccount[p.Account], p)
+		}
+	}
+	for acct := range accounts {
+		out[acct] = redditStatsFromHandled(handledByAccount[acct])
+	}
+	return out
+}
+
 // RedditOverview : réglages utiles et compteur des mentions, compte par compte.
 func (s *Studio) RedditOverview() map[string]any {
 	d := s.store.Snapshot()
+	wanted := make(map[string]bool, len(d.Accounts))
+	for _, a := range d.Accounts {
+		if !isLinkedIn(a) {
+			wanted[a.Name] = true
+		}
+	}
+	statsByAccount := redditStatsAll(d, wanted)
 	var accts []RedditAccountState
 	for _, a := range d.Accounts {
 		if isLinkedIn(a) {
 			continue
 		}
-		accts = append(accts, RedditAccountState{Account: a.Name, Subs: len(a.Sources.Reddit.Subs), Warmup: a.Sources.Reddit.WarmupOn(), Stats: redditStats(d, a.Name)})
+		accts = append(accts, RedditAccountState{Account: a.Name, Subs: len(a.Sources.Reddit.Subs), Warmup: a.Sources.Reddit.WarmupOn(), Stats: statsByAccount[a.Name]})
 	}
 	return map[string]any{"accounts": accts, "mentionEvery": redditMentionEvery}
 }
