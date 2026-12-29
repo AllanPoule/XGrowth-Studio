@@ -917,15 +917,15 @@ function render(fallbackSnap) {
   document.title = pageTitle(r);
   if (r !== "watch") watchBaseline = undefined;
   if (r !== "published") statLast = null;
-  const prov = S.ai?.provider, [aiLabel, aiCls] = aiState((P || []).find(p => p.id === prov));
+  const prov = S.ai?.provider, aiName = providerName(prov), [aiLabel, aiCls] = aiState((P || []).find(p => p.id === prov));
+  const mAiAria = aiName ? `${aiName} : réglages IA (${aiLabel})` : `Réglages IA (${aiLabel})`;
   const shown = routesShown();
   const mPrimary = MOBILE_PRIMARY.map(k => shown.find(x => x[0] === k)).filter(Boolean);
   const mOverflow = shown.filter(x => !MOBILE_PRIMARY.includes(x[0]));
   const mOverflowCount = mOverflow.reduce((n, [k]) => n + (c[k] || 0), 0);
   const mOverflowActive = mOverflow.some(([k]) => k === r);
   const navItem = ([k, l, ic], cls = "") => `<a href="#/${k}" class="${k === r ? "on" : ""} ${cls}"${k === r ? ' aria-current="page"' : ""}>${ic}<span>${l}</span>${c[k] ? `<span class="count">${c[k]}</span>` : ""}</a>`;
-  $("#root").innerHTML = `<div class="app">
-    <a class="skip" href="#/${esc(r)}" data-skip>Aller au contenu</a>
+  $("#root").innerHTML = `<nav aria-label="Accès rapide"><a class="skip" href="#/${esc(r)}" data-skip>Aller au contenu</a></nav><div class="app">
     <aside class="side">
       <div class="brand"><span class="mark">${I.logo}</span><span class="brandword">XGrowth<span class="brand-sub">STUDIO</span></span></div>
       ${S.accounts.length > 1 ? `<div class="ctxbox"><label for="ctx-acc">Compte</label>${ctxSelect(true)}</div>` : ""}
@@ -933,20 +933,20 @@ function render(fallbackSnap) {
       <div class="grow"></div>
       <button class="aipill" data-go="settings">
         <span class="dot ${aiCls}"></span>
-        <span class="minw-0"><b>${esc(providerName(prov))}</b><small>${S.ai?.model ? esc(S.ai.model) : "IA du studio"}</small><small class="ai-state ${aiCls}">${aiLabel}</small></span>
+        <span class="minw-0"><b>${esc(aiName)}</b><small>${S.ai?.model ? esc(S.ai.model) : "IA du studio"}</small><small class="ai-state ${aiCls}">${aiLabel}</small></span>
       </button>
       <div class="sidefoot"><button class="btn ghost sm" data-act="theme" title="Thème : ${THEME_LABEL[themePref()]}" aria-label="Thème : ${THEME_LABEL[themePref()]}">${themeIcon()}</button><a class="btn ghost sm" href="${SOURCE_URL}" target="_blank" rel="noopener" title="Code source (AGPL-3.0)">Code source</a><span class="spacer"></span><button class="btn ghost sm" data-act="logout" title="Se déconnecter" aria-label="Se déconnecter">${I.out}</button></div>
     </aside>
     <div>
-      <div class="mtop"><span class="mark">${I.logo}</span><span class="brandword">XGrowth<span class="brand-sub">STUDIO</span></span><span class="spacer"></span>${S.accounts.length > 1 ? ctxSelect(true, "ctx-acc-m") : ""}<button class="btn ghost sm" data-go="settings">${esc(providerName(prov))}</button></div>
+      <header class="mtop"><span class="mark">${I.logo}</span><span class="brandword">XGrowth<span class="brand-sub">STUDIO</span></span><span class="spacer"></span>${S.accounts.length > 1 ? ctxSelect(true, "ctx-acc-m") : ""}<button type="button" id="mtop-ai" class="btn ghost sm" data-go="settings" aria-label="${esc(mAiAria)}">${esc(aiName)}</button></header>
       <main class="main"><div class="wrap" id="view" tabindex="-1"></div></main>
     </div>
     <nav class="mnav" aria-label="Navigation mobile">${mPrimary.map(([k, l, ic]) => `<a href="#/${k}" class="${k === r ? "on" : ""}"${k === r ? ' aria-current="page"' : ""}>${ic}<span>${l}</span>${c[k] ? `<span class="count">${c[k]}</span>` : ""}</a>`).join("")}<button type="button" id="mnav-more-btn" class="mnav-more${mOverflowActive ? " on" : ""}" data-act="mnav-toggle" aria-expanded="${mobileMenuOpen ? "true" : "false"}" aria-controls="mnav-menu">${I.more}<span>Plus</span>${mOverflowCount ? `<span class="count">${mOverflowCount}</span>` : ""}</button></nav>
     <div id="mnav-backdrop" class="mnav-backdrop" data-act="mnav-close"${mobileMenuOpen ? "" : " hidden"}></div>
-    <div id="mnav-menu" class="mnav-panel" role="region" aria-label="Autres sections"${mobileMenuOpen ? "" : " hidden"}>
-      <nav class="mnav-links" aria-label="Autres sections">${mOverflow.map(([k, l, ic]) => `<a href="#/${k}" data-mnav-link class="${k === r ? "on" : ""}"${k === r ? ' aria-current="page"' : ""}>${ic}<span>${l}</span>${c[k] ? `<span class="count">${c[k]}</span>` : ""}</a>`).join("")}</nav>
-      <div class="mnav-foot"><button type="button" class="btn ghost sm" data-act="theme" title="Thème : ${THEME_LABEL[themePref()]}" aria-label="Thème : ${THEME_LABEL[themePref()]}"><span class="mnav-theme-ico">${themeIcon()}</span><span class="mnav-theme-lbl">Thème : ${THEME_LABEL[themePref()]}</span></button><a class="btn ghost sm" href="${SOURCE_URL}" target="_blank" rel="noopener" title="Code source (AGPL-3.0)">Code source</a><span class="spacer"></span><button type="button" class="btn ghost sm danger" data-act="logout" title="Se déconnecter" aria-label="Se déconnecter">${I.out}<span>Déconnexion</span></button></div>
-    </div>
+    <nav id="mnav-menu" class="mnav-panel" aria-label="Autres sections"${mobileMenuOpen ? "" : " hidden"}>
+      <div class="mnav-links">${mOverflow.map(([k, l, ic]) => `<a href="#/${k}" data-mnav-link class="${k === r ? "on" : ""}"${k === r ? ' aria-current="page"' : ""}>${ic}<span>${l}</span>${c[k] ? `<span class="count">${c[k]}</span>` : ""}</a>`).join("")}</div>
+      <div class="mnav-foot"><button type="button" class="btn ghost sm" data-act="theme" title="Thème : ${THEME_LABEL[themePref()]}" aria-label="Thème : ${THEME_LABEL[themePref()]}"><span class="mnav-theme-ico">${themeIcon()}</span><span class="mnav-theme-lbl">Thème : ${THEME_LABEL[themePref()]}</span></button><a class="btn ghost sm" href="${SOURCE_URL}" target="_blank" rel="noopener" title="Code source (AGPL-3.0)">Code source</a><span class="spacer"></span><button type="button" class="btn ghost sm danger" data-act="logout">${I.out}<span>Déconnexion</span></button></div>
+    </nav>
   </div>`;
   const views = { home: vHome, queue: vQueue, compose: vCompose, calendar: vCalendar, watch: vWatch, published: vPublished, settings: vSettings, comments: vComments, inbox: vInbox, replies: vReplies, reddit: vReddit, control: vControl };
   (views[r] || vHome)($("#view"));
@@ -2504,7 +2504,7 @@ const wizard = {
     const where = `Étape ${w.step - first + 1} sur ${shown.length} : ${st[w.step]}`;
     document.title = titled(where);
     $("#root").innerHTML = `<div class="overlay"><div class="ob">
-      <div class="ob-top"><span class="mark">${I.logo}</span><span class="brandword">XGrowth<span class="brand-sub">STUDIO</span></span><div class="steps" aria-hidden="true">${shown.map((_, i) => `<i class="${i + first === w.step ? "on" : i + first < w.step ? "done" : ""}"></i>`).join("")}</div></div>
+      <header class="ob-top"><span class="mark">${I.logo}</span><span class="brandword">XGrowth<span class="brand-sub">STUDIO</span></span><div class="steps" aria-hidden="true">${shown.map((_, i) => `<i class="${i + first === w.step ? "on" : i + first < w.step ? "done" : ""}"></i>`).join("")}</div></header>
       <main><p id="ob-step" class="ob-step">${esc(where)}</p><div id="obv"></div></main></div></div>`;
     this["s" + w.step]($("#obv"));
     $("#obv h1").setAttribute("aria-describedby", "ob-step"); // le titre reçoit le focus : l'étape est lue avec lui
