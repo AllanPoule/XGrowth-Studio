@@ -3,6 +3,9 @@ package main
 import (
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"os/exec"
+	"strings"
 	"testing"
 	"time"
 )
@@ -160,12 +163,24 @@ func TestAPIScheduleDragAndDrop(t *testing.T) {
 // Le serveur programme dans le fuseau du compte, jamais dans celui de la machine ni du navigateur :
 // un créneau 09:00 d'un compte parisien reste 09:00 à Paris avant et après chaque changement d'heure.
 func TestMoveToDayFollowsTheAccountTimezoneAcrossDST(t *testing.T) {
-	saved := time.Local
-	time.Local = time.FixedZone("autre", -5*3600) // machine dans un autre fuseau que le compte
-	defer func() { time.Local = saved }()
 	paris, err := time.LoadLocation("Europe/Paris")
 	if err != nil {
 		t.Skip("base des fuseaux indisponible")
+	}
+	// Machine dans un autre fuseau que le compte : le test se relance avec TZ. Changer time.Local ici ferait une course
+	// avec time.Now, appelé par les connexions HTTP qu'un test précédent laisse finir.
+	const other = "America/Lima" // UTC-5 toute l'année
+	if os.Getenv("TZ") != other {
+		cmd := exec.Command(os.Args[0], "-test.run=^"+t.Name()+"$", "-test.v", "-test.timeout=60s")
+		cmd.Env = append(os.Environ(), "TZ="+other)
+		out, err := cmd.CombinedOutput()
+		if err != nil || !strings.Contains(string(out), "--- PASS: "+t.Name()) {
+			t.Fatalf("sous TZ=%s : %v\n%s", other, err, out)
+		}
+		return
+	}
+	if _, offset := time.Date(2026, 3, 28, 9, 0, 0, 0, time.Local).Zone(); offset != -5*3600 {
+		t.Fatalf("prérequis : la machine devrait être à UTC-5, décalage lu %d s", offset)
 	}
 	cases := []struct {
 		now time.Time

@@ -132,3 +132,72 @@ test("WCAG 2.2 mobile nav, scroll-padding et défilement de .side", () => {
   assert.match(appJs, /id="mnav-menu"/);
   assert.match(appJs, /e\.key === "Escape" && mobileMenuOpen/);
 });
+
+test('WCAG 3.3.2 / 1.3.1 : aucun champ relié à <label class="l"> ne porte aria-label dans web/app.js', () => {
+  const src = fs.readFileSync("web/app.js", "utf8");
+  const readOpenTag = (s, start) => {
+    let i = start, depth = 0;
+    while (i < s.length) {
+      if (s[i] === "$" && s[i + 1] === "{") { depth++; i += 2; continue }
+      if (depth > 0) {
+        if (s[i] === "{") depth++;
+        else if (s[i] === "}") depth--;
+        i++; continue;
+      }
+      if (s[i] === ">") break;
+      i++;
+    }
+    return s.slice(start, i + 1);
+  };
+  const bad = [];
+  for (const m of src.matchAll(/<label\b([^>]*)>([\s\S]*?)<\/label>/g)) {
+    const cls = (/class="([^"]*)"/.exec(m[1]) || [, ""])[1].split(/\s+/);
+    if (!cls.includes("l")) continue;
+    const forM = /\bfor="([^"]+)"/.exec(m[1]);
+    const line = src.slice(0, m.index).split("\n").length;
+    if (forM) {
+      const id = forM[1].replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const target = new RegExp(`<(?:input|select|textarea)\\b[^>]*\\bid="${id}"`).exec(src);
+      if (target) {
+        const tag = readOpenTag(src, target.index);
+        if (/\baria-label=/.test(tag)) bad.push(`L${line} (for="${forM[1]}") : ${m[2].trim()}`);
+      }
+      continue;
+    }
+    const afterStart = m.index + m[0].length;
+    const nextM = /^\s*<(input(?![^>]*type="hidden")|select|textarea)\b/.exec(src.slice(afterStart));
+    if (!nextM) continue;
+    const tag = readOpenTag(src, afterStart + nextM[0].indexOf("<"));
+    if (/\baria-label=/.test(tag)) bad.push(`L${line} : ${m[2].trim()}`);
+  }
+  assert.deepEqual(bad, []);
+});
+
+test("WCAG 3.3.2 : typeRow() associe des <label> visibles par for/id à label, goal et share", () => {
+  const appJs = fs.readFileSync("web/app.js", "utf8");
+  const appCss = fs.readFileSync("web/app.css", "utf8");
+  const fnM = /function typeRow\(t = \{\}\) \{[\s\S]*?\n\}/.exec(appJs);
+  assert.ok(fnM, "typeRow() introuvable");
+  const body = fnM[0];
+  assert.match(body, /<label class="l l-m0" for="pt-label-\$\{n\}">Libellé<\/label><input id="pt-label-\$\{n\}" data-f="label"/);
+  assert.match(body, /<label class="l l-m0" for="pt-goal-\$\{n\}">Effet recherché<\/label><input id="pt-goal-\$\{n\}" data-f="goal"/);
+  assert.match(body, /<label class="l l-m0" for="pt-share-\$\{n\}">Part<\/label><span class="share"><input id="pt-share-\$\{n\}" data-f="share"/);
+  for (const field of ["label", "goal", "share"]) {
+    const tag = new RegExp(`<input[^>]*data-f="${field}"[^>]*>`).exec(body);
+    assert.ok(tag, `champ data-f="${field}" introuvable dans typeRow()`);
+    assert.doesNotMatch(tag[0], /\baria-label=/);
+  }
+  assert.match(appCss, /\.ptype-head\{[^}]*align-items:end/);
+  assert.match(appCss, /@media \(max-width:640px\)\{\.ptype-head\{[^}]*\}\.ptype-head \.ptype-goal\{grid-column:1\/-1;order:3\}\}/);
+});
+
+test('WCAG 1.3.5 : autocomplete="name" présent sur #who (vQueue, vComments) et #owho (onboarding s4)', () => {
+  const s = fs.readFileSync("web/app.js", "utf8");
+  const inputs = [...s.matchAll(/<input\b[^>]*\bid="(who|owho)"[^>]*>/g)];
+  assert.equal(inputs.length, 3, "attendu 2 champs #who et 1 champ #owho");
+  assert.equal(inputs.filter(m => m[1] === "who").length, 2);
+  assert.equal(inputs.filter(m => m[1] === "owho").length, 1);
+  for (const m of inputs) {
+    assert.match(m[0], /\bautocomplete="name"/, `autocomplete="name" manquant sur : ${m[0]}`);
+  }
+});

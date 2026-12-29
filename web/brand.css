@@ -42,7 +42,7 @@ body {
 }
 button,input,select,textarea {font-family:var(--font)}
 button {touch-action:manipulation}
-a {color:var(--a2);text-underline-offset:3px}
+a {color:var(--a2);text-decoration:underline;text-underline-offset:3px}
 a:hover {color:var(--ink)}
 :focus-visible {outline:2px solid var(--a1);outline-offset:3px}
 ::selection {background:rgba(164,237,159,.28);color:var(--ink)}
@@ -214,7 +214,7 @@ label.l {margin-top:17px;font-size:12px;font-weight:710}
 .day .d {font-size:11px;letter-spacing:.02em}
 .day .d b {font-size:22px;font-weight:780;letter-spacing:-.06em}
 .ev {background:var(--okbg);border-left-color:var(--a2);border-radius:7px;padding:8px}
-.ev.pub {background:rgba(165,172,255,.12);border-left-color:var(--a3)}
+.ev.pub {background:rgba(165,172,255,.12);border-left:3px dashed var(--a3)}
 table {line-height:1.55}
 th {padding:12px 13px;letter-spacing:.03em}
 td {padding:13px}
@@ -290,7 +290,9 @@ td {padding:13px}
   .mnav {background:var(--bg2);border-color:var(--line);box-shadow:0 -10px 40px rgba(0,0,0,.08);gap:2px;min-height:var(--mnav-h)}
   .mnav a,.mnav .mnav-more {font-size:11px;letter-spacing:-.015em;padding:6px 2px;min-width:0;flex:1}
   .mnav a svg,.mnav .mnav-more svg {width:20px;height:20px}
-  .mnav a.on,.mnav .mnav-more.on {color:var(--a1)}
+  .mnav a.on,.mnav .mnav-more.on {color:var(--ink);font-weight:700}
+  .mnav a.on::before,.mnav .mnav-more.on::before {content:"";position:absolute;top:0;left:50%;transform:translateX(-50%);width:28px;height:3px;border-radius:3px;background:var(--a1)}
+  .mnav a.on svg,.mnav .mnav-more.on svg {color:var(--a1)}
   .mnav .count {background:var(--grad);color:#153023}
   .mnav-panel {background:var(--bg2);border-color:var(--line);box-shadow:var(--shadow)}
   .mnav-links a {color:var(--muted);font-size:13.5px;font-weight:580;border-radius:12px}
@@ -322,6 +324,8 @@ td {padding:13px}
   .composer .bar > .small {display:none}
   .composer .bar .btn.primary {margin-left:auto}
   .card {padding:17px}
+  .seg {gap:4px}
+  .seg button {padding:6px 10px}
   .grid2 {grid-template-columns:minmax(0,1fr)}
   .tw-head .spacer {display:none}
   .tw-actions {gap:7px}
@@ -351,7 +355,7 @@ td {padding:13px}
 .ic-row .btn svg {width:14px;height:14px}
 @media (max-width:1180px) {.items-grid {grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media (max-width:640px) {.items-grid {grid-template-columns:minmax(0,1fr)}}
-/* Badge « New » : contenu récupéré depuis la dernière visite de la veille */
+/* Badge « Nouveau » : contenu récupéré depuis la dernière visite de la veille */
 .pill.new {background:var(--grad);color:#0b1015;border-color:transparent;font-weight:750;letter-spacing:.02em}
 .ic-head .pill.new {margin-left:auto;flex:none}
 h1 .pill.new {font-size:12px;vertical-align:middle;margin-left:6px;letter-spacing:0}
