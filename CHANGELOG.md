@@ -120,11 +120,27 @@ dernière version.
   qui promettait une réponse que rien ne vérifie.
 - **Installation, connexion et assistant** : un titre de page, un titre principal et une zone principale. L'assistant écrit
   sa progression (« Étape 2 sur 7 : IA ») au lieu de la montrer seulement en couleur.
+- **« Actualiser l'écran »** : un bouton en haut du menu (et dans le menu « Plus » du téléphone) relit les données tout de
+  suite et dit « Écran à jour » quand c'est fait. Le résultat d'une aide LinkedIn et un texte non enregistré restent.
+- **Calendrier** : « Lire la suite » ouvre un post trop long pour sa carte. Le bouton n'existe que si le texte est coupé,
+  et une carte ouverte le reste après une mise à jour. Le jour même et les posts publiés sont écrits en toutes lettres,
+  et le nom d'un post publié donne sa date de publication.
+- **Accueil** : dans « Derniers brouillons », seul le lien « Ouvrir dans la file » mène à la file, plus la carte entière.
+- **Liens et retouches** : un lien au milieu d'un texte est souligné. Dans l'Historique de Performances, il ne l'est
+  qu'au survol et au focus. Les mots ajoutés et retirés d'une retouche se distinguent sans la couleur.
+- **Écrans étroits** : les barres de filtres passent à la ligne au lieu de déborder à 320 px. Sur téléphone, l'onglet en
+  cours se voit aussi sans la couleur.
+- **Noms et repères** : le nom d'un bouton ou d'un champ reprend le texte affiché, les libellés des types de posts sont
+  visibles, et chaque zone de menu a un nom à elle. « Votre nom » peut être rempli par le navigateur.
+- **Refus dans la Veille et à la connexion** : un compte, un lien ou un mot de passe refusé est signalé une seule fois, sous
+  son champ. Le curseur ne quitte pas le champ où vous tapez, et une panne ne marque plus rien comme faux.
 
 ### Fiabilité
 - **Écrans plus rapides avec beaucoup de posts** : les formats de date et de nombre sont réutilisés, sans changer un seul
   texte affiché.
 - **« Rafraîchir » les mesures** dit aussi combien de posts sont introuvables sur X.
+- **« Actualiser » les réponses reçues** : si la boîte a été désactivée depuis un autre appareil, l'écran dit « Rien à
+  relever » au lieu d'une erreur technique.
 - **Post supprimé sur X** : il garde sa dernière mesure et sa date, au lieu de passer à 0 avec l'API officielle. S'il n'a
   jamais été mesuré, il reste « pas encore relevé ». « Rafraîchir » ne se met plus en échec pour lui, aussi avec AgentX :
   `POST /api/metrics` et `xgrowth metrics` le comptent dans `notFound`, et une vraie panne reste une erreur. Le relevé

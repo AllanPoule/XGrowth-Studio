@@ -47,7 +47,7 @@ function open(route, local = {}) {
       if (url === "/api/watch/seen") return reply({});
       const media = url.endsWith("/media-file"), body = media ? opt.body : JSON.parse(opt.body), id = opt.headers["X-XGrowth-Request"];
       sent.push({ url, body, id });
-      if (hooks[url]?.before) { await hooks[url].before(); return reply("refusé", 400) }
+      if (hooks[url]?.before) { const { before, say } = hooks[url]; await before(); return reply(say || "refusé", 400) }
       let data;
       if (ONCE.includes(url) && kept.has(id)) data = kept.get(id);
       else { data = structuredClone(work(url, body)); if (id) kept.set(id, data) }
@@ -431,4 +431,104 @@ test("Veille, formulaire remis pendant l'envoi puis refusé : la barre « Type d
   app.set("#wk", "search");
   assert.equal(app.get("#wk"), "search");
   assert.match(app.$("#wv").placeholder, /^Requête X/);
+});
+
+// ---- Veille : un refus qui vise le champ s'écrit dessous, sans voler le focus ; le reste garde la notification
+for (const c of [
+  { name: "cible", act: '[data-act="watch-add"]', sel: "#wv", other: "#iref", url: "/api/watch", value: "nom trop long", why: `nom d'utilisateur X "nom trop long" invalide (1 à 15 lettres, chiffres ou _)`, empty: "Indiquez un compte ou une recherche à suivre" },
+  { name: "post précis", act: '[data-act="item-add"]', sel: "#iref", other: "#wv", url: "/api/items", value: "pas un lien", why: 'identifiant de post invalide : "pas un lien"', empty: "Collez d'abord le lien du post" },
+]) {
+  const err = "err-" + c.sel.slice(1);
+  const marked = app => app.$(c.sel).getAttribute("aria-invalid") === "true";
+  // envoie la saisie et laisse la réponse en attente
+  const sending = async (say = c.why) => {
+    const app = open("watch"), gate = deferred();
+    app.fill({ [c.sel]: c.value });
+    app.$(c.act).focus();
+    app.hooks[c.url] = { before: () => gate.promise, say };
+    const done = app.click(c.act);
+    await settle();
+    return { app, answer: async () => { gate.resolve(); await done; await settle() } };
+  };
+
+  test(`Veille, ${c.name} : champ vide, rien ne part et le message est sous le champ`, async () => {
+    const app = open("watch");
+    app.fill({ [c.sel]: "  " });
+    await app.click(c.act);
+    assert.equal(app.d.getElementById(err).textContent, c.empty);
+    assert.ok(marked(app));
+    assert.ok(app.d.activeElement === app.$(c.sel));
+    assert.equal(app.sent.length, 0);
+    app.set(c.sel, "x");
+    assert.ok(!marked(app) && !app.d.getElementById(err), "la frappe l'efface");
+  });
+
+  for (const redrawn of [false, true]) test(`Veille, ${c.name} refusé${redrawn ? " après un rendu" : ""} : un seul message, sous le champ, qui prend le focus`, async () => {
+    const { app, answer } = await sending();
+    if (redrawn) app.render();
+    await answer();
+    assert.equal(app.d.getElementById(err)?.textContent, c.why);
+    assert.equal(app.$(c.sel).getAttribute("aria-describedby"), err);
+    assert.ok(marked(app));
+    assert.deepEqual(app.errors(), [], "pas de seconde annonce");
+    assert.ok(app.d.activeElement === app.$(c.sel));
+    assert.equal(app.get(c.sel), c.value, "la saisie reste");
+  });
+
+  test(`Veille, ${c.name} refusé pendant une frappe ailleurs : le curseur ne bouge pas`, async () => {
+    const { app, answer } = await sending();
+    app.$(c.other).focus();
+    await answer();
+    assert.ok(app.d.activeElement === app.$(c.other), "le curseur reste où l'on tape");
+    assert.ok(marked(app), "l'erreur est quand même affichée");
+  });
+
+  test(`Veille, ${c.name} : un refus qui ne vise pas la valeur ne marque pas le champ`, async () => {
+    const { app, answer } = await sending('compte "alice" inconnu');
+    await answer();
+    assert.deepEqual(app.errors(), ['compte "alice" inconnu']);
+    assert.ok(!marked(app));
+  });
+
+  test(`Veille, ${c.name} : réponse perdue ou rechargement en échec, la saisie suivante n'est pas marquée`, async () => {
+    for (const lost of [true, false]) {
+      const app = open("watch"), gate = deferred();
+      app.fill({ [c.sel]: c.value });
+      app.hooks[lost ? c.url : "state"] = () => gate.promise.then(() => true);
+      if (lost) app.hooks.lost = () => { throw new TypeError("Failed to fetch") };
+      const done = app.click(c.act);
+      await settle();
+      app.render();
+      app.set(c.sel, "la suivante");
+      gate.resolve(); await done; await settle();
+      assert.equal(app.errors().length, 1);
+      assert.ok(!marked(app) && !app.d.getElementById(err), "le champ n'y est pour rien");
+    }
+  });
+}
+
+test("Veille : changer de type de cible efface le refus du nom de compte", async () => {
+  const app = open("watch");
+  app.hooks["/api/watch"] = { before: () => {}, say: `nom d'utilisateur X "agents IA" invalide` };
+  app.fill({ "#wv": "agents IA" });
+  await app.click('[data-act="watch-add"]');
+  assert.ok(app.d.getElementById("err-wv"));
+  app.set("#wk", "search");
+  assert.ok(!app.d.getElementById("err-wv"));
+  assert.equal(app.get("#wv"), "agents IA");
+});
+
+// L'écran reconnaît ces refus à leur début : s'ils changent côté serveur, le message redevient une simple notification.
+test("les refus reconnus par l'écran sont bien ceux du serveur", () => {
+  const read = f => require("node:fs").readFileSync(require("node:path").join(__dirname, "..", f), "utf8");
+  const { BAD_WATCH, BAD_POST, BAD_PASSWORD } = loadStudio({ names: ["BAD_WATCH", "BAD_POST", "BAD_PASSWORD"] });
+  for (const [file, re, said] of [
+    ["studio.go", BAD_WATCH, ["valeur de veille vide", "valeur de veille invalide", "nom d'utilisateur X %q invalide"]],
+    ["studio.go", BAD_POST, ["identifiant de post invalide : %q"]],
+    ["xbackend.go", BAD_POST, ["post introuvable sur X : supprimé"]],
+    ["auth.go", BAD_PASSWORD, ["mot de passe incorrect"]],
+  ]) for (const text of said) {
+    assert.ok(read(file).includes('"' + text), `${file} : ${text}`);
+    assert.match(text, re);
+  }
 });
