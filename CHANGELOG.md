@@ -16,6 +16,9 @@ dernière version.
   conservé devant un champ vide.
 
 ### Mise à jour automatique
+- **Brouillon neuf retouché sans être enregistré** : « À valider » ne se vide plus à la mise à jour suivante, et la page
+  s'ouvre de nouveau après un rechargement, avec le texte tapé. Avant, elle affichait « Studio injoignable ».
+- **« Publier ce qui est dû »** : quand rien n'est dû, l'écran dit « Rien n'était dû » au lieu d'une erreur technique.
 - **Un brouillon non enregistré ne fige plus l'écran** : les compteurs et les autres posts continuent de se mettre à
   jour, le texte saisi reste affiché et garde sa version d'origine. Rien n'est redessiné pendant la saisie ni pendant
   une action, et une réponse partie avant une action (envoi d'image compris) est ignorée. Quand la mise à jour est

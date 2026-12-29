@@ -230,7 +230,8 @@ function keptEdit(p) {
 // montre cette version, sans toucher au champ.
 const readyName = id => aiReady.get(id)?.restored ? "la version restaurée" : "la version de l'IA";
 const keptMsg = id => `Votre frappe est gardée à l'écran, ${readyName(id)} est prête.`;
-const aiHidden = p => isDraft(p) && aiReady.get(p.id)?.version === p.version && edits[p.id] !== undefined && edits[p.id] !== p.text;
+// has() d'abord : un brouillon neuf n'a pas de champ version (0 n'est pas envoyé), et undefined === undefined passerait
+const aiHidden = p => isDraft(p) && aiReady.has(p.id) && aiReady.get(p.id).version === p.version && edits[p.id] !== undefined && edits[p.id] !== p.text;
 function aiKept(p) {
   if (!aiHidden(p)) return "";
   const id = esc(p.id), open = !!aiReady.get(p.id).open;
@@ -2144,7 +2145,7 @@ const actions = {
   },
   async "mark-published"(b) { const url = (prompt("Lien du post LinkedIn (facultatif) :") || "").trim(); await run(b, () => api(`/api/posts/${b.dataset.id}/mark-published`, { url }), "Marqué comme publié") },
   async unschedule(b) { await run(b, () => api(`/api/posts/${b.dataset.id}/unschedule`, {}), "Renvoyé en brouillon") },
-  async "publish-due"(b) { await run(b, () => api("/api/publish-due", {}), r => r.length ? `${r.length} post(s) traité(s)` : "Rien n'était dû") },
+  async "publish-due"(b) { await run(b, () => api("/api/publish-due", {}), r => r?.length ? `${r.length} post(s) traité(s)` : "Rien n'était dû") },
   // afficher ou réduire le texte complet d'une carte du calendrier sans perdre le focus
   "ev-toggle"(b) {
     const ev = b.closest(".ev");
