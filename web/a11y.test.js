@@ -344,3 +344,24 @@ test("Performances à 375 px : aucun texte .sr-only ne sort du bloc défilant de
     assert.ok(box, "bloc conteneur attendu dans la page");
   }
 });
+
+test("Veille : les contrôles segmentés .seg passent à la ligne et restent bornés à 100 % (WCAG 1.4.10)", () => {
+  const app = loadStudio({ hash: "#/watch", names: ["vWatch"], api: () => ({}) });
+  app.setState({ accounts: [{ name: "acc", handle: "alice", watch: [] }], posts: [], items: [], learnings: [], rules: [], log: [], calendar: [], settings: {} });
+  const root = app.document.querySelector("#root");
+  root.innerHTML = '<div id="view"></div>';
+  app.vWatch(root.querySelector("#view"));
+  const segs = root.querySelectorAll(".seg");
+  assert.ok(segs.length >= 2, "la vue Veille rend le sélecteur de type et la barre de filtres");
+  const filterSeg = segs.find(el => el.getAttribute("aria-label") === "Filtrer la veille");
+  assert.ok(filterSeg, "barre de filtres de la veille présente");
+  assert.equal(filterSeg.querySelectorAll("button").length, 5, "les 5 boutons de filtre sont présents");
+  for (const seg of segs) {
+    assert.equal(computed(seg, "flex-wrap"), "wrap");
+    assert.equal(computed(seg, "max-width"), "100%");
+    for (const btn of seg.querySelectorAll("button")) {
+      assert.equal(computed(btn, "max-width"), "100%");
+    }
+  }
+});
+

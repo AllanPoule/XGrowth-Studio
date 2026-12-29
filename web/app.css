@@ -119,8 +119,8 @@ label.chip input[type=checkbox]{width:auto;margin:0;padding:0;accent-color:var(-
 .toggle .sw:after{content:"";position:absolute;top:4px;left:3px;width:16px;height:16px;border-radius:50%;background:#ffffff;transition:transform .2s,background .2s}
 .toggle input:checked+.sw{background:var(--a1)}
 .toggle input:checked+.sw:after{transform:translateX(16px);background:var(--toggle-thumb-on)}
-.seg{display:inline-flex;padding:3px;border-radius:999px;background:var(--bg2);border:1px solid var(--line)}
-.seg button{border:0;background:none;padding:6px 14px;border-radius:999px;color:var(--muted);font-weight:600;cursor:pointer}
+.seg{display:inline-flex;flex-wrap:wrap;max-width:100%;gap:2px;padding:3px;border-radius:var(--r2);background:var(--bg2);border:1px solid var(--line)}
+.seg button{border:0;background:none;padding:6px 14px;border-radius:999px;color:var(--muted);font-weight:600;cursor:pointer;max-width:100%}
 .seg button.on{background:var(--panel2);color:var(--ink);box-shadow:0 1px 0 var(--line2)}
 
 /* ---------- KPIs */

@@ -322,6 +322,8 @@ td {padding:13px}
   .composer .bar > .small {display:none}
   .composer .bar .btn.primary {margin-left:auto}
   .card {padding:17px}
+  .seg {gap:4px}
+  .seg button {padding:6px 10px}
   .grid2 {grid-template-columns:minmax(0,1fr)}
   .tw-head .spacer {display:none}
   .tw-actions {gap:7px}
