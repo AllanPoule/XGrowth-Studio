@@ -329,11 +329,12 @@ details.tune[open]>summary:after{transform:rotate(-135deg)}
 details.tune[open]>summary{margin-bottom:6px}
 .ptypes{display:grid;gap:10px;margin-top:8px}
 .ptype{border:1px solid var(--line);border-radius:var(--r2);padding:10px;background:var(--panel2)}
-.ptype-head{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr) 88px auto;gap:8px;align-items:center;margin-bottom:8px}
+.ptype-head{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr) 88px auto;gap:8px;align-items:end;margin-bottom:8px}
+.ptype-field{display:flex;flex-direction:column;gap:4px;min-width:0}
 .ptype textarea{min-height:56px}
 .ptype .share{display:flex;align-items:center;gap:4px;color:var(--muted);font-size:12.5px}
 .ptype .share input{padding:10px 8px;text-align:right}
-@media (max-width:640px){.ptype-head{grid-template-columns:1fr 88px auto}.ptype-head [data-f=goal]{grid-column:1/-1;order:3}}
+@media (max-width:640px){.ptype-head{grid-template-columns:1fr 88px auto}.ptype-head .ptype-goal{grid-column:1/-1;order:3}}
 
 /* ---------- retours, idées, repères */
 .fb-list{display:grid;gap:10px;margin-top:10px}
