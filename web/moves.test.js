@@ -222,3 +222,54 @@ test("le créneau est oublié une fois le brouillon planifié, gardé si le serv
   app.server().posts[0].status = "draft"; app.setState(structuredClone(app.server()), []); app.render();
   assert.equal(app.$("#at-box-p1").classList.contains("hidden"), true);
 });
+
+// ---- déplier un post dans le calendrier au clavier
+test("Calendrier : chaque carte (publiée ou planifiée) a un bouton natif pour déplier et réduire le texte au clavier", async () => {
+  const pub = { id: "p1", account: "a", text: "Post publié très long " + "mot ".repeat(40), status: "published", version: 1, createdAt: at(0), publishedAt: at(9) };
+  const sched = post("s1", "a", 11, { text: "Post planifié long " + "suite ".repeat(40) });
+  const app = open("calendar", [pub, sched], { ctx: "a" });
+
+  assert.equal(app.$$(".ev[tabindex]").length, 0, "les cartes elles-mêmes restent non focalisables");
+  assert.equal(app.$$(".ev[title]").length, 0, "plus d'attribut title réservé au survol sur .ev");
+
+  for (const id of ["p1", "s1"]) {
+    const btn = app.$(`button[type="button"][data-act="ev-toggle"][data-id="${id}"]`);
+    assert.ok(btn, `bouton ev-toggle présent pour ${id}`);
+    assert.equal(btn.getAttribute("aria-expanded"), "false");
+    assert.equal(btn.textContent, "Lire la suite");
+    const ctrl = btn.getAttribute("aria-controls");
+    assert.equal(ctrl, "ev-text-" + id);
+    const txt = app.d.getElementById(ctrl);
+    assert.ok(txt && txt.classList.contains("x"), "aria-controls pointe vers le bloc .x");
+
+    const ev = btn.closest(".ev");
+    assert.equal(ev.classList.contains("expanded"), false);
+
+    // Entrée déplie la carte et garde le focus sur le bouton sans appel réseau
+    await press(app, btn);
+    assert.equal(ev.classList.contains("expanded"), true);
+    assert.equal(btn.getAttribute("aria-expanded"), "true");
+    assert.equal(btn.textContent, "Réduire");
+    assert.match(btn.getAttribute("aria-label"), /^Réduire : /);
+    assert.ok(app.d.activeElement === btn, "le focus reste sur le bouton après ouverture");
+
+    // Entrée à nouveau referme la carte et garde le focus
+    await press(app, btn);
+    assert.equal(ev.classList.contains("expanded"), false);
+    assert.equal(btn.getAttribute("aria-expanded"), "false");
+    assert.equal(btn.textContent, "Lire la suite");
+    assert.match(btn.getAttribute("aria-label"), /^Lire la suite : /);
+    assert.ok(app.d.activeElement === btn, "le focus reste sur le bouton après fermeture");
+  }
+  assert.equal(app.writes().length, 0, "aucune requête réseau au dépliage");
+});
+
+test("Calendrier : le nom accessible d'un post publié utilise publishedAt", () => {
+  const pub = { id: "pub1", account: "a", text: "Annonce publiée hier", status: "published", version: 1, createdAt: at(0), publishedAt: at(9) };
+  const app = open("calendar", [pub], { ctx: "a" });
+  const btn = app.$('[data-act="ev-toggle"][data-id="pub1"]');
+  const label = btn.getAttribute("aria-label");
+  assert.match(label, /^Lire la suite : le post de @alpha, 5 janv\. 2026.* : « Annonce publiée hier »$/);
+  assert.doesNotMatch(label, /Invalid Date|NaN/);
+});
+

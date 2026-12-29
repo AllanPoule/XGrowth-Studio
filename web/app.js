@@ -1210,7 +1210,7 @@ function excerpt(text) {
   return t.length > 50 ? t.slice(0, 50).join("").trimEnd() + "…" : t.join("");
 }
 // Le post tel qu'un bouton le nomme : compte, date, début du texte.
-const postName = p => `le post de ${isLI(p.account) ? "" : "@"}${handleOf(p.account)}, ${fmtDate(p.scheduledAt)} : « ${excerpt(p.text)} »`;
+const postName = p => `le post de ${isLI(p.account) ? "" : "@"}${handleOf(p.account)}, ${fmtDate(p.scheduledAt || p.publishedAt)} : « ${excerpt(p.text)} »`;
 // Monter et Descendre, partout où la file s'affiche (list : les posts affichés, dans l'ordre). Le serveur redistribue
 // les heures compte par compte : le post change de place avec son voisin du même compte, jamais avec celui d'un autre.
 function moveButtons(list, p) {
@@ -1414,7 +1414,7 @@ function vCalendar(v) {
   const evs = S.posts.filter(p => mine(p) && ["scheduled", "validated", "publishing", "manual", "published"].includes(p.status))
     .map(p => { const t = p.status === "published" ? p.publishedAt : p.scheduledAt; return { p, t: new Date(t), day: TZ.dayKeyIn(t, zone) } });
   const planned = S.posts.filter(p => mine(p) && (p.status === "scheduled" || p.status === "validated" || p.status === "manual")).sort((a, b) => new Date(a.scheduledAt) - new Date(b.scheduledAt));
-  const ev = e => `<div class="ev ${e.p.status === "published" ? "pub" : ""}" title="${esc(e.p.text)}"${canMove(e.p) ? ` draggable="true" data-drag="planned" data-id="${esc(e.p.id)}"` : ""}><div class="t">${TZ.timeIn(e.t, zone)} · ${isLI(e.p.account) ? "" : "@"}${esc(handleOf(e.p.account))} ${linePill(e.p)}</div><div class="x">${esc(e.p.text)}</div>
+  const ev = e => `<div class="ev ${e.p.status === "published" ? "pub" : ""}"${canMove(e.p) ? ` draggable="true" data-drag="planned" data-id="${esc(e.p.id)}"` : ""}><div class="t">${TZ.timeIn(e.t, zone)} · ${isLI(e.p.account) ? "" : "@"}${esc(handleOf(e.p.account))} ${linePill(e.p)}</div><div class="x" id="ev-text-${esc(e.p.id)}">${esc(e.p.text)}</div><button type="button" class="btn sm ghost ev-toggle" data-act="ev-toggle" data-id="${esc(e.p.id)}" aria-expanded="false" aria-controls="ev-text-${esc(e.p.id)}" aria-label="${esc("Lire la suite : " + postName(e.p))}">Lire la suite</button>
     ${canMove(e.p) ? `<div class="evmv"><button class="btn sm ghost" data-act="ev-move" data-id="${esc(e.p.id)}" data-day="${e.day}" data-d="-1" aria-label="${esc("Jour précédent : déplacer " + postName(e.p))}" title="Jour précédent">${I.arrowL}</button><button class="btn sm ghost" data-act="ev-move" data-id="${esc(e.p.id)}" data-day="${e.day}" data-d="1" aria-label="${esc("Jour suivant : déplacer " + postName(e.p))}" title="Jour suivant">${I.arrowR}</button></div>` : ""}</div>`;
   const q = p => canMove(p)
     ? `<div draggable="true" data-drag="planned" data-id="${esc(p.id)}" class="qrow">${tweetCard(p, "planned")}${moveButtons(planned, p)}</div>`
@@ -2145,6 +2145,18 @@ const actions = {
   async "mark-published"(b) { const url = (prompt("Lien du post LinkedIn (facultatif) :") || "").trim(); await run(b, () => api(`/api/posts/${b.dataset.id}/mark-published`, { url }), "Marqué comme publié") },
   async unschedule(b) { await run(b, () => api(`/api/posts/${b.dataset.id}/unschedule`, {}), "Renvoyé en brouillon") },
   async "publish-due"(b) { await run(b, () => api("/api/publish-due", {}), r => r.length ? `${r.length} post(s) traité(s)` : "Rien n'était dû") },
+  // afficher ou réduire le texte complet d'une carte du calendrier sans perdre le focus
+  "ev-toggle"(b) {
+    const ev = b.closest(".ev");
+    if (!ev) return;
+    const open = ev.classList.toggle("expanded");
+    const label = open ? "Réduire" : "Lire la suite";
+    b.setAttribute("aria-expanded", String(open));
+    b.textContent = label;
+    const cur = b.getAttribute("aria-label") || "";
+    const sep = cur.indexOf(" : ");
+    if (sep !== -1) b.setAttribute("aria-label", label + cur.slice(sep));
+  },
   // changer de jour : le serveur choisit l'heure selon la programmation du compte
   async "ev-move"(b) {
     const { id, day, d } = b.dataset;
