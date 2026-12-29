@@ -344,3 +344,93 @@ test("Performances à 375 px : aucun texte .sr-only ne sort du bloc défilant de
     assert.ok(box, "bloc conteneur attendu dans la page");
   }
 });
+
+test("brand.css n'injecte pas le libellé anglais non marqué WORKSPACE via .nav:before (WCAG 3.1.2)", () => {
+  const brand = fs.readFileSync(path.join(__dirname, "brand.css"), "utf8");
+  assert.doesNotMatch(brand, /content\s*:\s*["']WORKSPACE["']/i);
+  assert.match(brand, /\.nav:before\s*\{[^}]*content\s*:\s*["']ESPACE["']/);
+});
+
+test("itemCard() affiche le badge français « Nouveau » sans texte anglais non marqué (WCAG 3.1.2)", () => {
+  const app = loadStudio({ hash: "#/watch", names: ["render"] });
+  app.setState({
+    accounts: [{ name: "acc", handle: "alice" }],
+    posts: [],
+    items: [{
+      id: "i-new",
+      account: "acc",
+      source: "watch:user:bob",
+      author: "bob",
+      text: "Nouveau sujet",
+      likes: 10,
+      views: 200,
+      fetchedAt: "2026-06-02T10:00:00Z",
+      status: "pending",
+    }],
+    settings: { watchSeenAt: "2026-06-01T10:00:00Z" },
+  });
+  app.render();
+  const badges = app.document.querySelectorAll(".icard .pill.new");
+  assert.equal(badges.length, 1);
+  assert.equal(badges[0].textContent, "Nouveau");
+  assert.doesNotMatch(badges[0].textContent, /^New$/);
+});
+
+test("vHome() n'imbrique aucun <a> dans les cartes de brouillons et conserve le glisser-déposer (WCAG 4.1.2)", () => {
+  const app = loadStudio({ hash: "#/home", names: ["render"] });
+  app.setState({
+    accounts: [
+      { name: "acc-x", handle: "alice", displayName: "Alice" },
+      { name: "acc-li", handle: "alice-li", displayName: "Alice LI", platform: "linkedin" },
+    ],
+    posts: [
+      {
+        id: "d-url",
+        account: "acc-x",
+        status: "draft",
+        text: "Brouillon avec lien externe X",
+        createdAt: "2026-06-01T10:00:00Z",
+        tweetId: "1234567890",
+      },
+      {
+        id: "d-li",
+        account: "acc-li",
+        status: "draft",
+        text: "Brouillon avec lien LinkedIn",
+        createdAt: "2026-06-01T11:00:00Z",
+        postUrn: "https://www.linkedin.com/feed/update/urn:li:activity:999/",
+      },
+      {
+        id: "d-plain",
+        account: "acc-x",
+        status: "draft",
+        text: "Brouillon sans lien externe",
+        createdAt: "2026-06-01T12:00:00Z",
+      },
+    ],
+    items: [],
+    learnings: [],
+    rules: [],
+    log: [],
+    calendar: [],
+    settings: {},
+  });
+  app.render();
+  const doc = app.document;
+  assert.equal(doc.querySelectorAll("a a").length, 0, "aucun lien <a> ne doit être imbriqué dans un autre <a>");
+  assert.equal(doc.querySelectorAll("a.a-block").length, 0, "l'ancien conteneur a.a-block ne doit plus exister");
+
+  const wrappers = doc.querySelectorAll('div.draft-drag[draggable="true"][data-drag="draft"]');
+  assert.equal(wrappers.length, 3, "chaque brouillon reste glissable dans un div.draft-drag");
+  assert.deepEqual(wrappers.map(w => w.getAttribute("data-id")).sort(), ["d-li", "d-plain", "d-url"]);
+
+  for (const w of wrappers) {
+    const queueLinks = w.querySelectorAll('.tw-actions a[href="#/queue"]');
+    assert.equal(queueLinks.length, 1, "chaque carte expose un lien dédié vers #/queue");
+    assert.equal(queueLinks[0].textContent.trim(), "Ouvrir dans la file");
+  }
+
+  const extLinks = doc.querySelectorAll('div.draft-drag .tw-meta a[target="_blank"]');
+  assert.equal(extLinks.length, 2, "les liens externes Voir sur X et Voir sur LinkedIn restent présents comme frères");
+});
+

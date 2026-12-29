@@ -402,12 +402,12 @@ svg.ico-14-va2{width:14px;height:14px;vertical-align:-2px}
 #view:focus,h1:focus{outline:none}
 .sr-only{position:absolute;width:1px;height:1px;margin:-1px;padding:0;border:0;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;opacity:0}
 .media-drop:focus-within{outline:2px solid var(--a1);outline-offset:2px}
-/* lot 4 : vControl + vHome. brand.css (chargé après) pose border-color:var(--line) sur .card (0,1,0) : .card.bd-bad (0,2,0) l'emporte. a.a-block:hover (0,2,1) garde color/text-decoration comme le style en ligne (a:hover vaut 0,1,1). */
+/* lot 4 : vControl + vHome. brand.css (chargé après) pose border-color:var(--line) sur .card (0,1,0) : .card.bd-bad (0,2,0) l'emporte. */
 .my-8{margin:8px 0}
 .mt-4{margin-top:4px}
 .mt-8-b0{margin:8px 0 0}
 .card.bd-bad{border-color:var(--bad)}
-a.a-block,a.a-block:hover{display:block;color:inherit;text-decoration:none}
+.draft-drag+.draft-drag{margin-top:12px}
 /* lot 6 : vWatch + vPublished. brand.css (chargé après) pose .card{padding:22px} (0,1,0) : .card.tbl-wrap (0,2,0) l'emporte, y compris sous @media. */
 .minw-180{min-width:180px}
 /* bouton qui a l'allure d'un lien : il agit dans la page, il ne mène nulle part */
