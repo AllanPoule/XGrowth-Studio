@@ -263,7 +263,7 @@ type Settings struct {
 	TriageMinScore float64  `json:"triageMinScore"`
 	MaxItemsPerRun int      `json:"maxItemsPerRun"`
 	Onboarded      bool     `json:"onboarded"`
-	// Dernière visite de la veille : les contenus récupérés après sont « New ».
+	// Dernière visite de la veille : les contenus récupérés après sont « Nouveau ».
 	// Stockée côté serveur pour rester juste d'un navigateur à l'autre.
 	WatchSeenAt *time.Time `json:"watchSeenAt,omitempty"`
 

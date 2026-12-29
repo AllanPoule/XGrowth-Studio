@@ -45,6 +45,9 @@ for (const [t, b] of Object.entries(themes)) {
   for (const base of ["panel", "panel2"]) {
     cases.push(["texte", 4.5, "--a2", "--" + base, solid("a2"), solid(base)]);
     cases.push(["texte", 4.5, "--muted", "--okbg sur --" + base, solid("muted"), over(v("okbg"), solid(base))]);
+    const twWhyBg = over(v("okbg"), solid(base));
+    cases.push(["texte", 4.5, "--ink (.tw-why ins)", "--okbg sur --okbg sur --" + base, solid("ink"), over(v("okbg"), twWhyBg)]);
+    cases.push(["texte", 4.5, "--ink (.tw-why del)", "--badbg sur --okbg sur --" + base, solid("ink"), over(v("badbg"), twWhyBg)]);
   }
   for (const base of ["bg", "bg2", "panel", "panel2"]) {
     cases.push(["texte", 4.5, "--faint", "--" + base, solid("faint"), solid(base)]);
