@@ -344,3 +344,91 @@ test("Performances à 375 px : aucun texte .sr-only ne sort du bloc défilant de
     assert.ok(box, "bloc conteneur attendu dans la page");
   }
 });
+
+function renderShell({ ai = { provider: "claude-code" }, providers = [{ id: "claude-code", name: "Claude Code", kind: "cli", available: true }] } = {}) {
+  const app = loadStudio({ hash: "#/home", names: ["render"] });
+  app.setState({
+    accounts: [{ name: "acc", handle: "alice" }],
+    posts: [], items: [], learnings: [], rules: [], log: [], calendar: [],
+    settings: { onboarded: true },
+    ai,
+  }, providers);
+  app.render();
+  return app;
+}
+
+test("menu mobile : le bouton Déconnexion expose son texte visible sans aria-label discordant, le bureau garde son aria-label", () => {
+  const { document: d } = renderShell();
+  const mobileLogout = d.querySelector('#mnav-menu .danger[data-act="logout"]');
+  assert.ok(mobileLogout, "bouton Déconnexion attendu dans #mnav-menu");
+  assert.equal(mobileLogout.getAttribute("aria-label"), null);
+  assert.equal(mobileLogout.textContent.trim(), "Déconnexion");
+
+  const desktopLogout = d.querySelector('.sidefoot [data-act="logout"]');
+  assert.ok(desktopLogout, "bouton Déconnexion icône seule attendu dans .sidefoot");
+  assert.equal(desktopLogout.getAttribute("aria-label"), "Se déconnecter");
+  assert.equal(desktopLogout.textContent.trim(), "");
+});
+
+test("menu mobile : #mnav-menu est un unique repère <nav> sans repère imbriqué", () => {
+  const { document: d } = renderShell();
+  const panel = d.querySelector("#mnav-menu");
+  assert.ok(panel, "#mnav-menu attendu");
+  assert.equal(panel.tagName, "NAV");
+  assert.equal(panel.getAttribute("aria-label"), "Autres sections");
+  assert.equal(panel.getAttribute("role"), null);
+
+  const links = panel.querySelector(".mnav-links");
+  assert.ok(links, ".mnav-links attendu dans #mnav-menu");
+  assert.equal(links.tagName, "DIV");
+  assert.equal(links.getAttribute("aria-label"), null);
+  assert.equal(panel.querySelectorAll('nav, [role="region"]').length, 0);
+  assert.ok(panel.querySelector(".mnav-foot"), ".mnav-foot reste dans le repère #mnav-menu");
+});
+
+test("repères de structure : .skip dans <nav>, .mtop et .ob-top en <header>", () => {
+  const { document: d } = renderShell();
+  const skip = d.querySelector("a.skip[data-skip]");
+  assert.ok(skip, "lien d'évitement attendu");
+  assert.equal(skip.parentElement.tagName, "NAV");
+  assert.equal(skip.parentElement.getAttribute("aria-label"), "Accès rapide");
+  assert.equal(skip.closest(".app"), null, ".skip reste hors de la grille .app");
+  assert.equal(skip.closest(".side"), null, ".skip reste hors de .side");
+  assert.equal(skip.closest(".mtop"), null, ".skip reste hors de .mtop");
+  d.click(skip);
+  assert.equal(d.activeElement.id, "view");
+
+  const mtop = d.querySelector(".mtop");
+  assert.ok(mtop, ".mtop attendu");
+  assert.equal(mtop.tagName, "HEADER");
+  assert.equal(mtop.closest("main, aside, nav"), null, ".mtop expose un repère banner");
+
+  const wiz = loadStudio({ names: ["wizard"] });
+  wiz.setState({ accounts: [], posts: [], items: [], learnings: [], rules: [], log: [], calendar: [], settings: { onboarded: false } }, []);
+  wiz.wizard.start(0);
+  const obTop = wiz.document.querySelector(".ob-top");
+  assert.ok(obTop, ".ob-top attendu dans l'assistant");
+  assert.equal(obTop.tagName, "HEADER");
+  assert.equal(obTop.closest("main, aside, nav"), null, ".ob-top expose un repère banner");
+  assert.equal(obTop.nextElementSibling?.tagName, "MAIN");
+});
+
+test("en-tête mobile : le bouton IA a type=\"button\" et un aria-label commençant par le nom visible", () => {
+  const configured = renderShell({
+    ai: { provider: "claude-code" },
+    providers: [{ id: "claude-code", name: "Claude Code", kind: "cli", available: true }],
+  });
+  const btn = configured.document.querySelector('.mtop button[data-go="settings"]');
+  assert.ok(btn, "bouton IA mobile attendu");
+  assert.equal(btn.getAttribute("type"), "button");
+  assert.equal(btn.textContent, "Claude Code");
+  assert.equal(btn.getAttribute("aria-label"), "Claude Code : réglages IA (Installé)");
+  assert.ok(btn.getAttribute("aria-label").startsWith(btn.textContent));
+
+  const missing = renderShell({ ai: {}, providers: [] });
+  const btnMissing = missing.document.querySelector('.mtop button[data-go="settings"]');
+  assert.equal(btnMissing.getAttribute("type"), "button");
+  assert.equal(btnMissing.textContent, "");
+  assert.equal(btnMissing.getAttribute("aria-label"), "Réglages IA (État inconnu)");
+  assert.ok(btnMissing.getAttribute("aria-label").startsWith(btnMissing.textContent));
+});
