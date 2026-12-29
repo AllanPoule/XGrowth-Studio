@@ -705,6 +705,14 @@ test("« Actualiser l'écran » : en haut du menu de bureau et dans le menu mobi
   for (const b of [desk, mobile]) assert.equal(b.getAttribute("type"), "button");
 });
 
+test("menu mobile : « Actualiser l'écran » laisse « Code source » et « Déconnexion » à leur place, chacun à part", () => {
+  const foot = open().document.querySelector("#mnav-menu .mnav-foot");
+  assert.deepEqual(foot.children.map(e => e.tagName), ["BUTTON", "BUTTON", "A", "SPAN", "BUTTON"]);
+  const link = foot.querySelector("a.btn");
+  assert.equal(link.textContent, "Code source");
+  assert.match(link.getAttribute("href"), /^https:/);
+});
+
 for (const scope of [".side .brand", "#mnav-menu .mnav-foot"]) {
   test(`« Actualiser l'écran » (${scope}) : recharge, garde la frappe et le focus, puis dit que c'est fait`, async () => {
     const app = open();
