@@ -927,7 +927,7 @@ function render(fallbackSnap) {
   const navItem = ([k, l, ic], cls = "") => `<a href="#/${k}" class="${k === r ? "on" : ""} ${cls}"${k === r ? ' aria-current="page"' : ""}>${ic}<span>${l}</span>${c[k] ? `<span class="count">${c[k]}</span>` : ""}</a>`;
   $("#root").innerHTML = `<nav aria-label="Accès rapide"><a class="skip" href="#/${esc(r)}" data-skip>Aller au contenu</a></nav><div class="app">
     <aside class="side">
-      <div class="brand"><span class="mark">${I.logo}</span><span class="brandword">XGrowth<span class="brand-sub">STUDIO</span></span></div>
+      <div class="brand"><span class="mark">${I.logo}</span><span class="brandword">XGrowth<span class="brand-sub">STUDIO</span></span><button type="button" class="btn ghost sm" data-act="manual-refresh" title="Actualiser l'écran" aria-label="Actualiser l'écran">${I.refresh}</button></div>
       ${S.accounts.length > 1 ? `<div class="ctxbox"><label for="ctx-acc">Compte</label>${ctxSelect(true)}</div>` : ""}
       <nav class="nav" aria-label="Navigation principale">${shown.map(x => navItem(x)).join("")}</nav>
       <div class="grow"></div>
@@ -945,7 +945,7 @@ function render(fallbackSnap) {
     <div id="mnav-backdrop" class="mnav-backdrop" data-act="mnav-close"${mobileMenuOpen ? "" : " hidden"}></div>
     <nav id="mnav-menu" class="mnav-panel" aria-label="Autres sections"${mobileMenuOpen ? "" : " hidden"}>
       <div class="mnav-links">${mOverflow.map(([k, l, ic]) => `<a href="#/${k}" data-mnav-link class="${k === r ? "on" : ""}"${k === r ? ' aria-current="page"' : ""}>${ic}<span>${l}</span>${c[k] ? `<span class="count">${c[k]}</span>` : ""}</a>`).join("")}</div>
-      <div class="mnav-foot"><button type="button" class="btn ghost sm" data-act="theme" title="Thème : ${THEME_LABEL[themePref()]}" aria-label="Thème : ${THEME_LABEL[themePref()]}"><span class="mnav-theme-ico">${themeIcon()}</span><span class="mnav-theme-lbl">Thème : ${THEME_LABEL[themePref()]}</span></button><a class="btn ghost sm" href="${SOURCE_URL}" target="_blank" rel="noopener" title="Code source (AGPL-3.0)">Code source</a><span class="spacer"></span><button type="button" class="btn ghost sm danger" data-act="logout">${I.out}<span>Déconnexion</span></button></div>
+      <div class="mnav-foot"><button type="button" class="btn ghost sm" data-act="theme" title="Thème : ${THEME_LABEL[themePref()]}" aria-label="Thème : ${THEME_LABEL[themePref()]}"><span class="mnav-theme-ico">${themeIcon()}</span><span class="mnav-theme-lbl">Thème : ${THEME_LABEL[themePref()]}</span></button><button type="button" class="btn ghost sm" data-act="manual-refresh">${I.refresh}<span>Actualiser l'écran</span></button><aclass="btn ghost sm" href="${SOURCE_URL}" target="_blank" rel="noopener" title="Code source (AGPL-3.0)">Code source</a><span class="spacer"></span><button type="button" class="btn ghost sm danger" data-act="logout">${I.out}<span>Déconnexion</span></button></div>
     </nav>
   </div>`;
   const views = { home: vHome, queue: vQueue, compose: vCompose, calendar: vCalendar, watch: vWatch, published: vPublished, settings: vSettings, comments: vComments, inbox: vInbox, replies: vReplies, reddit: vReddit, control: vControl };
@@ -954,6 +954,7 @@ function render(fallbackSnap) {
   formDrawn($("#view"));
   formRestore(forms);
   createRestore(sending);
+  aidRestore();
   restoreFieldErrors();
   syncScrollers();
   scrollRestore(scrolls);
@@ -1948,10 +1949,24 @@ function readAccountForm(card, base) {
 // ------------------------------------------------------------------ actions (délégation)
 // Zone où s'écrit le résultat d'une aide LinkedIn. À chercher après la réponse : un rendu a pu la remplacer entre-temps.
 const liOut = id => $(`[data-li-out="${id}"]`);
+// Résultats d'aide affichés quand on clique sur « Actualiser l'écran » : le rendu qui suit les remet sous leur post.
+let aids = [];
+function aidRestore() {
+  for (const old of aids.splice(0)) {
+    const slot = liOut(old.dataset.liOut);
+    if (!slot) continue; // post parti de l'écran
+    slot.insertAdjacentElement("afterend", old);
+    slot.remove();
+  }
+}
 const actions = {
   async theme() {
     const next = THEMES[(THEMES.indexOf(themePref()) + 1) % THEMES.length];
     store.set("theme", next); applyTheme(); toast(`Thème : ${THEME_LABEL[next]}`);
+  },
+  // Recharge l'état sans attendre la relève. Le message ne vient qu'une fois l'écran redessiné ; un échec est dit par run.
+  async "manual-refresh"(b) {
+    if (await run(b, async () => true, null, { loaded: () => { aids = $$("[data-li-out]").filter(x => x.innerHTML) } })) toast("Écran à jour");
   },
   async logout() { mobileMenuOpen = false; await api("/api/auth/logout", {}); S = null; boot() },
   "mnav-toggle"() { setMobileMenu(!mobileMenuOpen) },

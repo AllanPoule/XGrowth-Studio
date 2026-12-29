@@ -672,3 +672,77 @@ test("réponse Reddit marquée publiée ailleurs : le texte du serveur, et la re
   assert.equal(app.$(".tw-text").textContent, "texte du serveur");
   assert.match(app.$(".kept-edit").textContent, /ma retouche/);
 });
+
+// ---- « Actualiser l'écran » (KIN-1829)
+const FRESH = "Écran à jour";
+const refreshIn = (app, scope) => app.$(`${scope} [data-act="manual-refresh"]`);
+
+test("« Actualiser l'écran » : en haut du menu de bureau et dans le menu mobile, sous un nom qui n'est pas celui du bouton de la Veille", () => {
+  const app = open();
+  const desk = refreshIn(app, ".side .brand"), mobile = refreshIn(app, "#mnav-menu .mnav-foot");
+  assert.ok(desk, "bouton de bureau dans l'en-tête du menu");
+  assert.equal(desk.getAttribute("aria-label"), "Actualiser l'écran");
+  assert.ok(mobile, "bouton du menu mobile");
+  assert.equal(mobile.textContent, "Actualiser l'écran");
+  for (const b of [desk, mobile]) assert.equal(b.getAttribute("type"), "button");
+});
+
+for (const scope of [".side .brand", "#mnav-menu .mnav-foot"]) {
+  test(`« Actualiser l'écran » (${scope}) : recharge, garde la frappe et le focus, puis dit que c'est fait`, async () => {
+    const app = open();
+    app.type(app.area("p1"), "ma retouche");
+    app.server.state = state([draft("p1", "texte un"), draft("p2", "changé ailleurs", 2), draft("p3", "nouveau")]);
+    let early;
+    app.server.onState = () => { early = toasts(app); return structuredClone(app.server.state); };
+    refreshIn(app, scope).focus();
+    await app.actions["manual-refresh"](refreshIn(app, scope));
+
+    assert.equal(app.stateCalls(), 1);
+    assert.deepEqual(early, [], "rien n'est annoncé avant la réponse");
+    assert.deepEqual(toasts(app), [FRESH]);
+    assert.equal(app.area("p1").value, "ma retouche");
+    assert.equal(app.area("p2").value, "changé ailleurs");
+    assert.ok(app.area("p3"), "le nouveau post est à l'écran");
+    assert.ok(app.document.activeElement === refreshIn(app, scope), "le focus reste sur le bouton");
+  });
+}
+
+test("« Actualiser l'écran » en panne : l'erreur est dite, jamais la réussite", async () => {
+  const app = open();
+  cut(app);
+  await assert.rejects(app.actions["manual-refresh"](refreshIn(app, ".side")));
+  assert.equal(toasts(app).length, 1);
+  assert.match(toasts(app)[0], /Le serveur ne répond pas/);
+});
+
+for (const act of ["li-hooks", "li-humanize", "li-audit", "li-tics"]) {
+  test(`${act} : « Actualiser l'écran » garde le résultat affiché`, async () => {
+    const app = await openWithAid(act);
+    const html = app.out();
+    app.server.state = { ...liState("ma retouche", 2), posts: [...liState("ma retouche", 2).posts, { ...draft("p2", "nouveau"), account: "li" }] };
+    await app.actions["manual-refresh"](refreshIn(app, ".side"));
+
+    assert.ok(app.area("p2"), "l'écran a bien été redessiné");
+    assert.equal(app.out(), html);
+    assert.equal(app.document.querySelectorAll('[data-li-out="p1"]').length, 1, "une seule zone par post");
+    assert.deepEqual(toasts(app), [FRESH]);
+  });
+}
+
+test("Humanizer : la version proposée s'applique encore après « Actualiser l'écran »", async () => {
+  const app = await openWithAid("li-humanize");
+  await app.actions["manual-refresh"](refreshIn(app, ".side"));
+  app.server.state = liState("PROPOSITION", 3);
+  await app.actions["li-humanize-apply"](app.$('[data-act="li-humanize-apply"]'));
+  assert.deepEqual(app.calls.find(c => c.url.endsWith("/humanize/apply")).body, { text: "PROPOSITION" });
+  assert.equal(app.out(), "", "proposition appliquée : la zone se vide, comme avant");
+});
+
+test("« Actualiser l'écran » : l'aide d'un post qui n'est plus à valider part avec lui", async () => {
+  const app = await openWithAid("li-audit");
+  app.server.state = liState("ma retouche", 2);
+  app.server.state.posts[0].status = "rejected";
+  await app.actions["manual-refresh"](refreshIn(app, ".side"));
+  assert.equal(app.document.querySelectorAll("[data-li-out]").length, 0);
+  assert.deepEqual(toasts(app), [FRESH]);
+});
