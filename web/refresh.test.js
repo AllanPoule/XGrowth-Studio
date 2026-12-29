@@ -202,6 +202,24 @@ for (const [name, answer, message] of [
   });
 }
 
+for (const [name, answer, message] of [
+  ["boîte désactivée ailleurs (le serveur rend null)", null, "Rien à relever (boîte désactivée ?)"],
+  ["liste vide", [], "Rien à relever (boîte désactivée ?)"],
+  ["deux comptes relevés", [{ new: 2 }, { new: 1 }], "3 nouvelle(s) réponse(s)"],
+]) test(`Réponses reçues, « Actualiser », ${name} : « ${message} », sans erreur`, async () => {
+  const app = open();
+  app.server.state.inboxState = [{ account: "alice", enabled: true, everyMinutes: 60, dailyCap: 100, windowDays: 7, readToday: 0 }];
+  app.setState(structuredClone(app.server.state), []);
+  app.go("inbox");
+  app.server.onPost = url => url === "/api/inbox/sync" ? answer : {};
+  const button = app.$('[data-act="inbox-sync"]');
+  assert.ok(button, "le bouton est à l'écran");
+  await app.actions["inbox-sync"](button).catch(() => {});
+
+  assert.deepEqual(app.document.querySelectorAll(".toast.err .toast-msg").map(t => t.textContent), []);
+  assert.deepEqual(app.document.querySelectorAll("#toasts-polite .toast-msg").map(t => t.textContent), [message]);
+});
+
 test("aucun rendu pendant la saisie : le champ sélectionné retient la relève, et l'écran le dit", async () => {
   const app = open();
   const ta = app.area("p1");

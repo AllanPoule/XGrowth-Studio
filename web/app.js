@@ -2172,7 +2172,7 @@ const actions = {
     if (!confirm("Ce post ne partira plus par l'API : vous le publierez vous-même sur LinkedIn, puis vous le marquerez comme publié. Continuer ?")) return;
     await run(b, () => api(`/api/posts/${b.dataset.id}/manual`, {}), "À publier à la main");
   },
-  async "inbox-sync"(b) { await run(b, () => api("/api/inbox/sync", { account: b.dataset.name }), r => r.length ? `${r.reduce((n, x) => n + x.new, 0)} nouvelle(s) réponse(s)` : "Rien à relever (boîte désactivée ?)") },
+  async "inbox-sync"(b) { await run(b, () => api("/api/inbox/sync", { account: b.dataset.name }), r => r?.length ? `${r.reduce((n, x) => n + x.new, 0)} nouvelle(s) réponse(s)` : "Rien à relever (boîte désactivée ?)") },
   async "inbox-status"(b) { await run(b, () => api(`/api/inbox/${b.dataset.id}/status`, { status: b.dataset.status }), "Statut mis à jour") },
   async "inbox-draft"(b) { await run(b, () => api(`/api/inbox/${b.dataset.id}/draft`, {}), "Brouillon prêt : il attend votre validation dans « À valider »", { wait: " Rédaction" }) },
   async "inbox-settings"(b) {
