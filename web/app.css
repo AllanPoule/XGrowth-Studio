@@ -119,8 +119,8 @@ label.chip input[type=checkbox]{width:auto;margin:0;padding:0;accent-color:var(-
 .toggle .sw:after{content:"";position:absolute;top:4px;left:3px;width:16px;height:16px;border-radius:50%;background:#ffffff;transition:transform .2s,background .2s}
 .toggle input:checked+.sw{background:var(--a1)}
 .toggle input:checked+.sw:after{transform:translateX(16px);background:var(--toggle-thumb-on)}
-.seg{display:inline-flex;padding:3px;border-radius:999px;background:var(--bg2);border:1px solid var(--line)}
-.seg button{border:0;background:none;padding:6px 14px;border-radius:999px;color:var(--muted);font-weight:600;cursor:pointer}
+.seg{display:inline-flex;flex-wrap:wrap;max-width:100%;gap:2px;padding:3px;border-radius:var(--r2);background:var(--bg2);border:1px solid var(--line)}
+.seg button{border:0;background:none;padding:6px 14px;border-radius:999px;color:var(--muted);font-weight:600;cursor:pointer;max-width:100%}
 .seg button.on{background:var(--panel2);color:var(--ink);box-shadow:0 1px 0 var(--line2)}
 
 /* ---------- KPIs */
@@ -444,7 +444,7 @@ label.l.l-m0{margin:0}
 svg.ico-14-ok{width:14px;height:14px;color:var(--ok)}
 .link-btn.x-muted,.link-btn.x-muted:hover{color:var(--muted)}
 .link-btn.x-muted{display:inline-flex;align-items:center;justify-content:center;min-width:24px;min-height:24px;margin:-3px -6px -3px 2px}
-/* lot 10 : vue Reddit (redditItemCard, redditDraftCard, vReddit). brand.css (chargé après) n'a aucune règle de largeur, flex, min-width ni marge sur input/select/.hint/.seg (.seg : padding/radius/fond seulement) : classes simples (0,1,0), placées après .hint (0,1,0) et input,select{width:100%} (0,0,1). */
+/* lot 10 : vue Reddit (redditItemCard, redditDraftCard, vReddit). brand.css (chargé après) n'a aucune règle de largeur, flex, min-width ni marge sur input/select/.hint/.seg (.seg : padding/radius/fond, et sous 520 px gap et padding des boutons) : classes simples (0,1,0), placées après .hint (0,1,0) et input,select{width:100%} (0,0,1). */
 .mb-0{margin-bottom:0}
 .minw-160{min-width:160px}
 .minw-200{min-width:200px}
