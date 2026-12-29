@@ -181,7 +181,8 @@ label.chip input[type=checkbox]{width:auto;margin:0;padding:0;accent-color:var(-
 .ev.pub{background:var(--okbg);border-left:3px dashed var(--ok)}
 .ev .ev-pub{padding:1px 6px;font-size:10.5px}
 .ev .t{font-weight:700;font-size:11px;color:var(--muted)}
-.ev .x{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.ev .x{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
+.ev.expanded .x{display:block;-webkit-line-clamp:unset;overflow:visible;overflow-wrap:anywhere}
 /* glisser-déposer de la file */
 [draggable=true]{cursor:grab}
 [draggable=true]:active{cursor:grabbing}
@@ -360,6 +361,9 @@ mark.ph{background:var(--warnbg);color:var(--warn);border-radius:4px;padding:0 3
 .tzlabel{color:var(--muted)}
 .evmv{display:flex;gap:4px;justify-content:flex-end;margin-top:4px}
 .evmv .btn{padding:2px 8px;min-height:28px}
+.ev .btn.ev-toggle{margin-top:4px;padding:2px 6px;min-height:28px;font-size:11px;max-width:100%;white-space:normal;text-align:left;color:var(--ink2)}
+.ev .btn.ev-toggle:focus-visible{outline:2px solid var(--a1);outline-offset:2px}
+.ev .btn.ev-toggle[hidden]{display:none}
 .qmv{display:flex;gap:6px;justify-content:flex-end;margin:-4px 0 10px}
 .qtile .qmv{margin:6px 0 0}
 

@@ -738,7 +738,7 @@ function focusRestore(snap, routeChanged) {
   if (routeChanged && h1) { h1.tabIndex = -1; h1.focus(opt); return }
   if (!snap) return;
   const el = snap.idx >= 0 && $$(snap.sel, $("#root"))[snap.idx];
-  const t = (el && !el.disabled) ? el : ($("#view") || $("#obv h1"));
+  const t = (el && !el.disabled && !el.hidden) ? el : ($("#view") || $("#obv h1"));
   if (t) { if (!t.matches("a,button,select,input,summary,[tabindex]")) t.tabIndex = -1; t.focus(opt) }
 }
 // Saisie en cours gardée à travers un rendu : même champ, curseur et sélection au même endroit, champ à la même hauteur.
@@ -956,6 +956,7 @@ function render(fallbackSnap) {
   createRestore(sending);
   aidRestore();
   restoreFieldErrors();
+  syncEvMore();
   syncScrollers();
   scrollRestore(scrolls);
   if (!typingRestore(field)) focusRestore(snap, routeChanged);
@@ -1212,7 +1213,7 @@ function excerpt(text) {
   return t.length > 50 ? t.slice(0, 50).join("").trimEnd() + "…" : t.join("");
 }
 // Le post tel qu'un bouton le nomme : compte, date, début du texte.
-const postName = p => `le post de ${isLI(p.account) ? "" : "@"}${handleOf(p.account)}, ${fmtDate(p.scheduledAt)} : « ${excerpt(p.text)} »`;
+const postName = p => `le post de ${isLI(p.account) ? "" : "@"}${handleOf(p.account)}, ${fmtDate(p.status === "published" ? p.publishedAt : p.scheduledAt)} : « ${excerpt(p.text)} »`;
 // Monter et Descendre, partout où la file s'affiche (list : les posts affichés, dans l'ordre). Le serveur redistribue
 // les heures compte par compte : le post change de place avec son voisin du même compte, jamais avec celui d'un autre.
 function moveButtons(list, p) {
@@ -1406,6 +1407,23 @@ function ideaBank() {
     ${done.length ? `<details class="tune mt-12"><summary>Idées déjà rédigées (${done.length})</summary><div class="ideas">${done.map(card).join("")}</div></details>` : ""}</div>`;
 }
 
+const evOpen = new Set(); // cartes dépliées : un rendu les laisse dépliées
+const evMoreText = open => open ? "Réduire" : "Lire la suite";
+const evMoreName = (p, open) => `${evMoreText(open)} : ${postName(p)}`;
+// Caché tant que syncEvMore n'a pas mesuré le texte. L'id est stable : le nom du bouton, lui, change avec son état.
+function evMore(p) {
+  const id = esc(p.id), open = evOpen.has(p.id);
+  return `<button type="button" id="ev-more-${id}" class="btn sm ghost ev-toggle" data-act="ev-toggle" data-id="${id}" aria-expanded="${open}" aria-controls="ev-text-${id}" aria-label="${esc(evMoreName(p, open))}" hidden>${evMoreText(open)}</button>`;
+}
+// Le bouton n'est là que si le texte est coupé ou déplié. Celui qui a le focus reste, sinon le focus se perdrait.
+function syncEvMore() {
+  for (const b of $$(".ev-toggle")) {
+    const x = $(".x", b.closest(".ev"));
+    b.hidden = !(evOpen.has(b.dataset.id) || x.scrollHeight > x.clientHeight + 1 || b === document.activeElement);
+  }
+}
+window.addEventListener("resize", syncEvMore);
+
 function vCalendar(v) {
   // un calendrier = un compte : les jours et les heures sont ceux de son fuseau (celui que le serveur utilise pour programmer)
   const a = acct(curAcc());
@@ -1416,7 +1434,7 @@ function vCalendar(v) {
   const evs = S.posts.filter(p => mine(p) && ["scheduled", "validated", "publishing", "manual", "published"].includes(p.status))
     .map(p => { const t = p.status === "published" ? p.publishedAt : p.scheduledAt; return { p, t: new Date(t), day: TZ.dayKeyIn(t, zone) } });
   const planned = S.posts.filter(p => mine(p) && (p.status === "scheduled" || p.status === "validated" || p.status === "manual")).sort((a, b) => new Date(a.scheduledAt) - new Date(b.scheduledAt));
-  const ev = e => `<div class="ev ${e.p.status === "published" ? "pub" : ""}" title="${esc(e.p.text)}"${canMove(e.p) ? ` draggable="true" data-drag="planned" data-id="${esc(e.p.id)}"` : ""}><div class="t">${TZ.timeIn(e.t, zone)} · ${isLI(e.p.account) ? "" : "@"}${esc(handleOf(e.p.account))} ${linePill(e.p)}${e.p.status === "published" ? ` <span class="pill ev-pub">Publié</span>` : ""}</div><div class="x">${esc(e.p.text)}</div>
+  const ev = e => `<div class="ev${e.p.status === "published" ? " pub" : ""}${evOpen.has(e.p.id) ? " expanded" : ""}"${canMove(e.p) ? ` draggable="true" data-drag="planned" data-id="${esc(e.p.id)}"` : ""}><div class="t">${TZ.timeIn(e.t, zone)} · ${isLI(e.p.account) ? "" : "@"}${esc(handleOf(e.p.account))} ${linePill(e.p)}${e.p.status === "published" ? ` <span class="pill ev-pub">Publié</span>` : ""}</div><div class="x" id="ev-text-${esc(e.p.id)}">${esc(e.p.text)}</div>${evMore(e.p)}
     ${canMove(e.p) ? `<div class="evmv"><button class="btn sm ghost" data-act="ev-move" data-id="${esc(e.p.id)}" data-day="${e.day}" data-d="-1" aria-label="${esc("Jour précédent : déplacer " + postName(e.p))}" title="Jour précédent">${I.arrowL}</button><button class="btn sm ghost" data-act="ev-move" data-id="${esc(e.p.id)}" data-day="${e.day}" data-d="1" aria-label="${esc("Jour suivant : déplacer " + postName(e.p))}" title="Jour suivant">${I.arrowR}</button></div>` : ""}</div>`;
   const q = p => canMove(p)
     ? `<div draggable="true" data-drag="planned" data-id="${esc(p.id)}" class="qrow">${tweetCard(p, "planned")}${moveButtons(planned, p)}</div>`
@@ -2161,6 +2179,16 @@ const actions = {
   async "mark-published"(b) { const url = (prompt("Lien du post LinkedIn (facultatif) :") || "").trim(); await run(b, () => api(`/api/posts/${b.dataset.id}/mark-published`, { url }), "Marqué comme publié") },
   async unschedule(b) { await run(b, () => api(`/api/posts/${b.dataset.id}/unschedule`, {}), "Renvoyé en brouillon") },
   async "publish-due"(b) { await run(b, () => api("/api/publish-due", {}), r => r?.length ? `${r.length} post(s) traité(s)` : "Rien n'était dû") },
+  // déplier ou réduire le texte d'une carte du calendrier, sans redessiner : le focus reste sur le bouton
+  "ev-toggle"(b) {
+    const id = b.dataset.id, open = !evOpen.has(id), p = S.posts.find(x => x.id === id);
+    evOpen[open ? "add" : "delete"](id);
+    b.closest(".ev").classList.toggle("expanded", open);
+    b.setAttribute("aria-expanded", String(open));
+    b.setAttribute("aria-label", evMoreName(p, open));
+    b.textContent = evMoreText(open);
+    syncScrollers();
+  },
   // changer de jour : le serveur choisit l'heure selon la programmation du compte
   async "ev-move"(b) {
     const { id, day, d } = b.dataset;
