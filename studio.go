@@ -13,6 +13,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 	"unicode/utf8"
@@ -979,11 +980,29 @@ type PublishResult struct {
 	Error   string `json:"error,omitempty"`
 }
 
+const maxPublishWorkers = 4
+
+type dueItem struct {
+	idx     int
+	id      string
+	account string
+}
+
+func checkBackendIdentity(ctx context.Context, be XBackend) (*Profile, error) {
+	if ic, ok := be.(identityChecker); ok {
+		return ic.CheckIdentity(ctx)
+	}
+	return be.Me(ctx)
+}
+
 // PublishDue publie les posts validés dont l'heure est venue. Chaque post est
 // d'abord « réservé » (publishing) pour qu'aucun autre processus ne l'envoie.
+// Les comptes distincts sont traités en parallèle (pool borné), tandis que les
+// posts d'un même compte restent strictement séquentiels pour préserver les
+// plafonds quotidiens/hebdomadaires et réutiliser le backend et la vérification
+// d'identité une fois par passage.
 func (s *Studio) PublishDue(ctx context.Context) []PublishResult {
-	var results []PublishResult
-	var due []string
+	var due []dueItem
 	s.recoverStuckPublishing()
 	s.store.View(func(d *Data) {
 		now := s.now()
@@ -992,11 +1011,65 @@ func (s *Studio) PublishDue(ctx context.Context) []PublishResult {
 				if a := d.Account(p.Account); a != nil && a.Paused {
 					continue // compte en pause : le post reste en file
 				}
-				due = append(due, p.ID)
+				due = append(due, dueItem{idx: len(due), id: p.ID, account: p.Account})
 			}
 		}
 	})
-	for _, id := range due {
+	if len(due) == 0 {
+		return nil
+	}
+
+	groupIdx := make(map[string]int, len(due))
+	var groups [][]dueItem
+	for _, item := range due {
+		if gi, ok := groupIdx[item.account]; ok {
+			groups[gi] = append(groups[gi], item)
+		} else {
+			groupIdx[item.account] = len(groups)
+			groups = append(groups, []dueItem{item})
+		}
+	}
+
+	slots := make([]*PublishResult, len(due))
+	if len(groups) == 1 {
+		s.publishAccountDue(ctx, groups[0], slots)
+	} else {
+		workers := min(maxPublishWorkers, len(groups))
+		jobs := make(chan []dueItem, len(groups))
+		for _, g := range groups {
+			jobs <- g
+		}
+		close(jobs)
+		var wg sync.WaitGroup
+		wg.Add(workers)
+		for range workers {
+			go func() {
+				defer wg.Done()
+				for g := range jobs {
+					s.publishAccountDue(ctx, g, slots)
+				}
+			}()
+		}
+		wg.Wait()
+	}
+
+	var results []PublishResult
+	for _, r := range slots {
+		if r != nil {
+			results = append(results, *r)
+		}
+	}
+	return results
+}
+
+func (s *Studio) publishAccountDue(ctx context.Context, posts []dueItem, slots []*PublishResult) {
+	var (
+		be     XBackend
+		beInit bool
+		beErr  error
+	)
+	for _, item := range posts {
+		id := item.id
 		var post Post
 		var acct Account
 		var prev string // statut avant la réservation
@@ -1070,22 +1143,27 @@ func (s *Studio) PublishDue(ctx context.Context) []PublishResult {
 			continue
 		}
 		if skip != "" {
-			results = append(results, PublishResult{PostID: id, Status: "skipped", Error: skip})
+			r := PublishResult{PostID: id, Status: "skipped", Error: skip}
+			slots[item.idx] = &r
 			continue
 		}
-		var tweetID string
-		be, err := s.backendFor(&acct)
-		if err == nil && !isLinkedIn(&acct) && acct.Backend != "dryrun" && acct.Handle != "" {
-			// vérifie l'identité du compte connecté avant chaque envoi
-			var me *Profile
-			if me, err = be.Me(ctx); err == nil && !strings.EqualFold(me.ScreenName, acct.Handle) {
-				err = fmt.Errorf("envoi annulé : le backend est connecté en tant que @%s, pas @%s", me.ScreenName, acct.Handle)
+		if !beInit {
+			beInit = true
+			be, beErr = s.backendFor(&acct)
+			if beErr == nil && !isLinkedIn(&acct) && acct.Backend != "dryrun" && acct.Handle != "" {
+				// vérifie l'identité du compte connecté une fois par passage avant le premier envoi
+				var me *Profile
+				if me, beErr = checkBackendIdentity(ctx, be); beErr == nil && !strings.EqualFold(me.ScreenName, acct.Handle) {
+					beErr = fmt.Errorf("envoi annulé : le backend est connecté en tant que @%s, pas @%s", me.ScreenName, acct.Handle)
+				}
+			}
+			if beErr == nil && isLinkedIn(&acct) && acct.Backend == "linkedin" {
+				// identité du membre derrière le jeton, vérifiée une fois par passage avant le premier envoi
+				_, beErr = be.Me(ctx)
 			}
 		}
-		if err == nil && isLinkedIn(&acct) && acct.Backend == "linkedin" {
-			// identité du membre derrière le jeton, vérifiée avant chaque envoi
-			_, err = be.Me(ctx)
-		}
+		var tweetID string
+		err = beErr
 		sent := false // vrai dès que be.Post est appelé : avant, un échec est net
 		if err == nil {
 			sent = true
@@ -1146,9 +1224,8 @@ func (s *Studio) PublishDue(ctx context.Context) []PublishResult {
 			r.Status, r.TweetID = StatusPublished, tweetID
 			return nil
 		})
-		results = append(results, r)
+		slots[item.idx] = &r
 	}
-	return results
 }
 
 // MarkPublished : Allan a publié à la main un post LinkedIn rangé en « manual ».

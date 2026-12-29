@@ -356,7 +356,7 @@ func (s *Studio) newLinkedInBackend(a *Account) *linkedinBackend {
 
 func newLinkedInBackend(a *Account, tokens liTokens, cfg liConfig, now func() time.Time) *linkedinBackend {
 	cfg.defaults()
-	return &linkedinBackend{cfg: cfg, hc: &http.Client{Timeout: 30 * time.Second}, now: now,
+	return &linkedinBackend{cfg: cfg, hc: backendHTTPClient, now: now,
 		tok: tokens.get(a.Name), author: a.AuthorURN, account: a.Name}
 }
 

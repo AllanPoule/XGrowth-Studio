@@ -21,6 +21,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 )
@@ -99,6 +100,26 @@ type XBackend interface {
 	Tweet(ctx context.Context, id string) (*Tweet, error)
 }
 
+// identityChecker permet à un backend d'effectuer une vérification d'identité
+// légère avant publication (sans demander de métriques publiques inutiles).
+type identityChecker interface {
+	CheckIdentity(ctx context.Context) (*Profile, error)
+}
+
+// backendHTTPClient partage un pool de connexions HTTP entre les backends
+// xapi et linkedin au lieu d'allouer un client neuf à chaque appel.
+var backendHTTPClient = &http.Client{
+	Timeout:   30 * time.Second,
+	Transport: newBackendTransport(),
+}
+
+func newBackendTransport() *http.Transport {
+	t := http.DefaultTransport.(*http.Transport).Clone()
+	t.MaxIdleConns = 64
+	t.MaxIdleConnsPerHost = 16
+	return t
+}
+
 // errTweetNotFound : X dit que le post n'existe pas ou n'est pas lisible. Ce
 // n'est pas une panne, et l'absence de post ne vaut jamais des mesures à zéro.
 var errTweetNotFound = ownError{errors.New("post introuvable sur X : supprimé, privé ou inaccessible")}
@@ -168,7 +189,7 @@ func BackendFor(a *Account) (XBackend, error) {
 		if tok == "" {
 			return nil, fmt.Errorf("compte %s : la variable %s (jeton OAuth2 utilisateur X) est vide", a.Name, env)
 		}
-		return &xapiBackend{token: tok, hc: &http.Client{Timeout: 30 * time.Second}}, nil
+		return &xapiBackend{token: tok, hc: backendHTTPClient}, nil
 	case "dryrun", "":
 		return &dryrunBackend{}, nil
 	}
@@ -177,21 +198,31 @@ func BackendFor(a *Account) (XBackend, error) {
 
 // ---------------------------------------------------------------- agentx
 
+var (
+	agentxBinOnce     sync.Once
+	agentxBinFallback string
+)
+
 // agentxBin cherche agentx : $AGENTX_BIN, puis à côté du binaire xgrowth
-// (même dossier ou bin/), puis dans le PATH.
+// (même dossier ou bin/), puis dans le PATH. La recherche sur disque est
+// mise en cache une fois pour éviter des appels répétés à os.Executable/os.Stat.
 func agentxBin() string {
 	if b := os.Getenv("AGENTX_BIN"); b != "" {
 		return b
 	}
-	if exe, err := os.Executable(); err == nil {
-		dir := filepath.Dir(exe)
-		for _, c := range []string{filepath.Join(dir, "agentx"), filepath.Join(dir, "bin", "agentx")} {
-			if st, err := os.Stat(c); err == nil && !st.IsDir() {
-				return c
+	agentxBinOnce.Do(func() {
+		agentxBinFallback = "agentx"
+		if exe, err := os.Executable(); err == nil {
+			dir := filepath.Dir(exe)
+			for _, c := range []string{filepath.Join(dir, "agentx"), filepath.Join(dir, "bin", "agentx")} {
+				if st, err := os.Stat(c); err == nil && !st.IsDir() {
+					agentxBinFallback = c
+					return
+				}
 			}
 		}
-	}
-	return "agentx"
+	})
+	return agentxBinFallback
 }
 
 type agentxBackend struct {
@@ -573,6 +604,20 @@ func (b *xapiBackend) Me(ctx context.Context) (*Profile, error) {
 	}
 	m := out.Data.PublicMetrics
 	return &Profile{ScreenName: out.Data.Username, Name: out.Data.Name, FollowersCount: m.Followers, FollowingCount: m.Following, TweetsCount: m.Tweets}, nil
+}
+
+// CheckIdentity vérifie le compte connecté sans demander public_metrics.
+func (b *xapiBackend) CheckIdentity(ctx context.Context) (*Profile, error) {
+	var out struct {
+		Data struct {
+			Username string `json:"username"`
+			Name     string `json:"name"`
+		} `json:"data"`
+	}
+	if err := b.do(ctx, "GET", "/users/me", nil, &out); err != nil {
+		return nil, err
+	}
+	return &Profile{ScreenName: out.Data.Username, Name: out.Data.Name}, nil
 }
 
 func clampXAPI(n int) int {

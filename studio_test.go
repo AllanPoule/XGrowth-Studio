@@ -146,6 +146,7 @@ func (f *fakeAI) count() int {
 }
 
 type fakeX struct {
+	mu     sync.Mutex
 	posted []PostRequest
 	feed   []Tweet
 	fail   error
@@ -154,9 +155,14 @@ type fakeX struct {
 
 func (f *fakeX) Name() string { return "fake" }
 func (f *fakeX) Me(context.Context) (*Profile, error) {
-	return &Profile{ScreenName: f.me, FollowersCount: 42}, nil
+	f.mu.Lock()
+	me := f.me
+	f.mu.Unlock()
+	return &Profile{ScreenName: me, FollowersCount: 42}, nil
 }
 func (f *fakeX) Post(_ context.Context, r PostRequest) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	if f.fail != nil {
 		return "", f.fail
 	}

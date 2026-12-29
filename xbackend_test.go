@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 const testToken = "jeton-secret-de-test"
@@ -374,5 +375,86 @@ func TestAgentxBackendTweetEtErreur(t *testing.T) {
 	}
 	if _, err = b.UserPosts(context.Background(), "x", 1); err == nil {
 		t.Fatal("erreur attendue pour UserPosts")
+	}
+}
+
+func TestXAPICheckIdentityOmitsPublicMetrics(t *testing.T) {
+	b, seen := xapiServe(t, func(r *http.Request) (int, string) {
+		if r.Method == "GET" && r.URL.Path == "/2/users/me" {
+			return 200, `{"data":{"username":"alice","name":"Alice","public_metrics":{"followers_count":10,"following_count":20,"tweet_count":30}}}`
+		}
+		if r.Method == "POST" && r.URL.Path == "/2/tweets" {
+			return 201, `{"data":{"id":"tw1"}}`
+		}
+		return 404, `{}`
+	})
+
+	store, err := OpenStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	store.noFsync = true
+	now := time.Date(2026, 11, 18, 12, 0, 0, 0, time.UTC)
+	st := NewStudio(store)
+	st.now = func() time.Time { return now }
+	st.logf = func(string, ...any) {}
+	st.backendFor = func(*Account) (XBackend, error) { return b, nil }
+	if err := st.SaveAccount(&Account{
+		Name:       "main",
+		Handle:     "alice",
+		Backend:    "xapi",
+		Timezone:   "UTC",
+		Slots:      []string{"09:00", "13:00"},
+		DailyLimit: 10,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	addDuePost(t, store, "p1", "main", "premier tweet", now)
+	addDuePost(t, store, "p2", "main", "second tweet", now)
+
+	res := st.PublishDue(context.Background())
+	if len(res) != 2 || res[0].Status != StatusPublished || res[1].Status != StatusPublished {
+		t.Fatalf("résultats inattendus : %+v", res)
+	}
+	if len(*seen) != 3 {
+		t.Fatalf("attendu 3 requêtes (1 GET /users/me + 2 POST /tweets), obtenu %d", len(*seen))
+	}
+	meReq := (*seen)[0]
+	if meReq.Method != "GET" || meReq.URL.Path != "/2/users/me" || meReq.URL.RawQuery != "" {
+		t.Fatalf("CheckIdentity doit appeler GET /2/users/me sans query, obtenu %s %s?%s", meReq.Method, meReq.URL.Path, meReq.URL.RawQuery)
+	}
+	// Me continue de demander public_metrics pour les appelants de statistiques.
+	p, err := b.Me(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.FollowersCount != 10 || p.FollowingCount != 20 || p.TweetsCount != 30 {
+		t.Fatalf("Me doit conserver public_metrics : %+v", p)
+	}
+	fullMeReq := (*seen)[3]
+	if !strings.Contains(fullMeReq.URL.RawQuery, "public_metrics") {
+		t.Fatalf("Me doit inclure public_metrics, obtenu %q", fullMeReq.URL.RawQuery)
+	}
+}
+
+func TestBackendSharesPooledHTTPClient(t *testing.T) {
+	t.Setenv("X_USER_TOKEN", "tok")
+	b1, err := BackendFor(&Account{Name: "x1", Backend: "xapi"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b2, err := BackendFor(&Account{Name: "x2", Backend: "xapi"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	li := newLinkedInBackend(&Account{Name: "li1", Platform: PlatformLinkedIn, Backend: "linkedin"}, liTokens{dir: t.TempDir()}, liConfig{}, time.Now)
+
+	hc1 := b1.(*xapiBackend).hc
+	hc2 := b2.(*xapiBackend).hc
+	if hc1 == nil || hc1 != hc2 || hc1 != li.hc {
+		t.Fatalf("xapiBackend et linkedinBackend doivent partager backendHTTPClient")
+	}
+	if hc1.Transport == nil {
+		t.Fatal("le transport HTTP partagé ne doit pas être nil")
 	}
 }
