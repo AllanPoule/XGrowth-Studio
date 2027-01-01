@@ -133,15 +133,10 @@ func newRequestLog(ctx context.Context, now func() time.Time) *requestLog {
 	return &requestLog{ctx: ctx, now: now, entries: map[string]*requestEntry{}}
 }
 
-// begin retrouve la demande id, ou la réserve ; first : c'est à l'appelant de
-// la traiter, puis d'appeler end.
-func (l *requestLog) begin(id string, sum [sha256.Size]byte) (e *requestEntry, first bool, err error) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if l.closed {
-		return nil, false, errRequestStopped
-	}
-	now, oldest := l.now(), ""
+// pruneLocked oublie les demandes finies depuis au moins requestKeep et
+// renvoie la clé de la plus ancienne demande finie restante.
+func (l *requestLog) pruneLocked() (oldest string) {
+	now := l.now()
 	for k, x := range l.entries {
 		if x.ended.IsZero() {
 			continue // en cours : jamais oubliée
@@ -152,25 +147,74 @@ func (l *requestLog) begin(id string, sum [sha256.Size]byte) (e *requestEntry, f
 			oldest = k
 		}
 	}
-	if e := l.entries[id]; e != nil {
-		if e.sum != sum {
+	return oldest
+}
+
+// begin retrouve la demande id, ou la réserve ; first : c'est à l'appelant de
+// la traiter, puis d'appeler end.
+func (l *requestLog) begin(id string, sum [sha256.Size]byte) (e *requestEntry, first bool, err error) {
+	for {
+		l.mu.Lock()
+		if l.closed {
+			l.mu.Unlock()
+			return nil, false, errRequestStopped
+		}
+		oldest := l.pruneLocked()
+		cur := l.entries[id]
+		if cur == nil {
+			if len(l.entries) >= requestMax {
+				if oldest == "" {
+					l.mu.Unlock()
+					return nil, false, errRequestsFull
+				}
+				delete(l.entries, oldest)
+			}
+			e = &requestEntry{sum: sum, done: make(chan struct{})}
+			l.entries[id] = e
+			l.mu.Unlock()
+			return e, true, nil
+		}
+		if cur.sum != sum {
+			l.mu.Unlock()
 			return nil, false, errRequestReused
 		}
-		// sous le verrou : de deux renvois simultanés, un seul recrée
-		if e.ended.IsZero() || e.holds == nil || e.holds() {
-			return e, false, nil
+		if cur.ended.IsZero() || cur.holds == nil {
+			l.mu.Unlock()
+			return cur, false, nil
+		}
+		holds := cur.holds
+		l.mu.Unlock()
+
+		// Hors verrou : holds peut lire le Store sans bloquer les autres routes.
+		if holds() {
+			return cur, false, nil
+		}
+
+		l.mu.Lock()
+		if l.closed {
+			l.mu.Unlock()
+			return nil, false, errRequestStopped
+		}
+		// De deux renvois simultanés quand holds vaut false, un seul recrée :
+		// le second retrouve l'entrée en cours et l'attend.
+		if l.entries[id] != cur {
+			l.mu.Unlock()
+			continue
 		}
 		delete(l.entries, id)
-	}
-	if len(l.entries) >= requestMax {
-		if oldest == "" {
-			return nil, false, errRequestsFull
+		oldest = l.pruneLocked()
+		if len(l.entries) >= requestMax {
+			if oldest == "" {
+				l.mu.Unlock()
+				return nil, false, errRequestsFull
+			}
+			delete(l.entries, oldest)
 		}
-		delete(l.entries, oldest)
+		e = &requestEntry{sum: sum, done: make(chan struct{})}
+		l.entries[id] = e
+		l.mu.Unlock()
+		return e, true, nil
 	}
-	e = &requestEntry{sum: sum, done: make(chan struct{})}
-	l.entries[id] = e
-	return e, true, nil
 }
 
 // end rend le résultat aux demandes en attente. Un échec n'est pas retenu : la

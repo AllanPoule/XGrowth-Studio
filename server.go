@@ -517,7 +517,11 @@ func buildHandler(st *Studio, opt ServeOptions) http.Handler {
 		if err != nil {
 			return nil, err
 		}
-		return creation{t, func() bool { return st.store.Snapshot().hasWatch(t.ID) }}, nil
+		return creation{t, func() bool {
+			var ok bool
+			st.store.View(func(d *Data) { ok = d.hasWatch(t.ID) })
+			return ok
+		}}, nil
 	})
 	post("/api/accounts/{name}/sources", func(r *http.Request, b map[string]any) (any, error) {
 		raw, _ := json.Marshal(b["sources"])
@@ -588,7 +592,11 @@ func buildHandler(st *Studio, opt ServeOptions) http.Handler {
 		if err := st.store.Update(func(d *Data) error { d.Learnings = append(d.Learnings, l); return nil }); err != nil {
 			return nil, err
 		}
-		return creation{l, func() bool { return st.store.Snapshot().hasLearning(l.ID) }}, nil
+		return creation{l, func() bool {
+			var ok bool
+			st.store.View(func(d *Data) { ok = d.hasLearning(l.ID) })
+			return ok
+		}}, nil
 	})
 	// ---- campagnes de réponses
 	postOnce("/api/campaigns", func(r *http.Request, b map[string]any) (any, error) {
@@ -605,8 +613,12 @@ func buildHandler(st *Studio, opt ServeOptions) http.Handler {
 		// restée telle quelle. A, puis B, puis A de nouveau : A est réenregistrée.
 		id, left := saved.ID, saved.userFields()
 		return creation{saved, func() bool {
-			now := st.store.Snapshot().Campaign(id)
-			return now != nil && now.userFields() == left
+			var ok bool
+			st.store.View(func(d *Data) {
+				now := d.Campaign(id)
+				ok = now != nil && now.userFields() == left
+			})
+			return ok
 		}}, nil
 	})
 	post("/api/campaigns/{id}/remove", func(r *http.Request, b map[string]any) (any, error) {

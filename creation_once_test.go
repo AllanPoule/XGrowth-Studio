@@ -6,8 +6,10 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"testing"
+	"time"
 )
 
 type creationRoute struct {
@@ -208,5 +210,110 @@ func TestPostAddedTwiceIsOneItem(t *testing.T) {
 	}
 	if _, err := e.st.AddItem(context.Background(), "main", "123456"); err != nil || len(e.st.store.Snapshot().Items) != 3 {
 		t.Fatalf("CLI : %v, %d contenus", err, len(e.st.store.Snapshot().Items))
+	}
+}
+
+// Deux renvois simultanés après suppression : un seul nouvel élément est créé
+// et les deux appels reçoivent la même réponse.
+func TestSimultaneousCreationRetriesAfterRemoveMakeOneElement(t *testing.T) {
+	for _, c := range creationRoutes() {
+		t.Run(c.name, func(t *testing.T) {
+			e := newEnv(t)
+			h := buildHandler(e.st, ServeOptions{NoAuth: true})
+			mustAsk(t, h, reqA, c.path, c.body)
+			old := c.ids(e.st.store.Snapshot())[0]
+			mustAsk(t, h, "", c.remove(old), `{}`)
+
+			a := askLater(h, reqA, c.path, c.body)
+			b := askLater(h, reqA, c.path, c.body)
+			x, y := got(t, a, "premier renvoi"), got(t, b, "second renvoi")
+			if x.code != 200 || x != y {
+				t.Fatalf("réponses différentes :\n%+v\n%+v", x, y)
+			}
+			ids := c.ids(e.st.store.Snapshot())
+			if len(ids) != 1 || ids[0] == old {
+				t.Fatalf("après double renvoi simultané : %v (ancien %s)", ids, old)
+			}
+		})
+	}
+}
+
+// BenchmarkCreationRetryCheck mesure le coût d'un renvoi de création sur un
+// store réaliste (~2 700 enregistrements), ainsi que l'écart Snapshot vs View.
+func BenchmarkCreationRetryCheck(b *testing.B) {
+	store, err := OpenStore(b.TempDir())
+	if err != nil {
+		b.Fatal(err)
+	}
+	now := time.Date(2026, 11, 18, 8, 0, 0, 0, time.UTC)
+	st := NewStudio(store)
+	st.now = func() time.Time { return now }
+	st.logf = func(string, ...any) {}
+	if err := st.SaveAccount(&Account{Name: "main", Handle: "@main", Backend: "dryrun", Timezone: "UTC"}); err != nil {
+		b.Fatal(err)
+	}
+	if err := store.Update(func(d *Data) error {
+		for i := range 900 {
+			id := fmt.Sprintf("p_%d", i)
+			d.Posts = append(d.Posts, &Post{ID: id, Account: "main", Kind: "post", Text: "Texte de post fictif " + id, Status: StatusDraft, CreatedAt: now, UpdatedAt: now})
+		}
+		for i := range 900 {
+			id := fmt.Sprintf("it_%d", i)
+			d.Items = append(d.Items, &Item{ID: id, Account: "main", TweetID: fmt.Sprintf("%d", 10000+i), Author: "alice", Text: "Contenu de veille fictif " + id, Status: ItemPending})
+		}
+		for i := range 900 {
+			id := fmt.Sprintf("l_%d", i)
+			d.Learnings = append(d.Learnings, Learning{ID: id, Account: "main", Text: "Leçon fictive " + id, Source: FeedbackManual, CreatedAt: now})
+		}
+		return nil
+	}); err != nil {
+		b.Fatal(err)
+	}
+
+	h := buildHandler(st, ServeOptions{NoAuth: true})
+	routes := creationRoutes()
+	ids := make([]string, len(routes))
+	var watchID string
+	for i, c := range routes {
+		ids[i] = fmt.Sprintf("%s_%d", reqA, i)
+		code, out := ask(h, ids[i], c.path, c.body)
+		if code != 200 {
+			b.Fatalf("%s : %d %s", c.path, code, out)
+		}
+	}
+	st.store.View(func(d *Data) {
+		if a := d.Account("main"); a != nil && len(a.Watch) > 0 {
+			watchID = a.Watch[0].ID
+		}
+	})
+
+	b.Run("snapshot-hasWatch", func(b *testing.B) {
+		b.ReportAllocs()
+		for b.Loop() {
+			if !st.store.Snapshot().hasWatch(watchID) {
+				b.Fatal("watch introuvable")
+			}
+		}
+	})
+	b.Run("view-hasWatch", func(b *testing.B) {
+		b.ReportAllocs()
+		for b.Loop() {
+			var ok bool
+			st.store.View(func(d *Data) { ok = d.hasWatch(watchID) })
+			if !ok {
+				b.Fatal("watch introuvable")
+			}
+		}
+	})
+	for i, c := range routes {
+		id := ids[i]
+		b.Run("retry-"+c.name, func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				if code, out := ask(h, id, c.path, c.body); code != 200 {
+					b.Fatalf("%s : %d %s", c.path, code, out)
+				}
+			}
+		})
 	}
 }

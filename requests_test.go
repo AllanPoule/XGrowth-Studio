@@ -850,3 +850,258 @@ func TestFailedPostIsNotRelaunchedByTheSameRequest(t *testing.T) {
 		t.Errorf("validation sans identifiant : une empreinte est écrite (%v)", err)
 	}
 }
+
+// Un holds() bloqué ne fige pas les autres demandes (begin / end).
+func TestHoldsDoesNotBlockOtherRequests(t *testing.T) {
+	now := time.Date(2026, 11, 18, 8, 0, 0, 0, time.UTC)
+	l := newRequestLog(context.Background(), func() time.Time { return now })
+	sumA := [32]byte{1}
+	sumB := [32]byte{2}
+	sumC := [32]byte{3}
+
+	started := make(chan struct{})
+	release := make(chan struct{})
+	eA, first, err := l.begin(reqA, sumA)
+	if !first || err != nil {
+		t.Fatalf("begin reqA : first=%v err=%v", first, err)
+	}
+	eA.holds = func() bool {
+		close(started)
+		<-release
+		return true
+	}
+	l.end(reqA, eA, response{code: 200, body: []byte("ok")}, true)
+
+	// Une demande sans lien déjà en cours, qui doit pouvoir finir pendant holds().
+	const reqC = "cccccccccccccccc0000000000000003"
+	eC, first, err := l.begin(reqC, sumC)
+	if !first || err != nil {
+		t.Fatalf("begin reqC : first=%v err=%v", first, err)
+	}
+
+	retryDone := make(chan struct {
+		e     *requestEntry
+		first bool
+		err   error
+	}, 1)
+	go func() {
+		e, f, err := l.begin(reqA, sumA)
+		retryDone <- struct {
+			e     *requestEntry
+			first bool
+			err   error
+		}{e, f, err}
+	}()
+
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("holds() n'a pas démarré")
+	}
+
+	// Pendant que holds() est bloqué, begin(reqB) et end(reqC) ne doivent pas bloquer.
+	otherDone := make(chan error, 1)
+	go func() {
+		eB, f, err := l.begin(reqB, sumB)
+		if err != nil || !f || eB == nil {
+			otherDone <- fmt.Errorf("begin reqB : e=%v first=%v err=%v", eB, f, err)
+			return
+		}
+		l.end(reqC, eC, response{code: 200}, true)
+		l.end(reqB, eB, response{code: 200}, true)
+		otherDone <- nil
+	}()
+
+	select {
+	case err := <-otherDone:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(2 * time.Second):
+		close(release)
+		t.Fatal("begin ou end sans lien bloqué par holds()")
+	}
+
+	close(release)
+	select {
+	case res := <-retryDone:
+		if res.err != nil || res.first || res.e != eA {
+			t.Fatalf("renvoi reqA : e=%v first=%v err=%v", res.e, res.first, res.err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("renvoi reqA bloqué après release")
+	}
+}
+
+// Deux renvois simultanés qui observent tous deux holds() == false : un seul
+// recrée (first == true), le second attend sur le canal done de la nouvelle entrée.
+func TestSimultaneousRetriesWhenHoldsIsFalseCreateOnce(t *testing.T) {
+	now := time.Date(2026, 11, 18, 8, 0, 0, 0, time.UTC)
+	l := newRequestLog(context.Background(), func() time.Time { return now })
+	sumA := [32]byte{1}
+
+	entered := make(chan struct{}, 2)
+	release := make(chan struct{})
+	eOld, first, err := l.begin(reqA, sumA)
+	if !first || err != nil {
+		t.Fatalf("begin initial : first=%v err=%v", first, err)
+	}
+	eOld.holds = func() bool {
+		entered <- struct{}{}
+		<-release
+		return false
+	}
+	l.end(reqA, eOld, response{code: 200, body: []byte("old")}, true)
+
+	type result struct {
+		e     *requestEntry
+		first bool
+		err   error
+	}
+	ch := make(chan result, 2)
+	for range 2 {
+		go func() {
+			e, f, err := l.begin(reqA, sumA)
+			ch <- result{e, f, err}
+		}()
+	}
+
+	// Les deux goroutines entrent dans holds() en même temps hors verrou.
+	for range 2 {
+		select {
+		case <-entered:
+		case <-time.After(5 * time.Second):
+			t.Fatal("les deux renvois n'ont pas atteint holds()")
+		}
+	}
+	close(release)
+
+	r1, r2 := <-ch, <-ch
+	if r1.err != nil || r2.err != nil {
+		t.Fatalf("erreurs inattendues : %v, %v", r1.err, r2.err)
+	}
+	if r1.first == r2.first {
+		t.Fatalf("un seul renvoi doit recréer : first=(%v, %v)", r1.first, r2.first)
+	}
+	if r1.e != r2.e || r1.e == eOld {
+		t.Fatalf("les deux renvois doivent partager la même nouvelle entrée : r1=%p r2=%p old=%p", r1.e, r2.e, eOld)
+	}
+	select {
+	case <-r1.e.done:
+		t.Fatal("la nouvelle entrée ne doit pas être finie avant end()")
+	default:
+	}
+	l.end(reqA, r1.e, response{code: 200, body: []byte("new")}, true)
+	select {
+	case <-r2.e.done:
+	case <-time.After(time.Second):
+		t.Fatal("done non fermé après end()")
+	}
+}
+
+// Arrêt via requestLog.stop pendant un holds() hors verrou : stop ne bloque pas
+// et le renvoi dont holds() rend false reçoit errRequestStopped sans rien admettre.
+func TestStopDuringUnlockedHoldsRefusesNewWork(t *testing.T) {
+	now := time.Date(2026, 11, 18, 8, 0, 0, 0, time.UTC)
+	l := newRequestLog(context.Background(), func() time.Time { return now })
+	sumA := [32]byte{1}
+
+	started := make(chan struct{})
+	release := make(chan struct{})
+	eOld, first, err := l.begin(reqA, sumA)
+	if !first || err != nil {
+		t.Fatalf("begin initial : first=%v err=%v", first, err)
+	}
+	eOld.holds = func() bool {
+		close(started)
+		<-release
+		return false
+	}
+	l.end(reqA, eOld, response{code: 200}, true)
+
+	retryDone := make(chan struct {
+		e     *requestEntry
+		first bool
+		err   error
+	}, 1)
+	go func() {
+		e, f, err := l.begin(reqA, sumA)
+		retryDone <- struct {
+			e     *requestEntry
+			first bool
+			err   error
+		}{e, f, err}
+	}()
+
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("holds() n'a pas démarré")
+	}
+
+	// stop ne doit pas attendre holds() et doit fermer le registre.
+	stopped := make(chan bool, 1)
+	go func() { stopped <- l.stop(time.Second) }()
+	select {
+	case ok := <-stopped:
+		if !ok {
+			t.Fatal("stop a cru qu'une demande tournait")
+		}
+	case <-time.After(2 * time.Second):
+		close(release)
+		t.Fatal("stop bloqué par holds()")
+	}
+
+	close(release)
+	select {
+	case res := <-retryDone:
+		if !errors.Is(res.err, errRequestStopped) || res.first || res.e != nil {
+			t.Fatalf("attendu errRequestStopped sans admission : e=%v first=%v err=%v", res.e, res.first, res.err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("begin bloqué après stop + release")
+	}
+}
+
+// Un panic dans holds() laisse le verrou libre : les autres demandes passent.
+func TestHoldsPanicDoesNotDeadlockRequestLog(t *testing.T) {
+	now := time.Date(2026, 11, 18, 8, 0, 0, 0, time.UTC)
+	l := newRequestLog(context.Background(), func() time.Time { return now })
+	sumA, sumB := [32]byte{1}, [32]byte{2}
+
+	eA, _, _ := l.begin(reqA, sumA)
+	eA.holds = func() bool { panic("holds boom") }
+	l.end(reqA, eA, response{code: 200}, true)
+
+	panicked := false
+	func() {
+		defer func() {
+			if r := recover(); r != nil {
+				panicked = true
+			}
+		}()
+		_, _, _ = l.begin(reqA, sumA)
+	}()
+	if !panicked {
+		t.Fatal("holds() devait paniquer")
+	}
+
+	done := make(chan error, 1)
+	go func() {
+		eB, first, err := l.begin(reqB, sumB)
+		if err != nil || !first || eB == nil {
+			done <- fmt.Errorf("begin reqB après panic : e=%v first=%v err=%v", eB, first, err)
+			return
+		}
+		l.end(reqB, eB, response{code: 200}, true)
+		done <- nil
+	}()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("le verrou est resté pris après panic dans holds()")
+	}
+}
