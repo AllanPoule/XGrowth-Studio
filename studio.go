@@ -408,19 +408,35 @@ func (s *Studio) AddDraft(account, text, replyTo, quoteOf, media string) (*Post,
 // GenerateDrafts fait rédiger n brouillons par Claude, à partir d'un brief
 // et/ou d'un contenu de veille.
 func (s *Studio) GenerateDrafts(ctx context.Context, account, brief, itemID string, n int, postType string) ([]*Post, error) {
-	a, d, err := s.accountAndData(account)
+	posts, it, err := s.draftPosts(ctx, account, brief, itemID, n, postType)
 	if err != nil {
 		return nil, err
+	}
+	return posts, s.store.Update(func(d *Data) error {
+		d.Posts = append(d.Posts, posts...)
+		if it != nil {
+			if x := d.Item(it.ID); x != nil {
+				x.Status = ItemDrafted
+			}
+		}
+		return nil
+	})
+}
+
+func (s *Studio) draftPosts(ctx context.Context, account, brief, itemID string, n int, postType string) ([]*Post, *Item, error) {
+	a, d, err := s.accountAndData(account)
+	if err != nil {
+		return nil, nil, err
 	}
 	var it *Item
 	if itemID != "" {
 		if it = d.Item(itemID); it == nil {
-			return nil, fmt.Errorf("contenu %q inconnu", itemID)
+			return nil, nil, fmt.Errorf("contenu %q inconnu", itemID)
 		}
 	}
 	outs, err := GenerateDrafts(ctx, s.aiFor(a), a, d, DraftRequest{Brief: brief, Item: it, N: n, Type: postType, Now: s.now()})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	var posts []*Post
 	for _, o := range outs {
@@ -435,17 +451,9 @@ func (s *Studio) GenerateDrafts(ctx context.Context, account, brief, itemID stri
 		posts = append(posts, p)
 	}
 	if len(posts) == 0 {
-		return nil, errAIEmpty // le contenu reste tel quel
+		return nil, nil, errAIEmpty // le contenu reste tel quel
 	}
-	return posts, s.store.Update(func(d *Data) error {
-		d.Posts = append(d.Posts, posts...)
-		if it != nil {
-			if x := d.Item(it.ID); x != nil {
-				x.Status = ItemDrafted
-			}
-		}
-		return nil
-	})
+	return posts, it, nil
 }
 
 // DraftReply récupère un post X et fait rédiger une réponse (ou une citation).
