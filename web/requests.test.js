@@ -259,7 +259,10 @@ async function rewriteLost(redraw = true) {
   const s = open("queue", { posts: [draft({ version: 4, history }), draft({ id: "p2", history })], routes });
   Object.assign(s, {
     calls, post: s.server.posts[0], asked: () => s.sent.filter(x => x.url === "/api/posts/p1/rewrite"),
-    act: (act, id = "p1") => s.click(`[data-act="${act}"][data-id="${id}"]`),
+    act: (act, id = "p1") => {
+      if (act === "restore") { const h = s.$(`details[data-history="${id}"]`); if (h && !h.open) { h.open = true; s.d.dispatch(h, "toggle") } }
+      return s.click(`[data-act="${act}"][data-id="${id}"]`);
+    },
     type: (sel, v) => { const el = s.$(sel); el.value = v; el.oninput?.({ target: el }); s.d.dispatch(el, "input") },
   });
   s.type('[data-fb="p1"]', "plus court");
