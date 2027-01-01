@@ -324,13 +324,16 @@ func (s *Studio) loopStatuses(now time.Time) []LoopHealth {
 // connectionIssues : ce que chaque backend expose. LinkedIn donne la date
 // d'expiration du jeton ; xapi dit seulement si le jeton est présent ;
 // agentx (cookies) n'expose rien : le compte est alors listé comme non suivi.
-func (s *Studio) connectionIssues(d *Data, now time.Time) ([]ConnectionIssue, []string) {
+func (s *Studio) connectionIssues(d *Data, now time.Time, snap *liSnapshot) ([]ConnectionIssue, []string) {
 	issues := []ConnectionIssue{}
 	unmon := []string{}
 	for _, a := range d.Accounts {
 		switch {
 		case isLinkedIn(a) && a.Backend == "linkedin":
-			st := liStateOf(s.liTokens().get(a.Name), now)
+			if snap == nil {
+				snap = s.liTokens().snapshot()
+			}
+			st := liStateOf(snap.get(a.Name), now)
 			switch st.State {
 			case "expired":
 				issues = append(issues, ConnectionIssue{Account: a.Name, Backend: a.Backend, State: "expired", ExpireAt: st.ExpiresAt, DaysLeft: st.DaysLeft, Detail: "jeton LinkedIn expiré : reconnectez le compte"})
@@ -357,6 +360,10 @@ func (s *Studio) connectionIssues(d *Data, now time.Time) ([]ConnectionIssue, []
 
 // ControlReport rassemble tout ce qu'il faut voir d'un coup d'œil.
 func (s *Studio) ControlReport(d *Data) ControlReport {
+	return s.controlReportWithTokens(d, nil)
+}
+
+func (s *Studio) controlReportWithTokens(d *Data, snap *liSnapshot) ControlReport {
 	now := s.now()
 	r := ControlReport{At: now.UTC(), Accounts: []PausedAccount{}, Uncertain: []UncertainPost{}}
 	for _, a := range d.Accounts {
@@ -364,7 +371,7 @@ func (s *Studio) ControlReport(d *Data) ControlReport {
 	}
 	r.Loops = s.loopStatuses(now)
 	r.Late = lateAfter(d, now)
-	r.Connections, r.Unmonitored = s.connectionIssues(d, now)
+	r.Connections, r.Unmonitored = s.connectionIssues(d, now, snap)
 	for _, p := range d.Posts {
 		if p.Status != StatusUncertain {
 			continue

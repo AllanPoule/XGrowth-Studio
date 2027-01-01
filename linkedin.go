@@ -123,13 +123,20 @@ type liTokens struct{ dir string }
 
 var liTokensMu sync.Mutex
 
+// liReadFile et liSyncFile sont des points d'injection pour les tests
+// (comptage de lectures/écritures et pannes simulées).
+var (
+	liReadFile = os.ReadFile
+	liSyncFile = func(f *os.File) error { return f.Sync() }
+)
+
 func liKey(account string) string { return strings.ToLower(strings.TrimSpace(account)) }
 
 func (t liTokens) path() string { return filepath.Join(t.dir, "linkedin.json") }
 
 func (t liTokens) read() (*liFile, error) {
 	f := &liFile{Accounts: map[string]*liToken{}}
-	b, err := os.ReadFile(t.path())
+	b, err := liReadFile(t.path())
 	if errors.Is(err, os.ErrNotExist) {
 		return f, nil
 	}
@@ -145,17 +152,35 @@ func (t liTokens) read() (*liFile, error) {
 	return f, nil
 }
 
-// get renvoie une copie du jeton d'un compte (nil si absent).
-func (t liTokens) get(account string) *liToken {
+// liSnapshot est une lecture figée de linkedin.json pour la durée d'une requête
+// ou d'un passage : une seule lecture disque, puis des accès en mémoire.
+type liSnapshot struct {
+	accounts map[string]*liToken
+}
+
+func (t liTokens) snapshot() *liSnapshot {
 	f, err := t.read()
 	if err != nil {
+		return &liSnapshot{}
+	}
+	return &liSnapshot{accounts: f.Accounts}
+}
+
+// get renvoie une copie du jeton d'un compte depuis le cliché (nil si absent).
+func (s *liSnapshot) get(account string) *liToken {
+	if s == nil || s.accounts == nil {
 		return nil
 	}
-	if tok := f.Accounts[liKey(account)]; tok != nil {
+	if tok := s.accounts[liKey(account)]; tok != nil {
 		c := *tok
 		return &c
 	}
 	return nil
+}
+
+// get renvoie une copie du jeton d'un compte (nil si absent).
+func (t liTokens) get(account string) *liToken {
+	return t.snapshot().get(account)
 }
 
 // update lit, modifie et réécrit linkedin.json (atomique, 0600) sous verrou.
@@ -196,7 +221,7 @@ func (t liTokens) update(fn func(f *liFile)) error {
 		tmp.Close()
 		return err
 	}
-	if err := tmp.Sync(); err != nil {
+	if err := liSyncFile(tmp); err != nil {
 		tmp.Close()
 		return err
 	}
@@ -244,11 +269,20 @@ func (s *Studio) liTokens() liTokens { return liTokens{dir: filepath.Dir(s.store
 
 // linkedinStates : l'état de connexion de chaque compte LinkedIn.
 func (s *Studio) linkedinStates(d *Data) map[string]LinkedInState {
+	return s.linkedinStatesWithTokens(d, nil)
+}
+
+func (s *Studio) linkedinStatesWithTokens(d *Data, snap *liSnapshot) map[string]LinkedInState {
 	out := map[string]LinkedInState{}
+	now := s.now()
 	for _, a := range d.Accounts {
-		if isLinkedIn(a) {
-			out[a.Name] = liStateOf(s.liTokens().get(a.Name), s.now())
+		if !isLinkedIn(a) {
+			continue
 		}
+		if snap == nil {
+			snap = s.liTokens().snapshot()
+		}
+		out[a.Name] = liStateOf(snap.get(a.Name), now)
 	}
 	return out
 }
@@ -275,35 +309,64 @@ func (s *Studio) LinkedInExpiryWatch() int {
 			}
 		}
 	})
-	logged := 0
+	if len(names) == 0 {
+		return 0
+	}
+	now := s.now()
+	snap := s.liTokens().snapshot()
+	var candidates []string
 	for _, name := range names {
-		tok := s.liTokens().get(name)
+		tok := snap.get(name)
 		if tok == nil || tok.AccessToken == "" {
 			continue
 		}
-		left := tok.ExpiresAt.Sub(s.now())
-		level := liAlertLevel(left)
-		if level <= tok.AlertLevel {
-			continue
+		if liAlertLevel(tok.ExpiresAt.Sub(now)) > tok.AlertLevel {
+			candidates = append(candidates, name)
 		}
-		// on note le seuil d'abord : si l'écriture échoue, rien n'est journalisé
-		// (pas de doublon à chaque passage)
-		if err := s.liTokens().update(func(f *liFile) {
-			if t := f.Accounts[liKey(name)]; t != nil && t.AlertLevel < level {
-				t.AlertLevel = level
-			}
-		}); err != nil {
-			s.logf("alerte d'expiration LinkedIn : échec de l'enregistrement de linkedin.json")
-			continue
-		}
-		msg := "le jeton LinkedIn du compte %s a expiré : reconnectez-le dans le studio"
-		if left > 0 {
-			msg = fmt.Sprintf("le jeton LinkedIn du compte %%s expire dans %d jour(s) : reconnectez-le dans le studio", int(left/(24*time.Hour)))
-		}
-		_ = s.store.Update(func(d *Data) error { d.AddLog("warn", msg, name); return nil })
-		logged++
 	}
-	return logged
+	if len(candidates) == 0 {
+		return 0
+	}
+	type liExpiryAlert struct {
+		name string
+		left time.Duration
+	}
+	var advanced []liExpiryAlert
+	// on note les seuils d'abord en un seul verrou : si l'écriture échoue, rien
+	// n'est journalisé (pas de doublon à chaque passage)
+	if err := s.liTokens().update(func(f *liFile) {
+		advanced = advanced[:0]
+		for _, name := range candidates {
+			t := f.Accounts[liKey(name)]
+			if t == nil || t.AccessToken == "" {
+				continue
+			}
+			left := t.ExpiresAt.Sub(now)
+			level := liAlertLevel(left)
+			if level <= t.AlertLevel {
+				continue
+			}
+			t.AlertLevel = level
+			advanced = append(advanced, liExpiryAlert{name: name, left: left})
+		}
+	}); err != nil {
+		s.logf("alerte d'expiration LinkedIn : échec de l'enregistrement de linkedin.json")
+		return 0
+	}
+	if len(advanced) == 0 {
+		return 0
+	}
+	_ = s.store.Update(func(d *Data) error {
+		for _, a := range advanced {
+			msg := "le jeton LinkedIn du compte %s a expiré : reconnectez-le dans le studio"
+			if a.left > 0 {
+				msg = fmt.Sprintf("le jeton LinkedIn du compte %%s expire dans %d jour(s) : reconnectez-le dans le studio", int(a.left/(24*time.Hour)))
+			}
+			d.AddLog("warn", msg, a.name)
+		}
+		return nil
+	})
+	return len(advanced)
 }
 
 // ---------------------------------------------------------------- échappement du texte

@@ -125,6 +125,13 @@ func buildHandler(st *Studio, opt ServeOptions) http.Handler {
 		for _, a := range d.Accounts {
 			perf[a.Name] = ComputePerfDigest(d, a.Name, st.now())
 		}
+		var liSnap *liSnapshot
+		for _, a := range d.Accounts {
+			if isLinkedIn(a) {
+				liSnap = st.liTokens().snapshot()
+				break
+			}
+		}
 		// Les listes vides partent en [] et jamais en null : l'interface les
 		// parcourt sans test (un studio sans aucun post plantait à l'affichage).
 		reply(w, map[string]any{
@@ -135,8 +142,8 @@ func buildHandler(st *Studio, opt ServeOptions) http.Handler {
 			"campaigns": orEmpty(d.Campaigns), "candidates": orEmpty(sortedCandidates(d.Candidates, 300)), "campaignStats": campaignStats(d, time.Now()),
 			"commentsDefault": DefaultCommentsPrompt,
 			"defaults":        map[string]any{"prompts": DefaultPrompts, "postTypes": DefaultPostTypes, "linkedin": map[string]any{"maxChars": linkedinMaxChars, "lines": linkedinLines}},
-			"linkedin":        map[string]any{"configured": st.liCfg().configured(), "accounts": st.linkedinStates(d)},
-			"control":         st.ControlReport(d),
+			"linkedin":        map[string]any{"configured": st.liCfg().configured(), "accounts": st.linkedinStatesWithTokens(d, liSnap)},
+			"control":         st.controlReportWithTokens(d, liSnap),
 			"inbox":           orEmpty(inboxView(d, 300)), "inboxState": inboxStatus(d, st.now()),
 			"log": orEmpty(logs), "calendar": orEmpty(calendar(d, 21, time.Now())),
 			"ai": map[string]string{"provider": ai.AIProvider, "model": ai.Model}, "version": version,
