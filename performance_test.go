@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -1840,37 +1841,42 @@ func TestPerfPartialFailureRetriesOnlyFailedAccount(t *testing.T) {
 func TestPerfShutdownKeepsRemainingAccountsDue(t *testing.T) {
 	e := newEnv(t)
 	addPerfAccount(t, e, "second")
+	addPerfAccount(t, e, "trois")
 	perfFixture(t, e, "main")
 	perfFixture(t, e, "second")
+	perfFixture(t, e, "trois")
 	recentPerf(t, e, e.now.Add(-8*24*time.Hour))
 	recentPosts(t, e, "second")
+	recentPosts(t, e, "trois")
 	e.tune(t, nil, func(s *Settings) { s.AutoPerfAnalysis = true })
 	ctx, cancel := context.WithCancel(context.Background())
-	var asked []string
+	var mu sync.Mutex
+	asked := map[string]int{}
 	e.ai.fail = func(user string) error {
-		for _, a := range []string{"main", "second"} {
+		mu.Lock()
+		for _, a := range []string{"main", "second", "trois"} {
 			if strings.Contains(user, a+"_") {
-				asked = append(asked, a)
+				asked[a]++
 			}
 		}
-		cancel() // l'arrêt arrive pendant l'appel pour main, qui aboutit
+		mu.Unlock()
+		cancel() // l'arrêt arrive pendant les appels en cours, qui aboutissent
 		return nil
 	}
 	start := e.now
 	e.st.Tick(ctx)
-	if len(asked) != 1 || asked[0] != "main" {
-		t.Fatalf("premier passage : appels %v, attendu main seul", asked)
+	if asked["trois"] != 0 || asked["main"]+asked["second"] == 0 {
+		t.Fatalf("premier passage : appels %v, attendu au moins un appel en cours et trois non lancé", asked)
 	}
 	d := e.st.store.Snapshot()
-	wantState(t, d, "main", start, 0, time.Time{})
-	wantState(t, d, "second", start.Add(-8*24*time.Hour), 0, time.Time{})
-	// redémarrage une minute plus tard : second est repris tout de suite
+	wantState(t, d, "trois", start.Add(-8*24*time.Hour), 0, time.Time{})
+	// redémarrage une minute plus tard : les comptes non lancés (dont trois) sont repris tout de suite
 	e.now = start.Add(time.Minute)
 	e.st.Tick(context.Background())
-	if len(asked) != 2 || asked[1] != "second" {
-		t.Fatalf("après le redémarrage : appels %v, attendu main puis second", asked)
+	if asked["main"] != 1 || asked["second"] != 1 || asked["trois"] != 1 {
+		t.Fatalf("après le redémarrage : appels %v, attendu 1 chacun", asked)
 	}
-	wantState(t, e.st.store.Snapshot(), "second", e.now, 0, time.Time{})
+	wantState(t, e.st.store.Snapshot(), "trois", e.now, 0, time.Time{})
 }
 
 // Défaut A4 de l'audit, sans état par compte (ancien data.json ou installation
@@ -3102,4 +3108,174 @@ func TestPerfRemoveAccountOnLegacyDataKeepsOtherDate(t *testing.T) {
 	if at := perfLastAt(s, "main"); at == nil || !at.Equal(last) {
 		t.Fatalf("l'autre compte a perdu la date globale : %v", at)
 	}
+}
+
+// Vérifie que 2 comptes dus s'exécutent en parallèle et que 4 comptes dus ne
+// dépassent jamais aiMaxConcurrent (2) appels simultanés, en mode planifié
+// (TickAI) comme en mode manuel (AnalyzePerformance).
+func TestPerfParallelConcurrencyAndCap(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		manual bool
+	}{
+		{name: "TickAI", manual: false},
+		{name: "AnalyzePerformance", manual: true},
+	} {
+		t.Run(tc.name+"/deux_comptes_en_parallele", func(t *testing.T) {
+			e := newEnv(t)
+			e.st.logf = func(string, ...any) {}
+			e.st.backendFor = func(*Account) (XBackend, error) { return nil, errors.New("X fictif injoignable") }
+			addPerfAccount(t, e, "deux")
+			perfFixture(t, e, "main")
+			perfFixture(t, e, "deux")
+			freshMetrics(t, e)
+			e.tune(t, nil, func(s *Settings) { s.AutoPerfAnalysis = true })
+
+			entered := make(chan struct{}, 2)
+			release := make(chan struct{})
+			e.ai.fail = func(user string) error {
+				if !strings.Contains(user, "<signaux>") {
+					return nil
+				}
+				entered <- struct{}{}
+				select {
+				case <-release:
+				case <-time.After(3 * time.Second):
+					t.Error("les deux comptes n'ont pas démarré en parallèle")
+				}
+				return nil
+			}
+			done := make(chan error, 1)
+			go func() {
+				if tc.manual {
+					_, err := e.st.AnalyzePerformance(t.Context(), "")
+					done <- err
+				} else {
+					e.st.TickAI(t.Context())
+					done <- nil
+				}
+			}()
+			for i := range 2 {
+				select {
+				case <-entered:
+				case <-time.After(3 * time.Second):
+					close(release)
+					t.Fatalf("seul %d compte(s) en vol en même temps, attendu 2", i)
+				}
+			}
+			close(release)
+			if err := <-done; err != nil {
+				t.Fatal(err)
+			}
+			if n := e.ai.count(); n != 2 {
+				t.Fatalf("%d appel(s) IA, attendu 2", n)
+			}
+		})
+
+		t.Run(tc.name+"/plafond_aiMaxConcurrent", func(t *testing.T) {
+			e := newEnv(t)
+			e.st.logf = func(string, ...any) {}
+			e.st.backendFor = func(*Account) (XBackend, error) { return nil, errors.New("X fictif injoignable") }
+			for _, name := range []string{"deux", "trois", "quatre"} {
+				addPerfAccount(t, e, name)
+			}
+			for _, name := range []string{"main", "deux", "trois", "quatre"} {
+				perfFixture(t, e, name)
+			}
+			freshMetrics(t, e)
+			e.tune(t, nil, func(s *Settings) { s.AutoPerfAnalysis = true })
+
+			var inFlight, maxInFlight atomic.Int32
+			e.ai.fail = func(user string) error {
+				if !strings.Contains(user, "<signaux>") {
+					return nil
+				}
+				cur := inFlight.Add(1)
+				for {
+					prev := maxInFlight.Load()
+					if cur <= prev || maxInFlight.CompareAndSwap(prev, cur) {
+						break
+					}
+				}
+				time.Sleep(15 * time.Millisecond)
+				inFlight.Add(-1)
+				return nil
+			}
+			if tc.manual {
+				res, err := e.st.AnalyzePerformance(t.Context(), "")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(res.Accounts) != 4 {
+					t.Fatalf("%d compte(s), attendu 4", len(res.Accounts))
+				}
+			} else {
+				e.st.TickAI(t.Context())
+			}
+			if n := e.ai.count(); n != 4 {
+				t.Fatalf("%d appel(s) IA, attendu 4", n)
+			}
+			if got := maxInFlight.Load(); got != aiMaxConcurrent {
+				t.Fatalf("concurrence maximale = %d, attendu %d", got, aiMaxConcurrent)
+			}
+		})
+	}
+}
+
+// Même lorsque le second compte finit avant le premier, PerfResult.Accounts,
+// RuleProposals, Data.Log et PerfState restent dans l'ordre canonique de
+// d.Accounts.
+func TestPerfParallelDeterministicOrder(t *testing.T) {
+	e := newEnv(t)
+	e.st.logf = func(string, ...any) {}
+	addPerfAccount(t, e, "deux")
+	perfFixture(t, e, "main")
+	perfFixture(t, e, "deux")
+	// différencie le nombre de posts éligibles pour vérifier l'ordre du journal
+	e.publish(t, measured{id: "deux_extra", account: "deux", rate: 3, text: "Post supplémentaire deux"})
+
+	deuxDone := make(chan struct{})
+	e.ai.fail = func(user string) error {
+		if strings.Contains(user, "main_") {
+			select {
+			case <-deuxDone:
+			case <-time.After(3 * time.Second):
+				t.Error("deux ne s'est pas terminé avant main")
+			}
+		} else if strings.Contains(user, "deux_") {
+			close(deuxDone)
+		}
+		return nil
+	}
+	res, err := e.st.AnalyzePerformance(t.Context(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Accounts) != 2 || res.Accounts[0].Account != "main" || res.Accounts[1].Account != "deux" {
+		t.Fatalf("ordre de res.Accounts = %+v, attendu [main, deux]", res.Accounts)
+	}
+	d := e.st.store.Snapshot()
+	rules := perfRules(d)
+	if len(rules) < 2 {
+		t.Fatalf("%d règle(s), attendu au moins 2", len(rules))
+	}
+	seenDeux := false
+	for _, r := range rules {
+		if r.Account == "deux" {
+			seenDeux = true
+		} else if r.Account == "main" && seenDeux {
+			t.Fatalf("règle de main enregistrée après une règle de deux : %+v", rules)
+		}
+	}
+	var perfLogs []string
+	for _, l := range d.Log {
+		if strings.HasPrefix(l.Message, "analyse des performances :") {
+			perfLogs = append(perfLogs, l.Message)
+		}
+	}
+	if len(perfLogs) != 2 || !strings.Contains(perfLogs[0], "10 post(s)") || !strings.Contains(perfLogs[1], "11 post(s)") {
+		t.Fatalf("ordre du journal = %q, attendu main (10 posts) puis deux (11 posts)", perfLogs)
+	}
+	wantState(t, d, "main", e.now, 0, time.Time{})
+	wantState(t, d, "deux", e.now, 0, time.Time{})
 }

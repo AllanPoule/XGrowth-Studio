@@ -16,6 +16,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 	"unicode"
@@ -462,8 +463,9 @@ func (s *Studio) AnalyzePerformance(ctx context.Context, account string) (*PerfR
 // (perfAccountDue) sont analysés, et si elle échoue entièrement, la ligne de
 // journal qui dit quand aura lieu le nouvel essai est ajoutée dans la même
 // écriture que le reste, car une analyse ne fait qu'un store.Update (§4.3.1).
-// L'analyse automatique écrit en plus une réservation avant chaque appel IA
-// (reserveAI), retirée par cet Update ; l'analyse manuelle n'en a pas besoin.
+// L'analyse automatique écrit en plus une réservation groupée avant les appels
+// IA (reserveAIBatch), retirée par cet Update ; l'analyse manuelle n'en a pas
+// besoin.
 func (s *Studio) analyzePerformance(ctx context.Context, account string, auto bool) (*PerfResult, error) {
 	// sans ce verrou, deux analyses partent du même instantané : deux appels
 	// IA par compte et deux séries de propositions (audits A6 et B3).
@@ -487,21 +489,21 @@ func (s *Studio) analyzePerformance(ctx context.Context, account string, auto bo
 		accounts = d.Accounts
 	}
 	type pending struct {
+		acc *Account
 		res *PerfAccountResult
 		dg  PerfDigest
 		out perfOut
+		err error
+		ran bool
 	}
 	res := &PerfResult{Accounts: []*PerfAccountResult{}}
-	var todo []*pending
-	attempted := 0   // appels IA tentés, réussis ou non
+	var work []*pending
+	workByRes := map[*PerfAccountResult]*pending{}
 	var failed error // première erreur d'un compte
-	// comptes dont l'état change : passage réussi (avec ou sans appel IA) ou
-	// échec de l'appel IA ; un compte interrompu n'est dans aucune des deux
-	var passed, aiFailed []string
 	interrupted := false
-	var asked []string    // comptes demandés à l'IA : leur réservation est à retirer
-	var notReserved error // réservation refusée par le disque
-accounts:
+
+	// Phase 1 : préparation dans l'ordre canonique de d.Accounts, puis
+	// réservation groupée sur disque en mode automatique.
 	for _, a := range accounts {
 		if isLinkedIn(a) || (auto && !perfAccountDue(d, a.Name, now)) {
 			continue
@@ -525,53 +527,128 @@ accounts:
 			}
 			interrupted = true
 		default:
-			p := &pending{res: ar, dg: dg}
-			if auto {
-				// l'essai est écrit avant l'appel : tant que data.json
-				// refuse l'écriture, l'IA n'est pas appelée, même après un
-				// redémarrage. Le compte sort du bilan et reste dû.
-				if _, err := s.reserveAI(aiPerf, a.Name, nil); err != nil {
-					res.Accounts = res.Accounts[:len(res.Accounts)-1]
-					if errors.Is(err, errAINotDue) {
-						continue
-					}
-					notReserved = err
-					break accounts
+			p := &pending{acc: a, res: ar, dg: dg}
+			work = append(work, p)
+			workByRes[ar] = p
+		}
+	}
+	if auto && len(work) > 0 {
+		names := make([]string, len(work))
+		for i, w := range work {
+			names[i] = w.acc.Name
+		}
+		// l'essai est écrit avant les appels : tant que data.json refuse
+		// l'écriture, aucune IA n'est appelée, même après un redémarrage.
+		reserved, err := s.reserveAIBatch(aiPerf, names)
+		if err != nil && !errors.Is(err, errAINotDue) {
+			return nil, &perfError{msg: errPerfReserve.Error(), cause: errors.Join(errPerfReserve, err)}
+		}
+		if len(reserved) < len(work) {
+			keep := make(map[string]bool, len(reserved))
+			for _, name := range reserved {
+				keep[name] = true
+			}
+			drop := map[*PerfAccountResult]bool{}
+			keptWork := work[:0]
+			for _, w := range work {
+				if keep[w.acc.Name] {
+					keptWork = append(keptWork, w)
+				} else {
+					drop[w.res] = true
+					delete(workByRes, w.res)
 				}
 			}
-			asked = append(asked, a.Name)
-			attempted++
-			if err := s.aiFor(a).JSON(ctx, perfSystem, perfRequest(d, a, dg), perfSchema, &p.out); err != nil {
-				ar.Error = perfErrorKind(err)
+			work = keptWork
+			keptRes := res.Accounts[:0]
+			for _, ar := range res.Accounts {
+				if !drop[ar] {
+					keptRes = append(keptRes, ar)
+				}
+			}
+			res.Accounts = keptRes
+		}
+	}
+	if auto && len(res.Accounts) == 0 {
+		return res, nil // plus aucun compte dû depuis la vérification de Tick
+	}
+
+	// Phase 2 : appels IA bornés à aiMaxConcurrent en parallèle, sans partage
+	// mutable ; agrégation ensuite dans l'ordre canonique de res.Accounts.
+	if len(work) > 0 {
+		jobs := make(chan *pending, len(work))
+		for _, w := range work {
+			jobs <- w
+		}
+		close(jobs)
+		var wg sync.WaitGroup
+		for range min(aiMaxConcurrent, len(work)) {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for w := range jobs {
+					if err := ctx.Err(); err != nil {
+						w.err = err
+						continue
+					}
+					w.ran = true
+					w.err = s.aiFor(w.acc).JSON(ctx, perfSystem, perfRequest(d, w.acc, w.dg), perfSchema, &w.out)
+				}
+			}()
+		}
+		wg.Wait()
+	}
+
+	var todo []*pending
+	attempted := 0 // appels IA tentés, réussis ou non
+	// comptes dont l'état change : passage réussi (avec ou sans appel IA) ou
+	// échec de l'appel IA ; un compte interrompu n'est dans aucune des deux
+	var passed, aiFailed []string
+	var asked []string // comptes demandés (ou réservés) à l'IA : leur réservation est à retirer
+	for _, ar := range res.Accounts {
+		switch {
+		case ar.Skipped != "":
+			passed = append(passed, ar.Account)
+		case ar.Error != "":
+			// déjà interrompu en phase 1
+		default:
+			w := workByRes[ar]
+			if auto || w.ran {
+				asked = append(asked, ar.Account)
+			}
+			if !w.ran {
+				ar.Error = perfErrorKind(w.err)
 				if failed == nil {
-					failed = err
+					failed = w.err
+				}
+				interrupted = true
+				continue
+			}
+			attempted++
+			if w.err != nil {
+				ar.Error = perfErrorKind(w.err)
+				if failed == nil {
+					failed = w.err
 				}
 				// un appel coupé par l'arrêt du studio ne dit rien du
 				// fournisseur : le compte est repris au prochain passage
 				if errors.Is(ctx.Err(), context.Canceled) {
 					interrupted = true
 				} else {
-					aiFailed = append(aiFailed, a.Name)
+					aiFailed = append(aiFailed, ar.Account)
 					// le message du fournisseur peut contenir du texte de
 					// post, un secret ou un chemin : seule la catégorie fixe
 					// va au journal du processus, comme dans data.json et
 					// l'erreur renvoyée (audit B4, LOT1-T14)
-					s.logf("analyse des performances : échec de l'appel IA (%s)", perfErrorKind(err))
+					s.logf("analyse des performances : échec de l'appel IA (%s)", perfErrorKind(w.err))
 				}
 				continue
 			}
-			todo = append(todo, p)
-		}
-		if ar.Skipped != "" || ar.Error == "" {
-			passed = append(passed, a.Name)
+			todo = append(todo, w)
+			passed = append(passed, ar.Account)
 		}
 	}
-	if notReserved != nil && len(res.Accounts) == 0 {
-		return nil, &perfError{msg: errPerfReserve.Error(), cause: errors.Join(errPerfReserve, notReserved)}
-	}
-	if auto && len(res.Accounts) == 0 {
-		return res, nil // plus aucun compte dû depuis la vérification de Tick
-	}
+
+	// Phase 3 : écriture unique dans data.json.
 	allFailed := failed != nil && len(todo) == 0
 	err = s.store.Update(func(d *Data) error {
 		// l'appel est terminé : la suite dépend de PerfState, et un compte

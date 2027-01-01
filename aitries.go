@@ -277,6 +277,40 @@ func (s *Studio) reserveAI(kind, account string, ids []string) (int, error) {
 	return try, err
 }
 
+// reserveAIBatch réserve en une seule écriture (Store.Reserve) la file de
+// chaque compte dû de accounts. Les comptes dont la file attend déjà
+// (aiQueueWaiting) sont écartés sans bloquer les autres ; si aucun compte
+// n'est réservable, renvoie errAINotDue sans écrire.
+func (s *Studio) reserveAIBatch(kind string, accounts []string) ([]string, error) {
+	if len(accounts) == 0 {
+		return nil, nil
+	}
+	var reserved []string
+	err := s.store.Reserve(func(d *Data) error {
+		now := s.now().UTC()
+		reserved = reserved[:0]
+		for _, account := range accounts {
+			if d.aiQueueWaiting(kind, account, now) {
+				continue
+			}
+			if d.AITries == nil {
+				d.AITries = map[string]AITry{}
+			}
+			q := aiQueueKey(kind, account)
+			d.AITries[q] = AITry{Count: d.AITries[q].Count + 1, At: now}
+			reserved = append(reserved, account)
+		}
+		if len(reserved) == 0 {
+			return errAINotDue
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return reserved, nil
+}
+
 // aiLog écrit la ligne de journal d'un essai.
 func (s *Studio) aiLog(level, format string, args ...any) {
 	_ = s.store.Update(func(d *Data) error { d.AddLog(level, format, args...); return nil })

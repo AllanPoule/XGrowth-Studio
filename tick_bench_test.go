@@ -208,6 +208,116 @@ func BenchmarkStateLarge(b *testing.B) {
 	}
 }
 
+// BenchmarkAnalyzePerformanceMultiAccount mesure l'analyse multi-comptes
+// (4 comptes dus, latence IA simulée de 20 ms) en mode automatique (avec
+// réservations durables) et en mode manuel, ainsi que le nombre d'écritures
+// complètes de data.json par exécution.
+func BenchmarkAnalyzePerformanceMultiAccount(b *testing.B) {
+	accounts := []string{"main", "deux", "trois", "quatre"}
+	const aiLatency = 20 * time.Millisecond
+	for _, tc := range []struct {
+		name string
+		auto bool
+	}{
+		{name: "auto", auto: true},
+		{name: "manual", auto: false},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			store, err := OpenStore(b.TempDir())
+			if err != nil {
+				b.Fatal(err)
+			}
+			now := time.Date(2026, 11, 18, 8, 0, 0, 0, time.UTC)
+			ai := &fakeAI{fail: func(string) error {
+				time.Sleep(aiLatency)
+				return nil
+			}}
+			s := NewStudio(store)
+			s.ai = func(Settings) AI { return ai }
+			s.backendFor = func(*Account) (XBackend, error) { return nil, errors.New("X fictif injoignable") }
+			s.now = func() time.Time { return now }
+			s.logf = func(string, ...any) {}
+			for _, name := range accounts {
+				if err := s.SaveAccount(&Account{Name: name, Handle: "@" + name, Backend: "dryrun", Timezone: "UTC",
+					Slots: []string{"09:00"}, DailyLimit: 2}); err != nil {
+					b.Fatal(err)
+				}
+			}
+			pub := now.Add(-10 * 24 * time.Hour)
+			if err := store.Update(func(d *Data) error {
+				d.Settings.AutoPerfAnalysis = true
+				d.Settings.PostTypes = DefaultPostTypes
+				for _, a := range accounts {
+					for i, r := range []float64{5, 6, 7, 8} {
+						id := fmt.Sprintf("%s_u%d", a, i)
+						d.Posts = append(d.Posts, &Post{ID: id, Account: a, Kind: "post", PostType: "utile",
+							Text: fmt.Sprintf("Astuce fictive numéro %d", i), Status: StatusPublished, PublishedAt: &pub,
+							TweetID: "9" + id, CreatedAt: pub, UpdatedAt: pub,
+							Metrics: &Metrics{Views: 1000, EngagementRate: r, UpdatedAt: pub.Add(72 * time.Hour)}})
+					}
+					for i, r := range []float64{2, 2, 3, 3, 3} {
+						id := fmt.Sprintf("%s_o%d", a, i)
+						d.Posts = append(d.Posts, &Post{ID: id, Account: a, Kind: "post",
+							Text: fmt.Sprintf("Note fictive %d", i), Status: StatusPublished, PublishedAt: &pub,
+							TweetID: "9" + id, CreatedAt: pub, UpdatedAt: pub,
+							Metrics: &Metrics{Views: 1000, EngagementRate: r, UpdatedAt: pub.Add(72 * time.Hour)}})
+					}
+					id := a + "_reply"
+					d.Posts = append(d.Posts, &Post{ID: id, Account: a, Kind: "reply", Text: "Ma réponse fictive",
+						Status: StatusPublished, PublishedAt: &pub, TweetID: "9" + id, CreatedAt: pub, UpdatedAt: pub,
+						Metrics: &Metrics{Views: 1000, EngagementRate: 1.5, UpdatedAt: pub.Add(72 * time.Hour)}})
+				}
+				return nil
+			}); err != nil {
+				b.Fatal(err)
+			}
+			var full int64
+			measuring := false
+			orig := syncFile
+			b.Cleanup(func() { syncFile = orig })
+			syncFile = func(f *os.File) error {
+				if measuring {
+					if fi, err := f.Stat(); err == nil && !fi.IsDir() && f.Name() == s.store.path+".tmp" {
+						full++
+					}
+				}
+				return orig(f)
+			}
+			ctx := context.Background()
+			if tc.auto {
+				ctx = schedulerCtx(ctx)
+			}
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				b.StopTimer()
+				if err := store.Update(func(d *Data) error {
+					d.Settings.PerfState = nil
+					d.Settings.LastPerfAnalysisAt = nil
+					d.RuleProposals = nil
+					d.AITries = nil
+					d.Log = nil
+					return nil
+				}); err != nil {
+					b.Fatal(err)
+				}
+				measuring = true
+				b.StartTimer()
+				res, err := s.analyzePerformance(ctx, "", tc.auto)
+				b.StopTimer()
+				measuring = false
+				if err != nil {
+					b.Fatal(err)
+				}
+				if len(res.Accounts) != len(accounts) {
+					b.Fatalf("%d compte(s) analysé(s), attendu %d", len(res.Accounts), len(accounts))
+				}
+				b.StartTimer()
+			}
+			b.ReportMetric(float64(full)/float64(b.N), "data-writes/op")
+		})
+	}
+}
+
 const benchLargeBytes = 5_000_000
 
 // fillStore ajoute des contenus de veille fictifs, déjà ignorés, jusqu'à ce que

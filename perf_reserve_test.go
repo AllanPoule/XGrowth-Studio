@@ -6,7 +6,9 @@ package main
 import (
 	"errors"
 	"fmt"
+	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -120,24 +122,133 @@ func TestPerfAIErrorReleasesReservation(t *testing.T) {
 	}
 }
 
-// Deux comptes dus, disque plein après l'appel du premier : son résultat est
-// gardé, le second n'est pas demandé et reste dû.
+// Deux comptes dus : réservation groupée en amont. Disque plein avant la
+// réservation : aucun appel IA. Disque plein après la réservation (pendant les
+// appels) : les deux comptes ont une réservation durable sur disque pendant
+// leurs appels, leurs résultats sont gardés en mémoire (errPerfSave), puis
+// enregistrés au retour du disque sans nouvel appel IA.
 func TestPerfSecondAccountNotCalledWithoutReservation(t *testing.T) {
+	t.Run("disque plein avant la réservation groupée", func(t *testing.T) {
+		e := perfDueEnv(t)
+		addPerfAccount(t, e, "deux")
+		perfFixture(t, e, "deux")
+		full := true
+		nearlyFull(t, &full)
+		e.st.TickAI(t.Context())
+		d := e.st.store.Snapshot()
+		if n := e.ai.count(); n != 0 || len(perfRules(d)) != 0 || !perfAccountDue(d, "main", e.now) || !perfAccountDue(d, "deux", e.now) {
+			t.Fatalf("%d appel(s), %d règle(s) ; attendu 0 appel et les deux comptes encore dus", n, len(perfRules(d)))
+		}
+		disk := onDisk(t, e)
+		if _, ok := disk.AITries[aiQueueKey(aiPerf, "main")]; ok {
+			t.Fatal("réservation écrite pour main malgré l'échec du disque")
+		}
+		if _, ok := disk.AITries[aiQueueKey(aiPerf, "deux")]; ok {
+			t.Fatal("réservation écrite pour deux malgré l'échec du disque")
+		}
+	})
+
+	t.Run("disque plein après la réservation groupée", func(t *testing.T) {
+		e := perfDueEnv(t)
+		addPerfAccount(t, e, "deux")
+		perfFixture(t, e, "deux")
+		full := false
+		nearlyFull(t, &full)
+		var once sync.Once
+		e.ai.fail = func(string) error {
+			disk := onDisk(t, e)
+			if _, ok := disk.AITries[aiQueueKey(aiPerf, "main")]; !ok {
+				t.Error("appel IA sans réservation sur disque pour main")
+			}
+			if _, ok := disk.AITries[aiQueueKey(aiPerf, "deux")]; !ok {
+				t.Error("appel IA sans réservation sur disque pour deux")
+			}
+			once.Do(func() { full = true })
+			return nil
+		}
+		e.st.TickAI(t.Context())
+		d := e.st.store.Snapshot()
+		if n := e.ai.count(); n != 2 || len(perfRules(d)) == 0 || perfAccountDue(d, "main", e.now) || perfAccountDue(d, "deux", e.now) {
+			t.Fatalf("%d appel(s), %d règle(s) ; attendu 2 appels, main et deux gardés en mémoire", n, len(perfRules(d)))
+		}
+		// sur disque, les réservations durables sont toujours présentes avant le retour du disque
+		disk := onDisk(t, e)
+		if _, ok := disk.AITries[aiQueueKey(aiPerf, "main")]; !ok {
+			t.Fatal("réservation de main absente sur disque après échec d'enregistrement")
+		}
+		if _, ok := disk.AITries[aiQueueKey(aiPerf, "deux")]; !ok {
+			t.Fatal("réservation de deux absente sur disque après échec d'enregistrement")
+		}
+		full, e.ai.fail = false, nil
+		e.st.TickAI(t.Context())
+		disk = onDisk(t, e)
+		if n := e.ai.count(); n != 2 || perfAccountDue(disk, "main", e.now) || perfAccountDue(disk, "deux", e.now) {
+			t.Fatalf("au retour du disque : %d appel(s), attendu 2 sans nouvel appel et les deux comptes enregistrés", n)
+		}
+		if _, ok := disk.AITries[aiQueueKey(aiPerf, "main")]; ok {
+			t.Fatal("réservation restante pour main après enregistrement")
+		}
+		if _, ok := disk.AITries[aiQueueKey(aiPerf, "deux")]; ok {
+			t.Fatal("réservation restante pour deux après enregistrement")
+		}
+	})
+}
+
+// Quatre comptes dus en mode automatique : au plus 2 écritures complètes de
+// data.json (1 réservation groupée Store.Reserve + 1 Store.Update final).
+func TestPerfBatchReserveAtMostTwoDataWrites(t *testing.T) {
+	e := perfDueEnv(t)
+	for _, name := range []string{"deux", "trois", "quatre"} {
+		addPerfAccount(t, e, name)
+		perfFixture(t, e, name)
+	}
+	writes := 0
+	orig := syncFile
+	t.Cleanup(func() { syncFile = orig })
+	syncFile = func(f *os.File) error {
+		if fi, err := f.Stat(); err == nil && !fi.IsDir() && f.Name() == e.st.store.path+".tmp" {
+			writes++
+		}
+		return orig(f)
+	}
+	res, err := e.st.analyzePerformance(schedulerCtx(t.Context()), "", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Accounts) != 4 || e.ai.count() != 4 {
+		t.Fatalf("%d compte(s), %d appel(s) IA, attendu 4 et 4", len(res.Accounts), e.ai.count())
+	}
+	if writes != 2 {
+		t.Fatalf("%d écriture(s) complète(s) de data.json pour 4 comptes dus, attendu exactement 2", writes)
+	}
+	d := onDisk(t, e)
+	for _, name := range []string{"main", "deux", "trois", "quatre"} {
+		if perfAccountDue(d, name, e.now) {
+			t.Fatalf("compte %s encore dû après l'analyse groupée", name)
+		}
+	}
+}
+
+// Si la file d'un compte attend déjà dans data.json, reserveAIBatch l'écarte
+// sans empêcher les autres comptes dus d'être réservés et analysés.
+func TestPerfBatchReserveSkipsWaitingAccount(t *testing.T) {
 	e := perfDueEnv(t)
 	addPerfAccount(t, e, "deux")
 	perfFixture(t, e, "deux")
-	full := false
-	nearlyFull(t, &full)
-	e.ai.fail = func(string) error { full = true; return nil }
-	e.st.TickAI(t.Context())
-	d := e.st.store.Snapshot()
-	if n := e.ai.count(); n != 1 || len(perfRules(d)) == 0 || perfAccountDue(d, "main", e.now) || !perfAccountDue(d, "deux", e.now) {
-		t.Fatalf("%d appel(s), %d règle(s) ; attendu 1 appel, main fait, deux encore dû", n, len(perfRules(d)))
+	// simule une file déjà en attente pour main lors de la réservation groupée
+	if _, err := e.st.reserveAI(aiPerf, "main", nil); err != nil {
+		t.Fatal(err)
 	}
-	full, e.ai.fail = false, nil
-	e.st.TickAI(t.Context())
-	if n := e.ai.count(); n != 2 || perfAccountDue(onDisk(t, e), "deux", e.now) {
-		t.Fatalf("au retour du disque : %d appel(s), attendu 2", n)
+	reserved, err := e.st.reserveAIBatch(aiPerf, []string{"main", "deux"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(reserved) != 1 || reserved[0] != "deux" {
+		t.Fatalf("comptes réservés %v, attendu [deux]", reserved)
+	}
+	// si tous les comptes attendent déjà, errAINotDue sans erreur disque
+	if _, err := e.st.reserveAIBatch(aiPerf, []string{"main", "deux"}); !errors.Is(err, errAINotDue) {
+		t.Fatalf("erreur %v, attendu errAINotDue", err)
 	}
 }
 
