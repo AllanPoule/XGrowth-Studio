@@ -217,8 +217,16 @@ const isDraft = p => p.status === "draft" || p.status === "failed";
 const shownText = p => isDraft(p) ? edits[p.id] ?? p.text : p.text;
 const keptOpen = new Set(); // notes dépliées : un rendu les laisse dépliées
 document.addEventListener("toggle", e => {
-  const id = e.target.dataset?.kept;
+  const id = e.target?.dataset?.kept;
   if (id) keptOpen[e.target.open ? "add" : "delete"](id);
+  const hid = e.target?.dataset?.history;
+  if (hid && e.target.open && !e.target.dataset.historyLoaded) {
+    const p = S?.posts?.find(x => x.id === hid);
+    if (p && (p.history || []).length) {
+      e.target.insertAdjacentHTML("beforeend", historyItemsHTML(p));
+      e.target.dataset.historyLoaded = "1";
+    }
+  }
 }, true); // « toggle » ne remonte pas : écouté à la descente
 function keptEdit(p) {
   const t = edits[p.id];
@@ -1014,27 +1022,36 @@ function tweetCard(p, mode) {
 
 // Historique d'un brouillon : comparaison mot à mot avec le texte courant, restauration = nouvelle version
 function wordDiff(a, b) {
-  const x = (a || "").split(/(\s+)/), y = (b || "").split(/(\s+)/), n = x.length, m = y.length;
-  if (n * m > 250000) return `<del>${esc(a)}</del> <ins>${esc(b)}</ins>`;
+  const x = (a || "").split(/(\s+)/), y = (b || "").split(/(\s+)/);
+  let start = 0, endX = x.length, endY = y.length;
+  while (start < endX && start < endY && x[start] === y[start]) start++;
+  while (endX > start && endY > start && x[endX - 1] === y[endY - 1]) { endX--; endY-- }
+  if (start === endX && start === endY) return esc(a);
+  const prefix = esc(x.slice(0, start).join("")), suffix = esc(x.slice(endX).join(""));
+  const mx = x.slice(start, endX), my = y.slice(start, endY), n = mx.length, m = my.length;
+  if (n * m > 250000) return `${prefix}<del>${esc(mx.join(""))}</del> <ins>${esc(my.join(""))}</ins>${suffix}`;
   const L = Array.from({ length: n + 1 }, () => new Array(m + 1).fill(0));
-  for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) L[i][j] = x[i] === y[j] ? L[i + 1][j + 1] + 1 : Math.max(L[i + 1][j], L[i][j + 1]);
+  for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) L[i][j] = mx[i] === my[j] ? L[i + 1][j + 1] + 1 : Math.max(L[i + 1][j], L[i][j + 1]);
   let i = 0, j = 0, out = "";
   while (i < n && j < m) {
-    if (x[i] === y[j]) { out += esc(x[i]); i++; j++ }
-    else if (L[i + 1][j] >= L[i][j + 1]) out += `<del>${esc(x[i++])}</del>`;
-    else out += `<ins>${esc(y[j++])}</ins>`;
+    if (mx[i] === my[j]) { out += esc(mx[i]); i++; j++ }
+    else if (L[i + 1][j] >= L[i][j + 1]) out += `<del>${esc(mx[i++])}</del>`;
+    else out += `<ins>${esc(my[j++])}</ins>`;
   }
-  while (i < n) out += `<del>${esc(x[i++])}</del>`;
-  while (j < m) out += `<ins>${esc(y[j++])}</ins>`;
-  return out;
+  while (i < n) out += `<del>${esc(mx[i++])}</del>`;
+  while (j < m) out += `<ins>${esc(my[j++])}</ins>`;
+  return prefix + out + suffix;
+}
+function historyItemsHTML(p) {
+  const h = p.history || [];
+  return h.map((r, i) => ({ r, i })).reverse().map(({ r, i }) => `<div class="mt-8"><div class="row small muted"><span>${fmtDate(r.at)}${r.feedback ? " · " + esc(r.feedback) : ""}</span><span class="spacer"></span>
+      <button class="btn sm ghost" data-act="restore" data-id="${esc(p.id)}" data-idx="${i}">Restaurer cette version</button></div>
+      <div class="small pre-wrap">${wordDiff(r.text, p.text)}</div><div class="small muted">(<del>retiré</del> / <ins>ajouté</ins> par rapport au texte actuel)</div></div>`).join("");
 }
 function historyHTML(p) {
   const h = p.history || [];
   if (!h.length) return "";
-  return `<details class="tw-why blk"><summary class="small muted">Historique (${h.length} version${h.length > 1 ? "s" : ""})</summary>
-    ${h.map((r, i) => ({ r, i })).reverse().map(({ r, i }) => `<div class="mt-8"><div class="row small muted"><span>${fmtDate(r.at)}${r.feedback ? " · " + esc(r.feedback) : ""}</span><span class="spacer"></span>
-      <button class="btn sm ghost" data-act="restore" data-id="${esc(p.id)}" data-idx="${i}">Restaurer cette version</button></div>
-      <div class="small pre-wrap">${wordDiff(r.text, p.text)}</div><div class="small muted">(<del>retiré</del> / <ins>ajouté</ins> par rapport au texte actuel)</div></div>`).join("")}</details>`;
+  return `<details class="tw-why blk" data-history="${esc(p.id)}"><summary class="small muted">Historique (${h.length} version${h.length > 1 ? "s" : ""})</summary></details>`;
 }
 
 // LinkedIn : ligne, visuel et aides de méthode d'un brouillon. Les aides ne

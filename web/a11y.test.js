@@ -634,12 +634,18 @@ test("vCalendar() pose aria-current=\"date\" et « Aujourd'hui » sur aujourd'hu
 
 test("historyHTML() et .tw-why ins/del conservent soulignement, barré, légende et contraste --ink", () => {
   const app = loadStudio({ names: ["historyHTML"] });
-  const root = app.document.querySelector("#root");
-  root.innerHTML = app.historyHTML({
+  const p = {
     id: "d1",
     text: "Bonjour nouveau monde",
     history: [{ at: "2026-01-01T10:00:00Z", text: "Bonjour ancien monde", feedback: "plus direct" }],
-  });
+  };
+  app.setState({ accounts: [], posts: [p], items: [], learnings: [], rules: [], log: [], calendar: [], settings: {} }, []);
+  const root = app.document.querySelector("#root");
+  root.innerHTML = app.historyHTML(p);
+  const details = root.querySelector('details[data-history="d1"]');
+  assert.ok(details, "<details data-history> attendu");
+  details.open = true;
+  app.document.dispatch(details, "toggle");
 
   const ins = root.querySelector(".tw-why ins");
   const del = root.querySelector(".tw-why del");

@@ -50,7 +50,8 @@ function open({ route = "queue", kind = "" } = {}) {
     ...app, d, $, server, hooks, sent,
     area: (id = "p1") => $(`[data-edit="${id}"]`), fb: (id = "p1") => $(`[data-fb="${id}"]`), link: (id = "p1") => $(`[data-rurl="${id}"]`),
     type(el, v) { el.focus(); el.value = v; el.oninput?.({ target: el }); d.dispatch(el, "input") },
-    press(act, id = "p1") { const b = $(`[data-act="${act}"][data-id="${id}"]`); b.focus(); return d.pressEnter().done },
+    openHistory(id = "p1") { const h = $(`details[data-history="${id}"]`); if (h && !h.open) { h.open = true; d.dispatch(h, "toggle") } },
+    press(act, id = "p1") { if (act === "restore") this.openHistory(id); const b = $(`[data-act="${act}"][data-id="${id}"]`); b.focus(); return d.pressEnter().done },
     elsewhere: (id = "p1") => { const p = server.posts.find(x => x.id === id); Object.assign(p, { text: OTHER, version: p.version + 1 }) },
     of: act => sent.filter(x => x.act === act),
     toasts: () => d.querySelectorAll("#toasts-polite .toast-msg").map(t => t.textContent),
@@ -106,7 +107,7 @@ test("panneau refermé pendant l'action : sa saisie n'est pas reposée dans le c
   const app = open(), at = () => app.$("#at-p1"), toggle = () => app.d.click(app.$('[data-act="validate-at"][data-id="p1"]'));
   app.d.concealed = el => !!el.closest(".hidden");
   toggle();
-  const release = await slowly(app, "restore", () => app.d.click(app.$('[data-act="restore"][data-id="p2"]')).done);
+  const release = await slowly(app, "restore", () => { app.openHistory("p2"); return app.d.click(app.$('[data-act="restore"][data-id="p2"]')).done });
   app.type(at(), "2026-01-07T10:00");
   toggle(); // le clic ne déplace pas le focus, comme sur un téléphone
   assert.ok(app.d.activeElement === at());
