@@ -348,6 +348,10 @@ td {padding:13px}
 .ic-text {font-size:14.5px;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:9;-webkit-box-orient:vertical;overflow:hidden}
 .ic-why {margin-top:0;font-size:12.5px}
 .ic-why span {display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden}
+.icard.expanded .ic-text,.icard.expanded .ic-why span {display:block;-webkit-line-clamp:unset;overflow:visible}
+.icard .btn.ic-toggle {align-self:flex-start;padding:2px 6px;min-height:28px;font-size:12px;max-width:100%;white-space:normal;text-align:left;color:var(--ink2)}
+.icard .btn.ic-toggle:focus-visible {outline:2px solid var(--a1);outline-offset:2px}
+.icard .btn.ic-toggle[hidden] {display:none}
 .ic-actions {margin-top:auto;display:flex;flex-direction:column;gap:6px;padding-top:10px;border-top:1px solid var(--line)}
 .ic-actions > .btn.primary {width:100%}
 .ic-row {display:flex;flex-wrap:wrap;align-items:center;gap:2px}

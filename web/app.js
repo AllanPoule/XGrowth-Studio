@@ -970,6 +970,7 @@ function render(fallbackSnap) {
   aidRestore();
   restoreFieldErrors();
   syncEvMore();
+  syncIcMore();
   syncScrollers();
   scrollRestore(scrolls);
   if (!typingRestore(field)) focusRestore(snap, routeChanged);
@@ -1437,6 +1438,31 @@ function syncEvMore() {
 }
 window.addEventListener("resize", syncEvMore);
 
+const icOpen = new Set(); // cartes de veille / Reddit dépliées : un rendu les laisse dépliées
+const itemName = i => isRedditItem(i)
+  ? `le fil r/${String(i.source || "").slice(7)} : « ${excerpt(String(i.text || "").split("\n")[0] || i.text)} »`
+  : `le post de @${i.author || "?"} : « ${excerpt(i.text)} »`;
+const icMoreName = (i, open) => i ? `${evMoreText(open)} : ${itemName(i)}` : evMoreText(open);
+// Caché tant que syncIcMore n'a pas mesuré le texte. L'id est stable : le nom du bouton change avec son état.
+function icMore(i, hasWhy = false) {
+  const id = esc(i.id), open = icOpen.has(i.id);
+  const controls = hasWhy ? `ic-text-${id} ic-why-${id}` : `ic-text-${id}`;
+  return `<button type="button" id="ic-more-${id}" class="btn sm ghost ic-toggle" data-act="ic-toggle" data-id="${id}" aria-expanded="${open}" aria-controls="${controls}" aria-label="${esc(icMoreName(i, open))}" hidden>${evMoreText(open)}</button>`;
+}
+// Le bouton n'est là que si le texte ou la note d'IA est coupé, ou si la carte est dépliée.
+// Celui qui a le focus reste, sinon le focus se perdrait lors d'un redimensionnement.
+function syncIcMore() {
+  for (const b of $$(".ic-toggle")) {
+    const card = b.closest(".icard");
+    const clipped = [".ic-text", ".ic-why span"].some(sel => {
+      const el = $(sel, card);
+      return el && el.scrollHeight > el.clientHeight + 1;
+    });
+    b.hidden = !(icOpen.has(b.dataset.id) || clipped || b === document.activeElement);
+  }
+}
+window.addEventListener("resize", syncIcMore);
+
 function vCalendar(v) {
   // un calendrier = un compte : les jours et les heures sont ceux de son fuseau (celui que le serveur utilise pour programmer)
   const a = acct(curAcc());
@@ -1522,14 +1548,15 @@ function itemCard(i) {
   const sugg = i.suggestion === "keep" ? `<span class="pill ok" title="Suggestion de l'IA">${icon("spark", "ico-12")} Suggéré · ${i.score}/10</span>`
     : i.suggestion === "skip" ? `<span class="pill" title="Suggestion de l'IA : rien n'est ignoré sans vous">Peu pertinent · ${i.score}/10</span>` : "";
   const st = { kept: '<span class="pill accent">Gardé</span>', drafted: '<span class="pill ok">Rédigé</span>', ignored: '<span class="pill bad">Ignoré</span>' }[i.status] || "";
-  const url = safeURL(i.url);
-  return `<article class="card icard ${i.suggestion === "skip" && i.status === "pending" ? "dim" : ""}">
+  const url = safeURL(i.url), id = esc(i.id);
+  return `<article class="card icard${i.suggestion === "skip" && i.status === "pending" ? " dim" : ""}${icOpen.has(i.id) ? " expanded" : ""}">
     <div class="ic-head"><div class="av sm">${esc((i.author || "?")[0])}</div><div class="ic-who"><b>@${esc(i.author)}</b><span class="small muted">${rel(i.fetchedAt)} · ${esc(src)}</span></div>${isNew(i) ? `<span class="pill new" title="Récupéré depuis votre dernière visite">Nouveau</span>` : ""}</div>
     ${sugg || st ? `<div class="ic-pills">${sugg}${st}</div>` : ""}
-    <div class="ic-text">${esc(i.text)}</div>
+    <div class="ic-text" id="ic-text-${id}">${esc(i.text)}</div>
     ${stoppedNote(i)}
     <div class="small muted">${metricGlyph("♥", "J'aime")} ${nf(i.likes)} · ${metricGlyph("👁", "Vues")} ${hasViews(i) ? nf(i.views) : NA}${url ? ` · <a href="${esc(url)}" target="_blank" rel="noopener">Ouvrir sur X</a>` : ""}</div>
-    ${i.reason ? `<div class="tw-why ic-why">${I.bulb}<span>${esc(i.reason)}${i.angle ? ` — <b>angle :</b> ${esc(i.angle)}` : ""}</span></div>` : ""}
+    ${i.reason ? `<div class="tw-why ic-why" id="ic-why-${id}">${I.bulb}<span>${esc(i.reason)}${i.angle ? ` — <b>angle :</b> ${esc(i.angle)}` : ""}</span></div>` : ""}
+    ${icMore(i, Boolean(i.reason))}
     <div class="ic-actions">
       <button class="btn primary sm" data-act="item-draft" data-id="${esc(i.id)}" data-acc="${esc(i.account)}">${I.spark} En faire un post</button>
       <div class="ic-row">
@@ -2204,6 +2231,16 @@ const actions = {
     b.textContent = evMoreText(open);
     syncScrollers();
   },
+  // déplier ou réduire le texte d'une carte de veille ou Reddit, sans redessiner : le focus reste sur le bouton
+  "ic-toggle"(b) {
+    const id = b.dataset.id, open = !icOpen.has(id), it = (S.items || []).find(x => x.id === id);
+    icOpen[open ? "add" : "delete"](id);
+    b.closest(".icard").classList.toggle("expanded", open);
+    b.setAttribute("aria-expanded", String(open));
+    b.setAttribute("aria-label", icMoreName(it, open));
+    b.textContent = evMoreText(open);
+    syncScrollers();
+  },
   // changer de jour : le serveur choisit l'heure selon la programmation du compte
   async "ev-move"(b) {
     const { id, day, d } = b.dataset;
@@ -2771,11 +2808,12 @@ let RDT = null; // GET /api/reddit : compteur des mentions par compte
 function redditItemCard(i) {
   const sub = String(i.source).slice(7), lines = String(i.text || "").split("\n"), title = lines[0], rest = lines.slice(1).join("\n").trim();
   const st = { kept: '<span class="pill accent">Gardé</span>', drafted: '<span class="pill ok">Brouillon rédigé</span>', ignored: '<span class="pill bad">Ignoré</span>' }[i.status] || "";
-  const url = safeURL(i.url);
-  return `<article class="card icard">
+  const url = safeURL(i.url), id = esc(i.id);
+  return `<article class="card icard${icOpen.has(i.id) ? " expanded" : ""}">
     <div class="ic-head"><div class="av sm">r/</div><div class="ic-who"><b>r/${esc(sub)}</b><span class="small muted">${i.postedAt ? rel(i.postedAt) : rel(i.fetchedAt)}${i.author ? ` · u/${esc(i.author)}` : ""}</span></div></div>
     ${st ? `<div class="ic-pills">${st}</div>` : ""}
-    <div class="ic-text"><b>${esc(title)}</b>${rest ? `<div class="small mt-6 pre-wrap">${esc(rest.length > 400 ? rest.slice(0, 400) + "…" : rest)}</div>` : ""}</div>
+    <div class="ic-text" id="ic-text-${id}"><b>${esc(title)}</b>${rest ? `<div class="small mt-6 pre-wrap">${esc(rest)}</div>` : ""}</div>
+    ${icMore(i)}
     ${stoppedNote(i)}
     ${url ? `<div class="small muted"><a href="${esc(url)}" target="_blank" rel="noopener noreferrer">Ouvrir le fil dans votre navigateur</a></div>` : ""}
     <div class="ic-actions">

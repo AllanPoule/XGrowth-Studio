@@ -699,3 +699,186 @@ test("Performances, tableau Historique : le lien d'un post n'est souligné qu'au
   assert.match(app.getEl("#statbody").innerHTML, /<td><a class="post-link" href="https:\/\/x\.com\/alice\/status\/1"[^>]*>Un post<\/a><\/td>/);
   assert.match(fs.readFileSync(path.join(__dirname, "app.css"), "utf8"), /\.post-link:hover,\.post-link:focus-visible\{text-decoration:underline\}/);
 });
+
+// Helper pour monter Veille ou Reddit dans le faux DOM avec simulation de hauteur (.ic-text et .ic-why span).
+function openCards(route, items) {
+  const server = {
+    accounts: [{ name: "acc", handle: "alice", sources: { reddit: { subs: ["golang"] } } }],
+    posts: [], items, learnings: [], rules: [], log: [], calendar: [], settings: {},
+  };
+  let perLine = 30;
+  const app = loadStudio({
+    hash: "#/" + route,
+    names: ["render", "store", "poll"],
+    api: async url => {
+      if (url === "/api/state") return structuredClone(server);
+      if (url === "/api/watch/seen") return { watchSeenAt: "2026-01-01T00:00:00Z" };
+      if (url === "/api/reddit") return { accounts: [] };
+      return {};
+    },
+  });
+  app.setState(structuredClone(server), []);
+  const d = app.document;
+  d.hidden = false;
+  d.layout = el => {
+    const isText = el.classList.contains("ic-text");
+    const isWhySpan = el.tagName === "SPAN" && el.parentElement?.classList.contains("ic-why");
+    if (!isText && !isWhySpan) return null;
+    const scrollHeight = 20 * Math.ceil((el.textContent || "").length / perLine);
+    const expanded = el.closest(".icard")?.classList.contains("expanded");
+    const clamp = isText ? 180 : 80; // 9 lignes × 20px, 4 lignes × 20px
+    return { scrollHeight, clientHeight: expanded ? scrollHeight : Math.min(clamp, scrollHeight) };
+  };
+  app.render();
+  const $ = s => d.querySelector(s), $$ = s => d.querySelectorAll(s);
+  const more = id => $(`[data-act="ic-toggle"][data-id="${id}"]`);
+  const isOpen = id => more(id).closest(".icard").classList.contains("expanded");
+  const resize = () => { for (const { t, f } of app.windowListeners) if (t === "resize") f() };
+  const press = async b => { b.focus(); await d.pressEnter()?.done };
+  const writes = () => app.calls.filter(c => c.body && c.url !== "/api/watch/seen");
+  return { ...app, d, $, $$, server: () => server, more, isOpen, resize, press, writes, setPerLine: n => { perLine = n } };
+}
+
+test("brand.css : .ic-text et .ic-why span se déplient sous .icard.expanded et .ic-toggle[hidden] est masqué (WCAG 1.4.4 / 1.4.12)", () => {
+  const brand = fs.readFileSync(path.join(__dirname, "brand.css"), "utf8");
+  assert.match(brand, /\.ic-text\s*\{[^}]*-webkit-line-clamp:\s*9[^}]*overflow:\s*hidden/);
+  assert.match(brand, /\.ic-why span\s*\{[^}]*-webkit-line-clamp:\s*4[^}]*overflow:\s*hidden/);
+  assert.match(brand, /\.icard\.expanded \.ic-text,\s*\.icard\.expanded \.ic-why span\s*\{[^}]*display:\s*block[^}]*-webkit-line-clamp:\s*unset[^}]*overflow:\s*visible/);
+  assert.match(brand, /\.icard \.btn\.ic-toggle\s*\{[^}]*min-height:\s*28px[^}]*white-space:\s*normal/);
+  assert.match(brand, /\.icard \.btn\.ic-toggle:focus-visible\s*\{[^}]*outline:/);
+  assert.match(brand, /\.icard \.btn\.ic-toggle\[hidden\]\s*\{\s*display:\s*none\s*\}/);
+
+  const app = loadStudio({ names: ["itemCard"] });
+  app.setState({ accounts: [{ name: "acc", handle: "alice" }], posts: [], items: [], settings: {} });
+  const root = app.document.querySelector("#root");
+  root.innerHTML = app.itemCard({
+    id: "css1", account: "acc", source: "watch:user:bob", author: "bob",
+    text: "Texte", reason: "Note IA", fetchedAt: "2026-06-01T10:00:00Z", status: "pending",
+  });
+  const card = root.querySelector(".icard");
+  const textEl = card.querySelector(".ic-text");
+  const whySpan = card.querySelector(".ic-why span");
+  const btn = card.querySelector(".ic-toggle");
+  assert.equal(computed(textEl, "overflow"), "hidden");
+  assert.equal(computed(whySpan, "overflow"), "hidden");
+  assert.equal(computed(btn, "display"), "none", "caché par défaut via [hidden]");
+  btn.hidden = false;
+  assert.equal(computed(btn, "min-height"), "28px");
+  card.classList.add("expanded");
+  assert.equal(computed(textEl, "display"), "block");
+  assert.equal(computed(textEl, "-webkit-line-clamp"), "unset");
+  assert.equal(computed(textEl, "overflow"), "visible");
+  assert.equal(computed(whySpan, "display"), "block");
+  assert.equal(computed(whySpan, "-webkit-line-clamp"), "unset");
+  assert.equal(computed(whySpan, "overflow"), "visible");
+});
+
+test("Veille : « Lire la suite » n'apparaît que si .ic-text ou .ic-why span déborde, et suit le redimensionnement sans perdre le focus", () => {
+  const longText = "Post très long qui dépasse largement neuf lignes. ".repeat(12);
+  const longWhy = "Analyse IA très détaillée qui dépasse quatre lignes. ".repeat(6);
+  const app = openCards("watch", [
+    { id: "long-txt", account: "acc", source: "watch:user:bob", author: "bob", text: longText, fetchedAt: "2026-06-01T10:00:00Z", status: "pending" },
+    { id: "long-why", account: "acc", source: "watch:user:carol", author: "carol", text: "Post court.", reason: longWhy, angle: "Angle suggéré", fetchedAt: "2026-06-01T10:01:00Z", status: "pending" },
+    { id: "short", account: "acc", source: "watch:user:dan", author: "dan", text: "Court.", reason: "Bref.", fetchedAt: "2026-06-01T10:02:00Z", status: "pending" },
+  ]);
+
+  assert.equal(app.more("long-txt").hidden, false, ".ic-text coupé : bouton visible");
+  assert.equal(app.more("long-why").hidden, false, ".ic-why span coupé : bouton visible");
+  assert.equal(app.more("short").hidden, true, "carte courte : bouton masqué");
+
+  app.setPerLine(2000);
+  app.resize();
+  assert.equal(app.more("long-txt").hidden, true, "plus de coupure après élargissement");
+  assert.equal(app.more("long-why").hidden, true, "note IA complète après élargissement");
+
+  app.setPerLine(30);
+  app.resize();
+  assert.equal(app.more("long-txt").hidden, false);
+  app.more("long-txt").focus();
+  app.setPerLine(2000);
+  app.resize();
+  assert.equal(app.more("long-txt").hidden, false, "le bouton qui a le focus reste visible au redimensionnement");
+});
+
+test("Veille et Reddit : déplier et réduire au clavier conserve le focus, met à jour ARIA et expose tout le corps Reddit (> 400 car.)", async () => {
+  const longWatch = "Texte de veille très long. ".repeat(20);
+  const watchApp = openCards("watch", [
+    { id: "w-why", account: "acc", source: "watch:user:bob", author: "bob", text: longWatch, reason: "Raison IA", angle: "Angle", fetchedAt: "2026-06-01T10:00:00Z", status: "pending" },
+    { id: "w-plain", account: "acc", source: "watch:user:carol", author: "carol", text: longWatch, fetchedAt: "2026-06-01T10:01:00Z", status: "pending" },
+  ]);
+  assert.equal(watchApp.$$(".icard[tabindex]").length, 0, "les cartes elles-mêmes restent non focalisables");
+
+  const bWhy = watchApp.more("w-why");
+  assert.equal(bWhy.getAttribute("type"), "button");
+  assert.equal(bWhy.id, "ic-more-w-why");
+  assert.equal(bWhy.getAttribute("aria-expanded"), "false");
+  assert.equal(bWhy.getAttribute("aria-controls"), "ic-text-w-why ic-why-w-why");
+  assert.ok(watchApp.d.getElementById("ic-text-w-why")?.classList.contains("ic-text"));
+  assert.ok(watchApp.d.getElementById("ic-why-w-why")?.classList.contains("ic-why"));
+  assert.match(bWhy.getAttribute("aria-label"), /^Lire la suite : le post de @bob : « /);
+
+  const bPlain = watchApp.more("w-plain");
+  assert.equal(bPlain.getAttribute("aria-controls"), "ic-text-w-plain");
+
+  await watchApp.press(bWhy);
+  assert.equal(watchApp.isOpen("w-why"), true);
+  assert.equal(bWhy.getAttribute("aria-expanded"), "true");
+  assert.equal(bWhy.textContent, "Réduire");
+  assert.match(bWhy.getAttribute("aria-label"), /^Réduire : le post de @bob : « /);
+  assert.ok(watchApp.d.activeElement === bWhy, "le focus reste sur le bouton après ouverture");
+
+  await watchApp.press(bWhy);
+  assert.equal(watchApp.isOpen("w-why"), false);
+  assert.equal(bWhy.getAttribute("aria-expanded"), "false");
+  assert.equal(bWhy.textContent, "Lire la suite");
+  assert.match(bWhy.getAttribute("aria-label"), /^Lire la suite : le post de @bob : « /);
+  assert.ok(watchApp.d.activeElement === bWhy, "le focus reste sur le bouton après fermeture");
+  assert.equal(watchApp.writes().length, 0, "aucune requête réseau au dépliage");
+
+  const tail = "FIN-DU-FIL-REDDIT-AU-DELA-DE-400-CARACTERES";
+  const longBody = "Paragraphe détaillé du fil Reddit. ".repeat(20) + tail;
+  assert.ok(longBody.length > 400);
+  const redditApp = openCards("reddit", [
+    { id: "r1", account: "acc", source: "reddit:golang", author: "gopher", text: "Titre du fil\n" + longBody, fetchedAt: "2026-06-01T10:00:00Z", status: "pending" },
+  ]);
+  const bRed = redditApp.more("r1");
+  assert.equal(bRed.hidden, false);
+  assert.equal(bRed.getAttribute("aria-controls"), "ic-text-r1");
+  assert.match(bRed.getAttribute("aria-label"), /^Lire la suite : le fil r\/golang : « Titre du fil »$/);
+  const redText = redditApp.d.getElementById("ic-text-r1");
+  assert.ok(redText.textContent.includes(tail), "le corps Reddit complet au-delà de 400 caractères est présent dans le DOM");
+
+  await redditApp.press(bRed);
+  assert.equal(redditApp.isOpen("r1"), true);
+  assert.equal(bRed.getAttribute("aria-expanded"), "true");
+  assert.equal(bRed.textContent, "Réduire");
+  assert.match(bRed.getAttribute("aria-label"), /^Réduire : le fil r\/golang : « Titre du fil »$/);
+  assert.ok(redditApp.d.activeElement === bRed);
+  assert.equal(redditApp.writes().length, 0);
+});
+
+test("Veille : une carte dépliée le reste après une relève poll(), avec le focus sur « Réduire »", async () => {
+  const longText = "Texte long pour vérifier la persistance après relève. ".repeat(12);
+  const app = openCards("watch", [
+    { id: "i1", account: "acc", source: "watch:user:bob", author: "bob", text: longText, fetchedAt: "2026-06-01T10:00:00Z", status: "pending" },
+    { id: "i2", account: "acc", source: "watch:user:carol", author: "carol", text: longText, fetchedAt: "2026-06-01T10:01:00Z", status: "pending" },
+  ]);
+  await app.press(app.more("i1"));
+  const before = app.more("i1");
+  app.server().items.push({ id: "i3", account: "acc", source: "watch:user:dan", author: "dan", text: longText, fetchedAt: "2026-06-01T10:02:00Z", status: "pending" });
+  await app.poll();
+
+  assert.ok(app.more("i3"), "la relève a redessiné l'écran");
+  assert.ok(app.more("i1") !== before, "le DOM a bien été reconstruit");
+  assert.equal(app.isOpen("i1"), true);
+  assert.equal(app.more("i1").getAttribute("aria-expanded"), "true");
+  assert.equal(app.more("i1").textContent, "Réduire");
+  assert.match(app.more("i1").getAttribute("aria-label"), /^Réduire : /);
+  assert.equal(app.more("i1").hidden, false, "une carte dépliée peut toujours se replier");
+  assert.ok(app.d.activeElement === app.more("i1"), "le focus reste sur le bouton après poll()");
+  assert.equal(app.isOpen("i2"), false, "l'autre carte reste repliée");
+
+  await app.press(app.more("i1"));
+  await app.poll();
+  assert.equal(app.isOpen("i1"), false, "repliée, elle le reste aussi après poll()");
+});
