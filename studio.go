@@ -443,6 +443,7 @@ func (s *Studio) GenerateDrafts(ctx context.Context, account, brief, itemID stri
 			if x := d.Item(it.ID); x != nil {
 				x.Status = ItemDrafted
 			}
+			d.clearItemAITries(it.ID)
 		}
 		return nil
 	})
@@ -1412,6 +1413,9 @@ func (s *Studio) SetItemStatus(id, status string) (*Item, error) {
 			return fmt.Errorf("contenu %q inconnu", id)
 		}
 		it.Status = status
+		if status != ItemPending {
+			d.clearItemAITries(id)
+		}
 		out = it
 		return nil
 	})
@@ -1828,6 +1832,9 @@ func (s *Studio) TickAI(ctx context.Context) map[string]any {
 		case errors.Is(err, errPerfReserve):
 			s.logf("analyse des performances : essai non enregistré, IA non appelée")
 		}
+	}
+	if n := s.CleanAITries(); n > 0 {
+		out["aiTriesCleaned"] = n
 	}
 	return out
 }

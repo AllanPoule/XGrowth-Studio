@@ -667,6 +667,7 @@ func (s *Studio) DraftRedditReply(ctx context.Context, account, itemID string) (
 		if cur := d.Item(it.ID); cur != nil {
 			cur.Status = ItemDrafted
 		}
+		d.clearItemAITries(it.ID)
 		return nil
 	})
 	return p, err

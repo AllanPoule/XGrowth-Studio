@@ -246,6 +246,99 @@ func (d *Data) aiAnswered(kind, account string, ids ...string) {
 	delete(d.AITries, aiQueueKey(kind, account))
 }
 
+// clearItemAITries retire les compteurs d'essais (tri et actualités) d'un
+// contenu qui n'est plus en attente.
+func (d *Data) clearItemAITries(id string) {
+	delete(d.AITries, aiKey(aiTriage, id))
+	delete(d.AITries, aiKey(aiNews, id))
+}
+
+// pruneAITries retire les compteurs d'essais des contenus devenus inéligibles
+// (même règle que aiStopped et newsItems) et les files de comptes supprimés ou
+// inactives dont l'attente est passée. Renvoie le nombre d'entrées retirées.
+func (d *Data) pruneAITries(states sourceStates, now time.Time) int {
+	if len(d.AITries) == 0 {
+		return 0
+	}
+	liveAccounts := make(map[string]bool, len(d.Accounts))
+	for _, a := range d.Accounts {
+		liveAccounts[strings.ToLower(a.Name)] = true
+	}
+	keep := make(map[string]bool)
+	activeQueues := make(map[string]bool)
+	for _, it := range d.Items {
+		acc := strings.ToLower(it.Account)
+		if it.Status == ItemPending && it.TriagedAt == nil && liveAccounts[acc] {
+			keep[aiKey(aiTriage, it.ID)] = true
+			if !d.aiExhausted(aiTriage, it.ID) {
+				activeQueues[aiQueueKey(aiTriage, acc)] = true
+			}
+		}
+	}
+	for _, a := range d.Accounts {
+		for _, it := range d.newsItems(a, states.get(a.Name), now) {
+			keep[aiKey(aiNews, it.ID)] = true
+			if !d.aiExhausted(aiNews, it.ID) {
+				activeQueues[aiQueueKey(aiNews, a.Name)] = true
+			}
+		}
+	}
+	for _, l := range d.Learnings {
+		acc := strings.ToLower(l.Account)
+		if l.SynthesizedAt == nil && !l.Ignored && (acc == "" || liveAccounts[acc]) {
+			keep[aiKey(aiSynthesis, l.ID)] = true
+			if !d.aiExhausted(aiSynthesis, l.ID) {
+				activeQueues[aiQueueKey(aiSynthesis, "")] = true
+				if acc != "" {
+					activeQueues[aiQueueKey(aiSynthesis, acc)] = true
+				}
+			}
+		}
+	}
+	removed := 0
+	for k, t := range d.AITries {
+		prefix, rest, ok := strings.Cut(k, ":")
+		if !ok {
+			continue
+		}
+		stale := false
+		switch prefix {
+		case aiTriage, aiNews, aiSynthesis:
+			stale = !keep[k]
+		case aiPerf + "-queue":
+			stale = !liveAccounts[rest]
+		case aiTriage + "-queue", aiNews + "-queue":
+			stale = !liveAccounts[rest] || (!t.waiting(now) && !activeQueues[k])
+		case aiSynthesis + "-queue":
+			stale = (rest != "" && !liveAccounts[rest]) || (!t.waiting(now) && !activeQueues[k])
+		}
+		if stale {
+			delete(d.AITries, k)
+			removed++
+		}
+	}
+	return removed
+}
+
+// CleanAITries nettoie les compteurs d'essais IA périmés ou orphelins. N'écrit
+// pas dans data.json s'il n'y a rien à retirer.
+func (s *Studio) CleanAITries() int {
+	d := s.store.Snapshot()
+	if len(d.AITries) == 0 {
+		return 0
+	}
+	states := s.sourceStatesSnapshot()
+	if d.pruneAITries(states, s.now().UTC()) == 0 {
+		return 0
+	}
+	removed := 0
+	_ = s.store.Update(func(d *Data) error {
+		removed = d.pruneAITries(states, s.now().UTC())
+		return nil
+	})
+	return removed
+}
+
 // reserveAI compte un essai, avant l'appel, pour la file et pour chaque
 // contenu. La vérification et l'écriture sont faites sous le même verrou.
 // Chaque contenu est compté « sans réponse » tant que l'IA n'a pas répondu : un

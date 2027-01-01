@@ -673,6 +673,7 @@ func buildHandler(st *Studio, opt ServeOptions) http.Handler {
 			for i, l := range d.Learnings {
 				if l.ID == id {
 					d.Learnings = append(d.Learnings[:i], d.Learnings[i+1:]...)
+					delete(d.AITries, aiKey(aiSynthesis, id))
 					return nil
 				}
 			}

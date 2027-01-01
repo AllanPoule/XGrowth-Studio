@@ -791,8 +791,18 @@ func (d *Data) RemoveAccount(name string) error {
 			perfSeedState(d)
 			d.Accounts = append(d.Accounts[:i], d.Accounts[i+1:]...)
 			delete(d.Settings.PerfState, perfKey(a.Name))
-			for _, kind := range []string{aiTriage, aiNews, aiPerf} {
+			for _, kind := range []string{aiTriage, aiNews, aiSynthesis, aiPerf} {
 				delete(d.AITries, aiQueueKey(kind, a.Name))
+			}
+			for _, it := range d.Items {
+				if strings.EqualFold(it.Account, a.Name) {
+					d.clearItemAITries(it.ID)
+				}
+			}
+			for _, l := range d.Learnings {
+				if strings.EqualFold(l.Account, a.Name) {
+					delete(d.AITries, aiKey(aiSynthesis, l.ID))
+				}
 			}
 			if len(d.Settings.PerfState) == 0 {
 				d.Settings.LastPerfAnalysisAt = nil

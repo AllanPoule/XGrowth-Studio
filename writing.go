@@ -73,6 +73,7 @@ func recordCorrection(d *Data, p *Post, now time.Time) {
 			continue
 		}
 		if same {
+			delete(d.AITries, aiKey(aiSynthesis, l.ID))
 			d.Learnings = append(d.Learnings[:i], d.Learnings[i+1:]...)
 			return
 		}
@@ -104,6 +105,9 @@ func (s *Studio) UpdateLearning(id string, category *string, ignored *bool) (*Le
 			}
 			if ignored != nil {
 				l.Ignored = *ignored
+				if l.Ignored {
+					delete(d.AITries, aiKey(aiSynthesis, l.ID))
+				}
 			}
 			out = *l
 			return nil
