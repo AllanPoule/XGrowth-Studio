@@ -1576,7 +1576,7 @@ function vPublished(v) {
   let shown = statLast?.key === key ? statHTML(statLast.st) : "";
   v.innerHTML = `<div class="head"><div><h1>Performances</h1><p>Les statistiques se rafraîchissent toutes les 6 h ; un post plus ancien que 14 jours sans mesure tardive est relevé une dernière fois.</p></div><button class="btn sm" data-act="metrics">${I.refresh} Rafraîchir</button></div>
     <div class="row mb-12">${S.accounts.length > 1 ? ctxSelect(true, "stats-acc") : ""}<select data-stat-days aria-label="Période">${STAT_DAYS.map(([k, l]) => `<option value="${k}" ${k === days ? "selected" : ""}>${l}</option>`).join("")}</select></div>
-    <div id="statbody">${shown || `<p class="muted">Chargement…</p>`}</div>`;
+    <div id="statbody">${shown || `<p class="muted" role="status">Chargement…</p>`}</div>`;
   api(`/api/stats?days=${encodeURIComponent(days)}${acc === ALL ? "" : "&account=" + encodeURIComponent(acc)}`).then(st => {
     const box = $("#statbody");
     if (seq !== statSeq || !box) return;
@@ -1591,8 +1591,10 @@ function vPublished(v) {
     const box = $("#statbody");
     if (seq !== statSeq || !box) return;
     // des chiffres déjà affichés restent, avec la mention qu'ils ne sont pas à jour
-    if (shown) box.insertAdjacentHTML("afterbegin", `<p class="muted">Statistiques non mises à jour : ${esc(e.message)}</p>`);
-    else box.innerHTML = `<p class="muted">Statistiques indisponibles : ${esc(e.message)}</p>`;
+    if (shown) {
+      box.querySelector(':scope > [role="alert"]')?.remove();
+      box.insertAdjacentHTML("afterbegin", `<p class="muted" role="alert">Statistiques non mises à jour : ${esc(e.message)}</p>`);
+    } else box.innerHTML = `<p class="muted" role="alert">Statistiques indisponibles : ${esc(e.message)}</p>`;
   });
 }
 
@@ -1766,8 +1768,8 @@ function rulesBlock() {
     <div class="row mt-8"><label class="toggle"><input type="checkbox" data-setting="autoPerfAnalysis" ${S.settings.autoPerfAnalysis ? "checked" : ""}><span class="sw"></span>Analyse hebdomadaire des performances</label>
       <span class="spacer"></span><span class="small muted">Les règles de performance restent à valider.</span>
       <button class="btn sm" data-act="perf-analyze">${I.spark} Analyser les performances</button></div>
-    ${live.length ? `<div class="tbl-wrap mt-12" ${scroller("Règles apprises")}><table><thead><tr><th>Portée</th><th>Règle</th><th>Actions</th></tr></thead><tbody>${live.map(row).join("")}</tbody></table></div>` : `<p class="hint">Aucune règle apprise pour l'instant.</p>`}
-    ${old.length ? `<details class="tune mt-10"><summary>Règles refusées ou retirées (${old.length})</summary><div class="tbl-wrap" ${scroller("Règles refusées ou retirées")}><table><thead><tr><th>Portée</th><th>Règle</th><th>Actions</th></tr></thead><tbody>${old.map(row).join("")}</tbody></table></div></details>` : ""}`;
+    ${live.length ? `<div class="tbl-wrap mt-12" ${scroller("Règles apprises")}><table><thead><tr><th scope="col">Portée</th><th scope="col">Règle</th><th scope="col">Actions</th></tr></thead><tbody>${live.map(row).join("")}</tbody></table></div>` : `<p class="hint">Aucune règle apprise pour l'instant.</p>`}
+    ${old.length ? `<details class="tune mt-10"><summary>Règles refusées ou retirées (${old.length})</summary><div class="tbl-wrap" ${scroller("Règles refusées ou retirées")}><table><thead><tr><th scope="col">Portée</th><th scope="col">Règle</th><th scope="col">Actions</th></tr></thead><tbody>${old.map(row).join("")}</tbody></table></div></details>` : ""}`;
 }
 
 // ---- bilans:begin
@@ -1861,7 +1863,7 @@ function vSettings(v) {
       ${feedbackList()}
       ${rulesBlock()}</div>
     <h2>Journal</h2>
-    <div class="card log-box" ${scroller("Journal")}><table><thead><tr><th>Date</th><th>Niveau</th><th>Message</th></tr></thead><tbody>${(S.log || []).slice().reverse().map(e => `<tr><td class="small muted nowrap">${fmtDate(e.at, { dateStyle: "short", timeStyle: "short" })}</td><td><span class="pill ${e.level === "error" ? "bad" : ""}">${e.level}</span></td><td class="small">${esc(e.message)}</td></tr>`).join("") || `<tr><td colspan="3" class="muted">Rien pour l'instant.</td></tr>`}</tbody></table></div>`;
+    <div class="card log-box" ${scroller("Journal")}><table><thead><tr><th scope="col">Date</th><th scope="col">Niveau</th><th scope="col">Message</th></tr></thead><tbody>${(S.log || []).slice().reverse().map(e => `<tr><td class="small muted nowrap">${fmtDate(e.at, { dateStyle: "short", timeStyle: "short" })}</td><td><span class="pill ${e.level === "error" ? "bad" : ""}">${e.level}</span></td><td class="small">${esc(e.message)}</td></tr>`).join("") || `<tr><td colspan="3" class="muted">Rien pour l'instant.</td></tr>`}</tbody></table></div>`;
   $$("[data-setting]", v).forEach(i => i.onchange = () => run(null, () => api("/api/settings", { [i.dataset.setting]: i.type === "number" ? Number(i.value) : i.checked }), "Réglage enregistré"));
   $$("[data-fb-cat]", v).forEach(sel => sel.onchange = () => run(null, () => api(`/api/learnings/${sel.dataset.fbCat}`, { category: sel.value }), "Catégorie enregistrée"));
   $$("[data-timing-mode]", v).forEach(sel => sel.onchange = () => {
@@ -2336,7 +2338,7 @@ function sourcesBox(a) {
     <div class="hint">Jamais envoyés à Reddit : seulement comparés au texte des brouillons. Sur r/daddit, tout prénom d'enfant ou détail identifiant est rejeté.</div>
     <label class="l">Méthode de récupération (consignes libres)</label><textarea data-src="method" rows="3" placeholder="Ex. : garde les annonces officielles et les retours d'expérience chiffrés, ignore les rumeurs.">${esc(src.method || "")}</textarea>
     <div class="hint">Transmise à l'IA à chaque tri de la veille.</div>
-    <div class="row mt-12"><span class="small muted" data-src-status="${esc(a.name)}"></span><span class="spacer"></span>
+    <div class="row mt-12"><span class="small muted" data-src-status="${esc(a.name)}"><span data-src-info role="status"></span><span data-src-err class="txt-bad" role="alert"></span></span><span class="spacer"></span>
       <button class="btn ghost sm" data-act="src-poll" data-name="${esc(a.name)}">${I.refresh} Relever maintenant</button><button class="btn sm primary" data-act="src-save" data-name="${esc(a.name)}">Enregistrer les sources</button></div></details>`;
 }
 
@@ -2363,7 +2365,11 @@ async function loadSources() {
     if (x.starsAt) parts.push(`étoiles relevées ${rel(x.starsAt)}`);
     if (x.redditAt) parts.push(`Reddit relevé ${rel(x.redditAt)}`);
     if (x.newsCount) parts.push(`${x.newsCount} actualité(s) aujourd'hui`);
-    el.innerHTML = esc(parts.join(" · ")) + (x.lastError ? ` <span class="txt-bad">${esc(x.lastError)}</span>` : "") + (x.redditError ? ` <span class="txt-bad">Reddit : ${esc(x.redditError)}</span>` : "");
+    const info = el.querySelector("[data-src-info]");
+    const err = el.querySelector("[data-src-err]");
+    const errs = [x.lastError, x.redditError && `Reddit : ${x.redditError}`].filter(Boolean);
+    if (info) info.textContent = parts.join(" · ");
+    if (err) err.textContent = errs.length ? (parts.length ? " " : "") + errs.join(" · ") : "";
   });
   const d = SRC.defaults || {};
   $$("[data-srcg]").forEach(i => { if (!i.placeholder && d[i.dataset.srcg] != null) i.placeholder = d[i.dataset.srcg] });
@@ -2828,7 +2834,7 @@ function vReddit(v) {
       ${field("rd-url", "Lien du fil Reddit", `<input id="rd-url" placeholder="Secours si le relevé l'a raté">`, "fx-1")}<button class="btn primary sm" data-act="reddit-add-url">${I.spark} Ajouter et rédiger</button></div>
       <p class="hint mb-0">Le lien n'est jamais ouvert par le studio : le fil est lu dans Arctic Shift par son identifiant.
         ${stats ? ` Réponses publiées : ${stats.published} · mentions de KinFlux : ${stats.mentions} · ${a?.sources?.reddit?.warmup === false ? (stats.mentionOk ? "une mention est permise" : `prochaine mention possible dans ${stats.nextMentionIn} réponse(s)`) : "réchauffement actif : aucune mention"}.` : ""}
-        <span data-src-status="${esc(cur || "")}"></span></p></div>
+        <span data-src-status="${esc(cur || "")}"><span data-src-info role="status"></span><span data-src-err class="txt-bad" role="alert"></span></span></p></div>
     ${segGroup("Filtrer Reddit", tabs.map(([k, l, n]) => [`${l} (${n})`, k === f, `data-act="reddit-tab" data-f="${k}"`]), "rdf", "my-seg")}
     ${lists[f][0].length ? `<div class="${f === "items" ? "items-grid" : ""}">${lists[f][0].slice(0, 120).map(lists[f][1]).join("")}</div>` : empty(I.radar, "Rien ici", f === "items" ? "Réglez vos subs ci-dessous puis lancez « Relever maintenant », ou ajoutez un fil par son lien." : f === "drafts" ? "Rédigez une réponse depuis un fil." : "Les réponses que vous avez marquées publiées apparaissent ici.")}
     ${a ? `<h2>Réglages Reddit</h2>${sourcesBox(a)}` : ""}`;
@@ -2928,7 +2934,7 @@ function vComments(v) {
   const campName = id => camps.find(c => c.id === id)?.name || "campagne supprimée";
   const body = f === "out"
     ? (lists.out.length || dismissed.length ? `${lists.out.map(p => tweetCard(p, "view")).join("")}
-        ${dismissed.length ? `<h3 class="mt-18">Écartés par l'IA</h3>${dismissed.slice(0, 60).map(c => { const url = safeURL(c.url); return `<div class="card cand"><div class="row"><b>@${esc(c.author)}</b>${c.followers ? `<span class="small muted">${nf(c.followers)} abonnés</span>` : ""}<span class="spacer"></span><span class="pill">${esc(campName(c.campaignId))}</span>${c.score ? `<span class="pill">${c.score}/5</span>` : ""}</div>
+        ${dismissed.length ? `<h2 class="h-sub mt-18">Écartés par l'IA</h2>${dismissed.slice(0, 60).map(c => { const url = safeURL(c.url); return `<div class="card cand"><div class="row"><b>@${esc(c.author)}</b>${c.followers ? `<span class="small muted">${nf(c.followers)} abonnés</span>` : ""}<span class="spacer"></span><span class="pill">${esc(campName(c.campaignId))}</span>${c.score ? `<span class="pill">${c.score}/5</span>` : ""}</div>
           <div class="tw-text small">${esc(c.text)}</div>${c.reason ? `<div class="hint">${esc(c.reason)}</div>` : ""}${url ? `<a class="small" href="${esc(url)}" target="_blank" rel="noopener">Voir sur X</a>` : ""}</div>`; }).join("")}` : ""}`
       : empty(I.x, "Rien d'écarté", "Les posts écartés par l'IA et les réponses rejetées apparaîtront ici."))
     : lists[f].length ? lists[f].map(p => tweetCard(p, f === "todo" ? "edit" : p.status === "published" ? "view" : "planned")).join("")
