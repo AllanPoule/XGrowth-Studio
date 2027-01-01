@@ -457,3 +457,195 @@ func TestMediaRevalidatedNotResent(t *testing.T) {
 		}
 	}
 }
+
+func TestMediaIfNoneMatch(t *testing.T) {
+	const tag = `"0123456789abcdef0123456789abcdef.png"`
+	matchCases := []struct {
+		inm  string
+		want bool
+	}{
+		{tag, true},
+		{"W/" + tag, true},
+		{`  "other.png" , ` + tag + ` , "third.png" `, true},
+		{`"other.png", W/` + tag, true},
+		{"*", true},
+		{" * ", true},
+		{`"other.png", *`, true},
+		{`,, ` + tag + ` ,`, true},
+		{"", false},
+		{`"other.png"`, false},
+		{`W/"other.png"`, false},
+		{"w/" + tag, false},
+		{"0123456789abcdef0123456789abcdef.png", false},
+		{`"unclosed`, false},
+		{`"other.png" ` + tag, false},
+		{`*foo`, false},
+	}
+	for _, tc := range matchCases {
+		if got := etagMatch(tc.inm, tag); got != tc.want {
+			t.Errorf("etagMatch(%q, %q) = %v, want %v", tc.inm, tag, got, tc.want)
+		}
+	}
+
+	e := newEnv(t)
+	p := e.draft(t, "visuel 304")
+	img := pngBytes(t)
+	attached, err := e.st.AttachMedia(p.ID, bytes.NewReader(img))
+	if err != nil {
+		t.Fatal(err)
+	}
+	etag := `"` + attached.MediaFile + `"`
+	h := buildHandler(e.st, ServeOptions{NoAuth: true})
+
+	doGet := func(inm string) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest("GET", "/api/posts/"+p.ID+"/media-file", nil)
+		req.RemoteAddr = "127.0.0.1:12345"
+		req.Host = "localhost"
+		if inm != "" {
+			req.Header.Set("If-None-Match", inm)
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		return w
+	}
+
+	for _, inm := range []string{etag, "W/" + etag, `"other.png", W/` + etag + `, "third.png"`, "*"} {
+		w := doGet(inm)
+		if w.Code != http.StatusNotModified {
+			t.Fatalf("If-None-Match %q : statut %d, attendu 304", inm, w.Code)
+		}
+		if w.Body.Len() != 0 {
+			t.Errorf("If-None-Match %q : corps non vide (%d octets)", inm, w.Body.Len())
+		}
+		if w.Header().Get("ETag") != etag ||
+			w.Header().Get("Cache-Control") != "private, no-cache" ||
+			w.Header().Get("X-Content-Type-Options") != "nosniff" ||
+			w.Header().Get("Content-Security-Policy") != "default-src 'none'; sandbox" {
+			t.Errorf("If-None-Match %q : en-têtes inattendus %v", inm, w.Header())
+		}
+		if ct := w.Header().Get("Content-Type"); ct != "" {
+			t.Errorf("If-None-Match %q : Content-Type ne doit pas être posé sur 304 (%q)", inm, ct)
+		}
+	}
+
+	// Étiquette différente : 200 avec le fichier et son Content-Type.
+	if w := doGet(`"ffffffffffffffffffffffffffffffff.png"`); w.Code != http.StatusOK ||
+		!bytes.Equal(w.Body.Bytes(), img) || w.Header().Get("Content-Type") != "image/png" || w.Header().Get("ETag") != etag {
+		t.Fatalf("étiquette différente : statut %d, %d octets, %v", w.Code, w.Body.Len(), w.Header())
+	}
+
+	// Preuve que os.Open n'est pas appelé avant 304 : même si le fichier est
+	// supprimé du disque, la revalidation renvoie 304 alors qu'un accès sans
+	// correspondance renvoie 404 sans ETag.
+	if err := os.Remove(filepath.Join(e.st.mediaDir(), attached.MediaFile)); err != nil {
+		t.Fatal(err)
+	}
+	if w := doGet(etag); w.Code != http.StatusNotModified || w.Body.Len() != 0 {
+		t.Fatalf("304 sans os.Open attendu : statut %d, %d octets", w.Code, w.Body.Len())
+	}
+	if w := doGet(""); w.Code != http.StatusNotFound || w.Header().Get("ETag") != "" {
+		t.Fatalf("404 sans ETag attendu après suppression disque : statut %d, %v", w.Code, w.Header())
+	}
+}
+
+func TestCleanMediaEmptyDir(t *testing.T) {
+	e := newEnv(t)
+	// Dossier media/ absent.
+	if n := e.st.CleanMedia(); n != 0 {
+		t.Fatalf("dossier absent : %d supprimé(s), attendu 0", n)
+	}
+	// Dossier media/ existant mais vide.
+	if err := os.MkdirAll(e.st.mediaDir(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if n := e.st.CleanMedia(); n != 0 {
+		t.Fatalf("dossier vide : %d supprimé(s), attendu 0", n)
+	}
+}
+
+func TestMediaAllocsIndependentOfStoreSize(t *testing.T) {
+	e := newEnv(t)
+	p := e.draft(t, "visuel perf")
+	attached, err := e.st.AttachMedia(p.ID, bytes.NewReader(pngBytes(t)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	etag := `"` + attached.MediaFile + `"`
+	// Remplit le store (~500 Ko, >1 500 items) : un Snapshot() allouerait >1 500 objets par appel.
+	fillStore(t, e.st.store, 500_000)
+
+	h := buildHandler(e.st, ServeOptions{NoAuth: true})
+	allocs304 := testing.AllocsPerRun(50, func() {
+		req := httptest.NewRequest("GET", "/api/posts/"+p.ID+"/media-file", nil)
+		req.RemoteAddr = "127.0.0.1:12345"
+		req.Host = "localhost"
+		req.Header.Set("If-None-Match", etag)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		if w.Code != http.StatusNotModified {
+			t.Fatalf("statut %d, attendu 304", w.Code)
+		}
+	})
+	if allocs304 > 200 {
+		t.Errorf("GET media-file 304 alloue trop (%.0f allocs/op) : le store est-il cloné ?", allocs304)
+	}
+
+	// CleanMedia sur un dossier media/ vide ne doit pas cloner le store.
+	if _, err := e.st.SetMedia(p.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	allocsClean := testing.AllocsPerRun(50, func() {
+		if n := e.st.CleanMedia(); n != 0 {
+			t.Fatalf("CleanMedia = %d, attendu 0", n)
+		}
+	})
+	if allocsClean > 50 {
+		t.Errorf("CleanMedia (dossier vide) alloue trop (%.0f allocs/op) : le store est-il cloné ?", allocsClean)
+	}
+}
+
+func BenchmarkMedia304Large(b *testing.B) {
+	s, _ := benchStudio(b)
+	p, err := s.AddDraft("main", "visuel bench", "", "", "")
+	if err != nil {
+		b.Fatal(err)
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, image.NewRGBA(image.Rect(0, 0, 4, 4))); err != nil {
+		b.Fatal(err)
+	}
+	attached, err := s.AttachMedia(p.ID, bytes.NewReader(buf.Bytes()))
+	if err != nil {
+		b.Fatal(err)
+	}
+	etag := `"` + attached.MediaFile + `"`
+	fillStore(b, s.store, benchLargeBytes)
+	h := buildHandler(s, ServeOptions{NoAuth: true})
+	b.ResetTimer()
+	for b.Loop() {
+		req := httptest.NewRequest("GET", "/api/posts/"+p.ID+"/media-file", nil)
+		req.RemoteAddr = "127.0.0.1:12345"
+		req.Host = "localhost"
+		req.Header.Set("If-None-Match", etag)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		if w.Code != http.StatusNotModified {
+			b.Fatalf("statut %d", w.Code)
+		}
+	}
+}
+
+func BenchmarkCleanMediaEmptyLarge(b *testing.B) {
+	s, _ := benchStudio(b)
+	if err := os.MkdirAll(s.mediaDir(), 0o700); err != nil {
+		b.Fatal(err)
+	}
+	fillStore(b, s.store, benchLargeBytes)
+	b.ResetTimer()
+	for b.Loop() {
+		if n := s.CleanMedia(); n != 0 {
+			b.Fatalf("CleanMedia = %d", n)
+		}
+	}
+}

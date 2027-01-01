@@ -16,6 +16,7 @@ import (
 	"io/fs"
 	"net"
 	"net/http"
+	"net/textproto"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -333,20 +334,28 @@ func buildHandler(st *Studio, opt ServeOptions) http.Handler {
 			http.NotFound(w, r)
 			return
 		}
-		f, err := os.Open(path)
-		if err != nil {
-			http.NotFound(w, r)
-			return
-		}
-		defer f.Close()
-		w.Header().Set("Content-Type", map[string]string{".jpg": "image/jpeg", ".png": "image/png", ".gif": "image/gif"}[ext])
+		etag := `"` + filepath.Base(path) + `"`
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Content-Security-Policy", "default-src 'none'; sandbox")
 		// Le nom de la copie change avec l'image : il l'identifie. Le navigateur
 		// garde l'image mais la redemande à chaque fois (no-cache) : 304 si elle
 		// n'a pas changé, 401 après la déconnexion.
 		w.Header().Set("Cache-Control", "private, no-cache")
-		w.Header().Set("ETag", `"`+filepath.Base(path)+`"`)
+		w.Header().Set("ETag", etag)
+		for _, inm := range r.Header.Values("If-None-Match") {
+			if etagMatch(inm, etag) {
+				w.WriteHeader(http.StatusNotModified)
+				return
+			}
+		}
+		f, err := os.Open(path)
+		if err != nil {
+			w.Header().Del("ETag")
+			http.NotFound(w, r)
+			return
+		}
+		defer f.Close()
+		w.Header().Set("Content-Type", map[string]string{".jpg": "image/jpeg", ".png": "image/png", ".gif": "image/gif"}[ext])
 		http.ServeContent(w, r, "", time.Time{}, f)
 	})
 	// ---- LinkedIn : méthode (aides sur demande, aucune n'écrit seule) et contrôles
@@ -906,4 +915,62 @@ func (g *gzipWriter) close() {
 		gzipWriters.Put(g.zw)
 		g.zw = nil
 	}
+}
+
+// etagMatch indique si un en-tête If-None-Match correspond à etag selon la
+// comparaison faible RFC 9110 (étiquette exacte, W/, liste séparée par des
+// virgules ou *).
+func etagMatch(inm, etag string) bool {
+	buf := inm
+	for {
+		buf = textproto.TrimString(buf)
+		if len(buf) == 0 {
+			return false
+		}
+		if buf[0] == ',' {
+			buf = buf[1:]
+			continue
+		}
+		if buf[0] == '*' {
+			rest := textproto.TrimString(buf[1:])
+			if rest == "" || rest[0] == ',' {
+				return true
+			}
+			return false
+		}
+		tag, remain := scanETag(buf)
+		if tag == "" {
+			return false
+		}
+		if strings.TrimPrefix(tag, "W/") == strings.TrimPrefix(etag, "W/") {
+			return true
+		}
+		remain = textproto.TrimString(remain)
+		if remain != "" && remain[0] != ',' {
+			return false
+		}
+		buf = remain
+	}
+}
+
+func scanETag(s string) (etag, remain string) {
+	s = textproto.TrimString(s)
+	start := 0
+	if strings.HasPrefix(s, "W/") {
+		start = 2
+	}
+	if len(s)-start < 2 || s[start] != '"' {
+		return "", ""
+	}
+	for i := start + 1; i < len(s); i++ {
+		c := s[i]
+		switch {
+		case c == 0x21 || (c >= 0x23 && c <= 0x7E) || c >= 0x80:
+		case c == '"':
+			return s[:i+1], s[i+1:]
+		default:
+			return "", ""
+		}
+	}
+	return "", ""
 }

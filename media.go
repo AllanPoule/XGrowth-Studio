@@ -112,21 +112,31 @@ func inspectImage(data []byte, l MediaLimits) (ext string, err error) {
 // AttachMedia enregistre l'image envoyée par le navigateur comme visuel du
 // post. Elle remplace l'éventuelle image précédente ; le texte alternatif est gardé.
 func (s *Studio) AttachMedia(id string, body io.Reader) (*Post, error) {
-	d := s.store.Snapshot()
-	p := d.Post(id)
-	if p == nil {
-		return nil, fmt.Errorf("post %q inconnu", id)
-	}
-	if err := editable(p); err != nil {
-		return nil, err
-	}
-	a := d.Account(p.Account)
-	if handOnly(a, p) {
-		return nil, errors.New("une réponse ou un commentaire LinkedIn n'a pas de visuel")
-	}
-	limits := mediaLimitsFor(a)
-	if limits.MaxImages == 0 {
-		return nil, errors.New("ce compte ne publie pas de visuel : " + limits.Note)
+	var limits MediaLimits
+	var checkErr error
+	s.store.View(func(d *Data) {
+		p := d.Post(id)
+		if p == nil {
+			checkErr = fmt.Errorf("post %q inconnu", id)
+			return
+		}
+		if err := editable(p); err != nil {
+			checkErr = err
+			return
+		}
+		a := d.Account(p.Account)
+		if handOnly(a, p) {
+			checkErr = errors.New("une réponse ou un commentaire LinkedIn n'a pas de visuel")
+			return
+		}
+		limits = mediaLimitsFor(a)
+		if limits.MaxImages == 0 {
+			checkErr = errors.New("ce compte ne publie pas de visuel : " + limits.Note)
+			return
+		}
+	})
+	if checkErr != nil {
+		return nil, checkErr
 	}
 	data, err := io.ReadAll(io.LimitReader(body, limits.MaxBytes+1))
 	if err != nil {
@@ -187,21 +197,33 @@ func (s *Studio) dropMediaFile(name string) {
 	if name == "" || !mediaFileRe.MatchString(name) {
 		return
 	}
-	for _, p := range s.store.Snapshot().Posts {
-		if p.MediaFile == name {
-			return
+	inUse := false
+	s.store.View(func(d *Data) {
+		for _, p := range d.Posts {
+			if p.MediaFile == name {
+				inUse = true
+				return
+			}
 		}
+	})
+	if inUse {
+		return
 	}
 	_ = os.Remove(filepath.Join(s.mediaDir(), name))
 }
 
 // MediaFileOf renvoie le chemin de la copie stable d'un post (pour l'aperçu).
 func (s *Studio) MediaFileOf(id string) (path, ext string, ok bool) {
-	p := s.store.Snapshot().Post(id)
-	if p == nil || !mediaFileRe.MatchString(p.MediaFile) {
+	var name string
+	s.store.View(func(d *Data) {
+		if p := d.Post(id); p != nil {
+			name = p.MediaFile
+		}
+	})
+	if !mediaFileRe.MatchString(name) {
 		return "", "", false
 	}
-	return filepath.Join(s.mediaDir(), p.MediaFile), filepath.Ext(p.MediaFile), true
+	return filepath.Join(s.mediaDir(), name), filepath.Ext(name), true
 }
 
 const mediaOrphanGrace = time.Hour // une copie toute neuve n'est pas encore rattachée à son post
@@ -210,15 +232,17 @@ const mediaOrphanGrace = time.Hour // une copie toute neuve n'est pas encore rat
 // image remplacée ou retirée, envoi interrompu). Renvoie le nombre supprimé.
 func (s *Studio) CleanMedia() int {
 	entries, err := os.ReadDir(s.mediaDir())
-	if err != nil {
+	if err != nil || len(entries) == 0 {
 		return 0
 	}
 	used := map[string]bool{}
-	for _, p := range s.store.Snapshot().Posts {
-		if p.MediaFile != "" {
-			used[p.MediaFile] = true
+	s.store.View(func(d *Data) {
+		for _, p := range d.Posts {
+			if p.MediaFile != "" {
+				used[p.MediaFile] = true
+			}
 		}
-	}
+	})
 	n := 0
 	for _, e := range entries {
 		name := e.Name()
