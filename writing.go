@@ -13,6 +13,7 @@ import (
 	"math/rand/v2"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -226,6 +227,54 @@ var ideasSchema = obj(map[string]any{
 	"ideas": map[string]any{"type": "array", "items": obj(map[string]any{"title": str, "angle": str, "why": str}, "title", "angle", "why")},
 }, "ideas")
 
+// autoDraftMaxWorkers borne le nombre d'appels IA simultanés lors de la
+// rédaction directe d'idées, pour éviter de lancer trop de sous-processus CLI
+// ou d'atteindre les limites de débit du fournisseur.
+const autoDraftMaxWorkers = 5
+
+type autoDraftResult struct {
+	out DraftOut
+	ok  bool
+}
+
+func autoDraftIdeas(ctx context.Context, ai AI, a *Account, d *Data, ideas []*Idea, now time.Time) []autoDraftResult {
+	results := make([]autoDraftResult, len(ideas))
+	workers := min(autoDraftMaxWorkers, len(ideas))
+	if workers <= 0 {
+		return results
+	}
+	jobs := make(chan int, len(ideas))
+	for i := range ideas {
+		jobs <- i
+	}
+	close(jobs)
+
+	var wg sync.WaitGroup
+	wg.Add(workers)
+	for range workers {
+		go func() {
+			defer wg.Done()
+			for idx := range jobs {
+				if ctx.Err() != nil {
+					return
+				}
+				outs, err := GenerateDrafts(ctx, ai, a, d, DraftRequest{Idea: ideas[idx], N: 1, Now: now})
+				if err == nil && len(outs) > 0 {
+					results[idx] = autoDraftResult{out: outs[0], ok: true}
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	return results
+}
+
+func (s *Studio) newIdeaPost(a *Account, ideaID string, o DraftOut) *Post {
+	p := s.newPost(a, "post", o.Text, o.Rationale)
+	p.PostType, p.VisualBrief, p.AIText, p.IdeaID = o.Type, strings.TrimSpace(o.Visual), p.Text, ideaID
+	return p
+}
+
 // SuggestIdeas fait proposer des idées de posts originaux à l'IA. Avec
 // « rédiger directement », chaque idée devient tout de suite un brouillon.
 func (s *Studio) SuggestIdeas(ctx context.Context, account string) ([]*Idea, error) {
@@ -272,7 +321,8 @@ func (s *Studio) SuggestIdeas(ctx context.Context, account string) ([]*Idea, err
 			Why   string `json:"why"`
 		} `json:"ideas"`
 	}
-	if err := s.aiFor(a).JSON(ctx, systemPrompt(a, d), u.String(), ideasSchema, &out); err != nil {
+	ai := s.aiFor(a)
+	if err := ai.JSON(ctx, systemPrompt(a, d), u.String(), ideasSchema, &out); err != nil {
 		return nil, err
 	}
 	now := s.now().UTC()
@@ -285,15 +335,26 @@ func (s *Studio) SuggestIdeas(ctx context.Context, account string) ([]*Idea, err
 	if len(ideas) > n {
 		ideas = ideas[:n]
 	}
-	if err := s.store.Update(func(d *Data) error { d.Ideas = append(d.Ideas, ideas...); return nil }); err != nil {
-		return nil, err
-	}
-	if a.Ideas.AutoDraft {
-		for _, i := range ideas {
-			if p, err := s.DraftIdea(ctx, i.ID); err == nil {
-				i.Status, i.PostID = IdeaDrafted, p.ID
+	var posts []*Post
+	if a.Ideas.AutoDraft && len(ideas) > 0 {
+		results := autoDraftIdeas(ctx, ai, a, d, ideas, s.now())
+		draftedAt := s.now().UTC()
+		for idx, r := range results {
+			if !r.ok {
+				continue
 			}
+			p := s.newIdeaPost(a, ideas[idx].ID, r.out)
+			posts = append(posts, p)
+			decided := draftedAt
+			ideas[idx].Status, ideas[idx].PostID, ideas[idx].DecidedAt = IdeaDrafted, p.ID, &decided
 		}
+	}
+	if err := s.store.Update(func(d *Data) error {
+		d.Ideas = append(d.Ideas, ideas...)
+		d.Posts = append(d.Posts, posts...)
+		return nil
+	}); err != nil {
+		return nil, err
 	}
 	return ideas, nil
 }
@@ -352,9 +413,7 @@ func (s *Studio) DraftIdea(ctx context.Context, id string) (*Post, error) {
 	if len(outs) == 0 {
 		return nil, errors.New("l'IA n'a rien rédigé")
 	}
-	o := outs[0]
-	p := s.newPost(a, "post", o.Text, o.Rationale)
-	p.PostType, p.VisualBrief, p.AIText, p.IdeaID = o.Type, strings.TrimSpace(o.Visual), p.Text, i.ID
+	p := s.newIdeaPost(a, i.ID, outs[0])
 	err = s.store.Update(func(d *Data) error {
 		x := d.Idea(id)
 		if x == nil {
