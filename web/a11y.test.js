@@ -655,7 +655,7 @@ test("historyHTML() et .tw-why ins/del conservent soulignement, barré, légende
   assert.equal(computed(del, "background"), "var(--badbg)");
 });
 
-test("les liens inline sont soulignés par défaut tandis que .btn, .nav a, .skip et le lien d'un post du tableau Historique restent sans soulignement", () => {
+test("les liens inline, .post-link et .link-btn sont soulignés au repos tandis que .btn, .nav a, .skip et les boutons icône .rm-x / .x-muted restent sans soulignement", () => {
   const app = loadStudio({ names: ["authShell"] });
   app.authShell("Connexion", "<p>Test</p>");
   const root = app.document.querySelector("#root");
@@ -668,13 +668,41 @@ test("les liens inline sont soulignés par défaut tandis que .btn, .nav a, .ski
     <nav class="nav"><a href="#/home">Accueil</a></nav>
     <table><tr><td><a class="post-link" href="https://example.com">Un post</a></td></tr></table>
     <a class="skip" href="#/home">Aller au contenu</a>
-    <p class="hint"><a href="https://example.com">Aide</a></p>
+    <p class="hint"><a href="https://example.com">Aide</a> <button class="link-btn">Proposer</button></p>
+    <span class="chip">@alice <button class="link-btn rm-x">✕</button></span>
+    <span class="chip on">@bob <button class="link-btn x-muted">✕</button></span>
   `;
   assert.equal(computed(root.querySelector("a.btn"), "text-decoration"), "none");
   assert.equal(computed(root.querySelector(".nav a"), "text-decoration"), "none");
-  assert.equal(computed(root.querySelector("a.post-link"), "text-decoration"), "none");
+  assert.equal(computed(root.querySelector("a.post-link"), "text-decoration"), "underline");
+  assert.equal(computed(root.querySelector("a.post-link"), "text-underline-offset"), "3px");
   assert.equal(computed(root.querySelector("a.skip"), "text-decoration"), "none");
   assert.equal(computed(root.querySelector(".hint a"), "text-decoration"), "underline");
+  assert.equal(computed(root.querySelector(".hint button.link-btn"), "text-decoration"), "underline");
+  assert.equal(computed(root.querySelector(".hint button.link-btn"), "text-underline-offset"), "3px");
+  assert.equal(computed(root.querySelector("button.link-btn.rm-x"), "text-decoration"), "none");
+  assert.equal(computed(root.querySelector("button.link-btn.x-muted"), "text-decoration"), "none");
+});
+
+test("WCAG 1.4.11 / 1.4.1 : bordures --control-border sur .seg, .aipill, .pcard et contour --a2 + graisse distincte sur .seg button.on", () => {
+  const app = loadStudio({ names: ["segGroup", "selectCard"] });
+  const root = app.document.querySelector("#root");
+  root.innerHTML = `
+    <button class="aipill">IA</button>
+    ${app.segGroup("Filtre", [["Tous", true, ""], ["Actifs", false, ""]])}
+    ${app.selectCard(false, "", '<span class="pcard-l">Option</span>')}
+    ${app.selectCard(true, "", '<span class="pcard-l">Choisie</span>')}
+  `;
+  assert.equal(computed(root.querySelector(".aipill"), "border-color"), "var(--control-border)");
+  assert.equal(computed(root.querySelector(".seg"), "border-color"), "var(--control-border)");
+  const segBtns = root.querySelectorAll(".seg button");
+  assert.equal(computed(segBtns[0], "border"), "1px solid var(--a2)");
+  assert.equal(computed(segBtns[0], "font-weight"), "700");
+  assert.equal(computed(segBtns[1], "border"), "1px solid transparent");
+  assert.equal(computed(segBtns[1], "font-weight"), "550");
+  const pcards = root.querySelectorAll(".pcard");
+  assert.equal(computed(pcards[0], "border-color"), "var(--control-border)");
+  assert.equal(computed(pcards[1], "border-color"), "var(--a2)");
 });
 
 test("sous 900 px, l'onglet actif de .mnav affiche une barre haute, un texte gras en --ink et .mnav a reste sans soulignement", () => {
@@ -691,11 +719,13 @@ test("sous 900 px, l'onglet actif de .mnav affiche une barre haute, un texte gra
   for (const file of ["app.css", "brand.css"]) assert.match(fs.readFileSync(path.join(__dirname, file), "utf8"), /\.mnav a\.on svg,\s*\.mnav \.mnav-more\.on svg\s*\{\s*color:\s*var\(--a1\)/, file);
 });
 
-test("Performances, tableau Historique : le lien d'un post n'est souligné qu'au survol et au focus", async () => {
+test("Performances, tableau Historique : le lien d'un post est souligné au repos, au survol et au focus", async () => {
   const app = loadApp(() => ({ totals: { posts: 1, measured: 0 }, note: "", compare: { kind: [], length: [], media: [], origin: [] }, followers: [], posts: [{ id: "p1", text: "Un post", publishedAt: "2026-01-02T10:00:00Z" }] }));
   app.setState({ accounts: [{ name: "acc", handle: "alice" }], posts: [{ id: "p1", account: "acc", text: "Un post", tweetId: "1" }], settings: {} });
   app.vPublished({ innerHTML: "" });
   await new Promise(r => setImmediate(r));
   assert.match(app.getEl("#statbody").innerHTML, /<td><a class="post-link" href="https:\/\/x\.com\/alice\/status\/1"[^>]*>Un post<\/a><\/td>/);
-  assert.match(fs.readFileSync(path.join(__dirname, "app.css"), "utf8"), /\.post-link:hover,\.post-link:focus-visible\{text-decoration:underline\}/);
+  const appCss = fs.readFileSync(path.join(__dirname, "app.css"), "utf8");
+  assert.match(appCss, /\.post-link\{text-decoration:underline;text-underline-offset:3px\}/);
+  assert.match(appCss, /\.post-link:hover,\.post-link:focus-visible\{text-decoration:underline\}/);
 });
