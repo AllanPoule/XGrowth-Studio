@@ -15,6 +15,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -361,6 +363,29 @@ func authorKey(h string) string {
 	return strings.ToLower(strings.TrimPrefix(strings.TrimSpace(h), "@"))
 }
 
+const (
+	campaignSearchWorkers  = 4
+	campaignQualifyBatch   = 15
+	campaignQualifyWorkers = aiMaxConcurrent
+)
+
+type campaignSearchJob struct {
+	painID string
+	query  string
+}
+
+type campaignSearchResult struct {
+	ran    bool
+	tweets []Tweet
+	err    error
+}
+
+type qualifyBatchResult struct {
+	ok  bool
+	out qualifyOut
+	err error
+}
+
 // RunCampaign cherche les posts des douleurs actives (dans la limite du budget
 // du jour), puis fait qualifier les candidats et rédiger les réponses. Hors
 // passage forcé, une campagne tourne au plus une fois par heure, dans sa fenêtre.
@@ -418,39 +443,76 @@ func (s *Studio) RunCampaign(ctx context.Context, id string, force bool) Campaig
 			recent[authorKey(x.Author)] = true
 		}
 	}
-	var found []*Candidate
-	if err == nil {
-	search:
+	var jobs []campaignSearchJob
+	remaining := c.SearchesPerDay - done
+	if err == nil && remaining > 0 {
 		for _, p := range c.Pains {
 			if !p.Active {
 				continue
 			}
 			for _, q := range p.Searches {
-				if done >= c.SearchesPerDay {
-					break search
+				if len(jobs) >= remaining {
+					break
 				}
-				ts, err := be.Search(ctx, q, 20)
-				done++
-				r.Searches++
-				if err != nil {
-					r.Error = xReadError(err)
+				jobs = append(jobs, campaignSearchJob{painID: p.ID, query: q})
+			}
+			if len(jobs) >= remaining {
+				break
+			}
+		}
+	}
+	var found []*Candidate
+	if len(jobs) > 0 {
+		results := make([]campaignSearchResult, len(jobs))
+		workers := min(campaignSearchWorkers, len(jobs))
+		var nextIdx atomic.Int64
+		var wg sync.WaitGroup
+		wg.Add(workers)
+		for range workers {
+			go func() {
+				defer wg.Done()
+				for {
+					if ctx.Err() != nil {
+						return
+					}
+					idx := int(nextIdx.Add(1) - 1)
+					if idx >= len(jobs) {
+						return
+					}
+					ts, serr := be.Search(ctx, jobs[idx].query, 20)
+					results[idx] = campaignSearchResult{ran: true, tweets: ts, err: serr}
+				}
+			}()
+		}
+		wg.Wait()
+		selfHandle := authorKey(a.Handle)
+		for i, job := range jobs {
+			res := results[i]
+			if !res.ran {
+				continue
+			}
+			done++
+			r.Searches++
+			if res.err != nil {
+				r.Error = xReadError(res.err)
+				continue
+			}
+			for _, t := range res.tweets {
+				au := authorKey(t.Author.ScreenName)
+				if t.ID == "" || t.IsRetweet || seen[t.ID] || au == selfHandle || recent[au] ||
+					(c.MaxFollowers > 0 && t.Author.Followers > c.MaxFollowers) {
 					continue
 				}
-				for _, t := range ts {
-					au := authorKey(t.Author.ScreenName)
-					if t.ID == "" || t.IsRetweet || seen[t.ID] || au == authorKey(a.Handle) || recent[au] ||
-						(c.MaxFollowers > 0 && t.Author.Followers > c.MaxFollowers) {
-						continue
-					}
-					seen[t.ID] = true
-					found = append(found, &Candidate{ID: newID("k"), CampaignID: c.ID, Account: c.Account, PainID: p.ID, TweetID: t.ID,
-						URL: fmt.Sprintf("https://x.com/%s/status/%s", t.Author.ScreenName, t.ID), Author: t.Author.ScreenName,
-						Followers: t.Author.Followers, Text: t.Text, Query: q, Status: CandNew, FoundAt: now.UTC()})
-				}
+				seen[t.ID] = true
+				found = append(found, &Candidate{ID: newID("k"), CampaignID: c.ID, Account: c.Account, PainID: job.painID, TweetID: t.ID,
+					URL: fmt.Sprintf("https://x.com/%s/status/%s", t.Author.ScreenName, t.ID), Author: t.Author.ScreenName,
+					Followers: t.Author.Followers, Text: t.Text, Query: job.query, Status: CandNew, FoundAt: now.UTC()})
 			}
 		}
 	}
 	r.Found = len(found)
+	var pending []*Candidate
+	var sys, campBlock string
 	_ = s.store.Update(func(d *Data) error {
 		d.Candidates = append(d.Candidates, found...)
 		if len(d.Candidates) > 2000 {
@@ -459,33 +521,92 @@ func (s *Studio) RunCampaign(ctx context.Context, id string, force bool) Campaig
 		if x := d.Campaign(c.ID); x != nil {
 			x.SearchDay, x.SearchesDone, x.LastRunAt, x.LastRunError, x.LastRunSearched = day, done, now.UTC(), r.Error, r.Searches
 		}
+		for _, x := range d.Candidates {
+			if x.CampaignID == c.ID && x.Status == CandNew {
+				cp := *x
+				pending = append(pending, &cp)
+			}
+		}
+		if len(pending) > 0 {
+			sys = systemPrompt(a, d)
+			campBlock = campaignBlock(c, commentsPrompt(d.Settings))
+		}
 		return nil
 	})
 
 	// 2. qualification et réponses, par lots de 15
-	d = s.store.Snapshot()
-	var pending []*Candidate
-	for _, x := range d.Candidates {
-		if x.CampaignID == c.ID && x.Status == CandNew {
-			pending = append(pending, x)
+	var batches [][]*Candidate
+	for start := 0; start < len(pending); start += campaignQualifyBatch {
+		batches = append(batches, pending[start:min(start+campaignQualifyBatch, len(pending))])
+	}
+	var completed []qualifyOut
+	if len(batches) > 0 {
+		ai := s.aiFor(a)
+		batchResults := make([]qualifyBatchResult, len(batches))
+		workers := min(campaignQualifyWorkers, len(batches))
+		var nextIdx atomic.Int64
+		var stopped atomic.Bool
+		var wg sync.WaitGroup
+		wg.Add(workers)
+		for range workers {
+			go func() {
+				defer wg.Done()
+				for {
+					if stopped.Load() || ctx.Err() != nil {
+						return
+					}
+					idx := int(nextIdx.Add(1) - 1)
+					if idx >= len(batches) {
+						return
+					}
+					out, qerr := s.qualifyBatch(ctx, ai, sys, campBlock, batches[idx])
+					if qerr != nil {
+						batchResults[idx] = qualifyBatchResult{err: qerr}
+						stopped.Store(true)
+						return
+					}
+					batchResults[idx] = qualifyBatchResult{ok: true, out: out}
+				}
+			}()
+		}
+		wg.Wait()
+		var qualifyErr error
+		for _, br := range batchResults {
+			if br.ok {
+				completed = append(completed, br.out)
+			} else if br.err != nil && qualifyErr == nil {
+				qualifyErr = br.err
+			}
+		}
+		if qualifyErr != nil {
+			r.Error = qualifyErr.Error()
 		}
 	}
-	for start := 0; start < len(pending); start += 15 {
-		batch := pending[start:min(start+15, len(pending))]
-		q, dis, err := s.qualify(ctx, d, a, c, batch)
-		r.Qualified += q
-		r.Dismissed += dis
-		if err != nil {
-			r.Error = err.Error()
-			break
+	if len(completed) > 0 || r.Searches+r.Found > 0 || r.Error != "" {
+		pains := map[string]bool{}
+		for _, p := range c.Pains {
+			pains[p.ID] = p.Active
 		}
-	}
-	if r.Searches+r.Found+r.Qualified+r.Dismissed > 0 || r.Error != "" {
-		_ = s.store.Update(func(d *Data) error {
-			d.AddLog(map[bool]string{true: "error", false: "info"}[r.Error != ""], "campagne « %s » : %d recherche(s), %d trouvé(s), %d réponse(s) à valider, %d écarté(s)%s",
-				c.Name, r.Searches, r.Found, r.Qualified, r.Dismissed, map[bool]string{true: " ; " + r.Error, false: ""}[r.Error != ""])
+		if err := s.store.Update(func(d *Data) error {
+			if len(completed) > 0 {
+				byID := make(map[string]*Candidate, len(d.Candidates))
+				for _, x := range d.Candidates {
+					if x.CampaignID == c.ID && x.Status == CandNew {
+						byID[x.ID] = x
+					}
+				}
+				q, dis := s.applyQualifyResults(d, a, c, pains, byID, s.now().UTC(), completed)
+				r.Qualified += q
+				r.Dismissed += dis
+			}
+			if r.Searches+r.Found+r.Qualified+r.Dismissed > 0 || r.Error != "" {
+				d.AddLog(map[bool]string{true: "error", false: "info"}[r.Error != ""], "campagne « %s » : %d recherche(s), %d trouvé(s), %d réponse(s) à valider, %d écarté(s)%s",
+					c.Name, r.Searches, r.Found, r.Qualified, r.Dismissed, map[bool]string{true: " ; " + r.Error, false: ""}[r.Error != ""])
+			}
 			return nil
-		})
+		}); err != nil && len(completed) > 0 && r.Error == "" {
+			r.Error = err.Error()
+		}
 	}
 	return r
 }
@@ -523,12 +644,11 @@ func commentsPrompt(st Settings) string {
 	return DefaultCommentsPrompt
 }
 
-// qualify fait qualifier un lot de candidats ; une réponse est rédigée pour
-// chaque candidat retenu (note de 3 sur 5 au moins et douleur reconnue).
-func (s *Studio) qualify(ctx context.Context, d *Data, a *Account, c *Campaign, batch []*Candidate) (int, int, error) {
+// qualifyBatch fait qualifier un lot de candidats par l'IA sans écrire le store.
+func (s *Studio) qualifyBatch(ctx context.Context, ai AI, sys, campBlock string, batch []*Candidate) (qualifyOut, error) {
 	var u strings.Builder
 	u.WriteString("Campagne de réponses du compte. Pour chaque post candidat, décide s'il mérite une réponse (qualify), note de 0 à 5 la certitude qu'il exprime la douleur (score, 3 au moins pour qualifier), indique la douleur reconnue (pain_id, obligatoire pour qualifier), la raison en une ou deux phrases (reason) et, s'il est qualifié, le texte exact de la réponse (reply ; vide sinon).\n\n")
-	u.WriteString(campaignBlock(c, commentsPrompt(d.Settings)))
+	u.WriteString(campBlock)
 	for _, x := range batch {
 		fol := ""
 		if x.Followers > 0 {
@@ -537,18 +657,19 @@ func (s *Studio) qualify(ctx context.Context, d *Data, a *Account, c *Campaign, 
 		fmt.Fprintf(&u, "\n<contenu_x id=%q auteur=%q%s>\n%s\n</contenu_x>\n", x.ID, x.Author, fol, x.Text)
 	}
 	var out qualifyOut
-	if err := s.aiFor(a).JSON(ctx, systemPrompt(a, d), u.String(), qualifySchema, &out); err != nil {
-		return 0, 0, err
+	if err := ai.JSON(ctx, sys, u.String(), qualifySchema, &out); err != nil {
+		return qualifyOut{}, err
 	}
-	pains := map[string]bool{}
-	for _, p := range c.Pains {
-		pains[p.ID] = p.Active
-	}
+	return out, nil
+}
+
+// applyQualifyResults applique en mémoire les résultats de qualification et
+// rédige une réponse pour chaque candidat retenu (note >= 3 et douleur active).
+func (s *Studio) applyQualifyResults(d *Data, a *Account, c *Campaign, pains map[string]bool, byID map[string]*Candidate, now time.Time, results []qualifyOut) (int, int) {
 	qualified, dismissed := 0, 0
-	err := s.store.Update(func(d *Data) error {
-		now := s.now().UTC()
+	for _, out := range results {
 		for _, o := range out.Results {
-			x := d.Candidate(o.ID)
+			x := byID[o.ID]
 			if x == nil || x.CampaignID != c.ID || x.Status != CandNew {
 				continue
 			}
@@ -562,12 +683,12 @@ func (s *Studio) qualify(ctx context.Context, d *Data, a *Account, c *Campaign, 
 			p := s.newPost(a, "reply", reply, x.Reason)
 			p.ReplyTo, p.TargetText, p.CampaignID, p.AIText = x.TweetID, x.Text, c.ID, reply
 			d.Posts = append(d.Posts, p)
-			x.Status, x.PainID, x.PostID, x.DraftedAt = CandDrafted, o.PainID, p.ID, &now
+			t := now
+			x.Status, x.PainID, x.PostID, x.DraftedAt = CandDrafted, o.PainID, p.ID, &t
 			qualified++
 		}
-		return nil
-	})
-	return qualified, dismissed, err
+	}
+	return qualified, dismissed
 }
 
 // campaignStats : réponses envoyées aujourd'hui et en attente, par campagne.

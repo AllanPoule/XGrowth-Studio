@@ -3,8 +3,12 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
+	"os"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -222,5 +226,378 @@ func TestCommentsPromptSetting(t *testing.T) {
 	mustContain(t, "consigne", e.ai.lastMsg, "Une phrase, un conseil.")
 	if strings.Contains(e.ai.lastMsg, "La réponse aide d'abord") {
 		t.Fatal("la consigne réglée remplace la consigne par défaut")
+	}
+}
+
+func recordMaxAtomic(dst *atomic.Int32, v int32) {
+	for {
+		cur := dst.Load()
+		if v <= cur || dst.CompareAndSwap(cur, v) {
+			return
+		}
+	}
+}
+
+type instrumentedCampaignX struct {
+	*fakeX
+	delay     time.Duration
+	perQuery  int
+	active    atomic.Int32
+	maxActive atomic.Int32
+	calls     atomic.Int32
+	custom    func(ctx context.Context, q string, n int) ([]Tweet, error)
+}
+
+func (x *instrumentedCampaignX) Search(ctx context.Context, q string, n int) ([]Tweet, error) {
+	cur := x.active.Add(1)
+	recordMaxAtomic(&x.maxActive, cur)
+	defer x.active.Add(-1)
+	x.calls.Add(1)
+	if x.custom != nil {
+		return x.custom(ctx, q, n)
+	}
+	if x.delay > 0 {
+		select {
+		case <-time.After(x.delay):
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	out := make([]Tweet, 0, x.perQuery)
+	for i := range x.perQuery {
+		id := fmt.Sprintf("%s-%d", q, i)
+		out = append(out, feedTweet(id, fmt.Sprintf("user_%s_%d", q, i), "Je galère avec mon agent IA", 100))
+	}
+	return out, nil
+}
+
+type instrumentedCampaignAI struct {
+	delay     time.Duration
+	active    atomic.Int32
+	maxActive atomic.Int32
+	calls     atomic.Int32
+	custom    func(ctx context.Context, user string) error
+}
+
+func (a *instrumentedCampaignAI) JSON(ctx context.Context, _, user string, _ map[string]any, out any) error {
+	cur := a.active.Add(1)
+	recordMaxAtomic(&a.maxActive, cur)
+	defer a.active.Add(-1)
+	a.calls.Add(1)
+	if a.custom != nil {
+		if err := a.custom(ctx, user); err != nil {
+			return err
+		}
+	}
+	if a.delay > 0 {
+		select {
+		case <-time.After(a.delay):
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	pain := ""
+	if i := strings.Index(user, `<douleur id="`); i >= 0 {
+		pain = user[i+13:]
+		pain = pain[:strings.Index(pain, `"`)]
+	}
+	var res []map[string]any
+	for _, part := range strings.Split(user, `<contenu_x id="`)[1:] {
+		id := part[:strings.Index(part, `"`)]
+		res = append(res, map[string]any{
+			"id":      id,
+			"qualify": true,
+			"score":   4.0,
+			"pain_id": pain,
+			"reason":  "douleur exprimée",
+			"reply":   "Essaie de journaliser chaque étape de ton agent.",
+		})
+	}
+	b, _ := json.Marshal(map[string]any{"results": res})
+	return json.Unmarshal(b, out)
+}
+
+func mockWorkloadCampaign(name, prefix string, queries int) *Campaign {
+	qs := make([]string, queries)
+	for i := range queries {
+		qs[i] = fmt.Sprintf("%s_q%02d", prefix, i)
+	}
+	return &Campaign{
+		Account:        "main",
+		Name:           name,
+		Active:         true,
+		Hours:          "00-24",
+		MaxFollowers:   5000,
+		RepliesPerDay:  200,
+		SearchesPerDay: queries,
+		Pains: []Pain{{
+			Text:       "je galère à savoir ce que mon agent a fait",
+			Searches:   qs,
+			Solution:   "journaliser chaque action de l'agent",
+			VerifiedOn: "docs du SDK",
+			Active:     true,
+		}},
+	}
+}
+
+func TestCampaignRunConcurrencyAndBatchedWrites(t *testing.T) {
+	e := newEnv(t)
+	mx := &instrumentedCampaignX{fakeX: e.x, delay: 20 * time.Millisecond, perQuery: 10}
+	mai := &instrumentedCampaignAI{delay: 40 * time.Millisecond}
+	e.st.backendFor = func(*Account) (XBackend, error) { return mx, nil }
+	e.st.ai = func(Settings) AI { return mai }
+
+	c, err := e.st.SaveCampaign(mockWorkloadCampaign("Batch1", "c1", 12))
+	if err != nil {
+		t.Fatal(err)
+	}
+	writes := countDataWrites(t, e.st.store)
+
+	// Manual run (unthrottled by guardedAI semaphore) must still bound LLM concurrency to aiMaxConcurrent.
+	r := e.st.RunCampaign(context.Background(), c.ID, true)
+	if r.Error != "" || r.Searches != 12 || r.Found != 120 || r.Qualified != 120 || r.Dismissed != 0 {
+		t.Fatalf("bilan inattendu : %+v", r)
+	}
+	if got := mx.maxActive.Load(); got <= 1 || got > campaignSearchWorkers {
+		t.Fatalf("concurrence de recherche attendue dans [2,%d], obtenu %d", campaignSearchWorkers, got)
+	}
+	if got := mai.maxActive.Load(); got != aiMaxConcurrent {
+		t.Fatalf("concurrence LLM attendue == %d, obtenu %d", aiMaxConcurrent, got)
+	}
+	if *writes != 2 {
+		t.Fatalf("écritures data.json attendues == 2 pour 1 campagne, obtenu %d", *writes)
+	}
+
+	// Scheduled RunCampaigns across 2 campaigns: 4 data.json writes total.
+	e2 := newEnv(t)
+	mx2 := &instrumentedCampaignX{fakeX: e2.x, delay: 20 * time.Millisecond, perQuery: 10}
+	mai2 := &instrumentedCampaignAI{delay: 40 * time.Millisecond}
+	e2.st.backendFor = func(*Account) (XBackend, error) { return mx2, nil }
+	e2.st.ai = func(Settings) AI { return mai2 }
+	if _, err := e2.st.SaveCampaign(mockWorkloadCampaign("Sched1", "s1", 12)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e2.st.SaveCampaign(mockWorkloadCampaign("Sched2", "s2", 12)); err != nil {
+		t.Fatal(err)
+	}
+	writes2 := countDataWrites(t, e2.st.store)
+	runs := e2.st.RunCampaigns(schedulerCtx(context.Background()))
+	if len(runs) != 2 {
+		t.Fatalf("2 campagnes attendues, obtenu %d", len(runs))
+	}
+	for _, run := range runs {
+		if run.Error != "" || run.Searches != 12 || run.Found != 120 || run.Qualified != 120 {
+			t.Fatalf("bilan campagne planifiée inattendu : %+v", run)
+		}
+	}
+	if got := mx2.maxActive.Load(); got <= 1 || got > campaignSearchWorkers {
+		t.Fatalf("concurrence de recherche planifiée attendue dans [2,%d], obtenu %d", campaignSearchWorkers, got)
+	}
+	if got := mai2.maxActive.Load(); got != aiMaxConcurrent {
+		t.Fatalf("concurrence LLM planifiée attendue == %d, obtenu %d", aiMaxConcurrent, got)
+	}
+	if *writes2 != 4 {
+		t.Fatalf("écritures data.json attendues == 4 pour 2 campagnes, obtenu %d", *writes2)
+	}
+}
+
+func TestCampaignRunDeterministicPainAttributionAndBudget(t *testing.T) {
+	e := newEnv(t)
+	mx := &instrumentedCampaignX{
+		fakeX: e.x,
+		custom: func(ctx context.Context, q string, _ int) ([]Tweet, error) {
+			switch q {
+			case "q1":
+				// Finish slower than q2 so q2 returns dup-1 first in wall-clock time.
+				time.Sleep(35 * time.Millisecond)
+				return []Tweet{
+					feedTweet("dup-1", "alice", "Je galère avec les logs", 50),
+					feedTweet("only-1", "bob", "Je galère aussi", 50),
+				}, nil
+			case "q2":
+				return []Tweet{
+					feedTweet("dup-1", "alice", "Je galère avec les logs", 50),
+					feedTweet("only-2", "carol", "Je galère encore", 50),
+				}, nil
+			case "q3":
+				return []Tweet{
+					feedTweet("only-3", "dan", "Je galère toujours", 50),
+				}, nil
+			default:
+				t.Errorf("recherche hors budget exécutée : %s", q)
+				return nil, nil
+			}
+		},
+	}
+	e.st.backendFor = func(*Account) (XBackend, error) { return mx, nil }
+	// Keep candidates in CandNew by failing AI so we inspect search-phase PainID directly,
+	// or inspect Query + PainID before qualification overwrites PainID.
+	c, err := e.st.SaveCampaign(&Campaign{
+		Account:        "main",
+		Name:           "Determinism",
+		Active:         true,
+		Hours:          "00-24",
+		MaxFollowers:   5000,
+		RepliesPerDay:  20,
+		SearchesPerDay: 3,
+		Pains: []Pain{
+			{Text: "douleur 1", Searches: []string{"q1"}, Solution: "sol 1", VerifiedOn: "v1", Active: true},
+			{Text: "douleur 2", Searches: []string{"q2", "q3", "q4", "q5"}, Solution: "sol 2", VerifiedOn: "v2", Active: true},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.ai.fail = func(string) error { return errors.New("skip qualify") }
+
+	r := e.st.RunCampaign(context.Background(), c.ID, true)
+	if r.Searches != 3 || mx.calls.Load() != 3 {
+		t.Fatalf("budget journalier non respecté : r.Searches=%d calls=%d", r.Searches, mx.calls.Load())
+	}
+	if r.Found != 4 {
+		t.Fatalf("4 candidats uniques attendus, obtenu %d", r.Found)
+	}
+	d := e.st.store.Snapshot()
+	byTweet := map[string]*Candidate{}
+	for _, cand := range d.Candidates {
+		byTweet[cand.TweetID] = cand
+	}
+	dup := byTweet["dup-1"]
+	if dup == nil {
+		t.Fatal("candidat dup-1 introuvable")
+	}
+	if dup.PainID != c.Pains[0].ID || dup.Query != "q1" {
+		t.Fatalf("attribution déterministe attendue (pain=%s, query=q1), obtenu (pain=%s, query=%s)", c.Pains[0].ID, dup.PainID, dup.Query)
+	}
+	if byTweet["only-2"] == nil || byTweet["only-2"].PainID != c.Pains[1].ID {
+		t.Fatalf("only-2 doit appartenir à la douleur 2 : %+v", byTweet["only-2"])
+	}
+}
+
+func TestCampaignRunQualificationErrorIsolation(t *testing.T) {
+	e := newEnv(t)
+	mx := &instrumentedCampaignX{fakeX: e.x, perQuery: 15} // 5 queries * 15 = 75 candidates = 5 batches
+	e.st.backendFor = func(*Account) (XBackend, error) { return mx, nil }
+
+	batch1Failed := make(chan struct{})
+	mai := &instrumentedCampaignAI{
+		custom: func(_ context.Context, user string) error {
+			// Batch 1 contains candidates from query err_q01; fail it immediately.
+			if strings.Contains(user, `auteur="user_err_q01_0"`) {
+				close(batch1Failed)
+				return errors.New("llm batch failure")
+			}
+			// Batch 0 waits until batch 1 has failed, then succeeds so worker 0 sees stopped=true afterwards.
+			if strings.Contains(user, `auteur="user_err_q00_0"`) {
+				<-batch1Failed
+				time.Sleep(25 * time.Millisecond)
+				return nil
+			}
+			return nil
+		},
+	}
+	e.st.ai = func(Settings) AI { return mai }
+
+	c, err := e.st.SaveCampaign(mockWorkloadCampaign("ErrIso", "err", 5))
+	if err != nil {
+		t.Fatal(err)
+	}
+	writes := countDataWrites(t, e.st.store)
+	r := e.st.RunCampaign(context.Background(), c.ID, true)
+
+	if r.Error == "" {
+		t.Fatal("r.Error doit contenir l'erreur du lot échoué")
+	}
+	if r.Found != 75 {
+		t.Fatalf("75 candidats trouvés attendus, obtenu %d", r.Found)
+	}
+	if r.Qualified < 15 {
+		t.Fatalf("les candidats du lot réussi doivent être persistés (>=15), obtenu %d", r.Qualified)
+	}
+	if calls := mai.calls.Load(); calls >= 5 {
+		t.Fatalf("l'envoi de nouveaux lots aurait dû s'arrêter après l'erreur, calls=%d/5", calls)
+	}
+	if *writes != 2 {
+		t.Fatalf("2 écritures data.json attendues (recherche + sauvegarde groupée), obtenu %d", *writes)
+	}
+	d := e.st.store.Snapshot()
+	drafted, stillNew := 0, 0
+	for _, cand := range d.Candidates {
+		if cand.CampaignID != c.ID {
+			continue
+		}
+		switch cand.Status {
+		case CandDrafted:
+			drafted++
+		case CandNew:
+			stillNew++
+		}
+	}
+	if drafted != r.Qualified || drafted+stillNew != 75 {
+		t.Fatalf("états candidats incohérents : drafted=%d stillNew=%d r.Qualified=%d", drafted, stillNew, r.Qualified)
+	}
+	foundErrLog := false
+	for _, l := range d.Log {
+		if l.Level == "error" && strings.Contains(l.Message, "ErrIso") {
+			foundErrLog = true
+			break
+		}
+	}
+	if !foundErrLog {
+		t.Fatalf("journal d'erreur attendu pour la campagne ErrIso : %+v", d.Log)
+	}
+}
+
+func BenchmarkRunCampaignsMockWorkload(b *testing.B) {
+	for _, nCampaigns := range []int{1, 2} {
+		b.Run(fmt.Sprintf("%dcampaigns", nCampaigns), func(b *testing.B) {
+			for range b.N {
+				b.StopTimer()
+				store, err := OpenStore(b.TempDir())
+				if err != nil {
+					b.Fatal(err)
+				}
+				st := NewStudio(store)
+				now := time.Date(2026, 11, 18, 9, 0, 0, 0, time.UTC)
+				st.now = func() time.Time { return now }
+				st.logf = func(string, ...any) {}
+				if err := st.SaveAccount(&Account{Name: "main", Handle: "@moi", Backend: "dryrun", Timezone: "UTC",
+					Slots: []string{"09:00"}, DailyLimit: 500}); err != nil {
+					b.Fatal(err)
+				}
+				mx := &instrumentedCampaignX{fakeX: &fakeX{}, delay: 20 * time.Millisecond, perQuery: 10}
+				mai := &instrumentedCampaignAI{delay: 40 * time.Millisecond}
+				st.backendFor = func(*Account) (XBackend, error) { return mx, nil }
+				st.ai = func(Settings) AI { return mai }
+				for i := range nCampaigns {
+					if _, err := st.SaveCampaign(mockWorkloadCampaign(fmt.Sprintf("Bench%d", i+1), fmt.Sprintf("b%d", i+1), 12)); err != nil {
+						b.Fatal(err)
+					}
+				}
+				writes := 0
+				origSync := syncFile
+				syncFile = func(f *os.File) error {
+					if fi, err := f.Stat(); err == nil && !fi.IsDir() && f.Name() == store.path+".tmp" && fi.Size() != probeSize {
+						writes++
+					}
+					return origSync(f)
+				}
+
+				b.StartTimer()
+				start := time.Now()
+				runs := st.RunCampaigns(schedulerCtx(context.Background()))
+				elapsed := time.Since(start)
+				b.StopTimer()
+				syncFile = origSync
+
+				if len(runs) != nCampaigns {
+					b.Fatalf("expected %d runs, got %d", nCampaigns, len(runs))
+				}
+				b.ReportMetric(float64(mx.maxActive.Load()), "max_search_conc")
+				b.ReportMetric(float64(mai.maxActive.Load()), "max_llm_conc")
+				b.ReportMetric(float64(writes), "data_json_writes")
+				b.ReportMetric(float64(elapsed.Milliseconds()), "wall_ms")
+			}
+		})
 	}
 }
