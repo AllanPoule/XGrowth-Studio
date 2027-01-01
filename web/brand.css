@@ -90,8 +90,8 @@ a:hover {color:var(--ink)}
   box-shadow:0 3px 12px rgba(149,221,162,.13);
 }
 .side .grow {min-height:22px}
-.aipill {border-radius:14px;padding:12px 13px;gap:13px;background:var(--panel);transition:background .2s,border-color .2s}
-.aipill:hover {background:var(--panel2);border-color:var(--line2)}
+.aipill {border-radius:14px;padding:12px 13px;gap:13px;background:var(--panel);border-color:var(--control-border);transition:background .2s,border-color .2s}
+.aipill:hover {background:var(--panel2);border-color:var(--faint)}
 .aipill b {font-size:12.5px}
 .aipill small {font-size:11px}
 .dot {background:var(--ok);box-shadow:0 0 0 4px var(--okbg)}
@@ -131,7 +131,7 @@ h3 {font-weight:740;letter-spacing:-.022em}
 .home-head .btn.primary {box-shadow:0 12px 35px rgba(170,239,153,.16)}
 :root[data-theme="light"] .home-head {background:linear-gradient(125deg,#17352d 0%,#1a3440 75%,#27334a 100%);border-color:transparent}
 /* Cards and surfaces */
-.card,.tweet,.kpi,.pcard,.composer,.day {
+.card,.tweet,.kpi,.composer,.day {
   border-radius:var(--r);border-color:var(--line);
   box-shadow:0 2px 0 rgba(0,0,0,.012);
 }
@@ -171,9 +171,9 @@ input:focus,select:focus,textarea:focus {border-color:var(--a2);box-shadow:0 0 0
 input::placeholder,textarea::placeholder {color:var(--faint);opacity:1}
 textarea {line-height:1.65}
 label.l {margin-top:17px;font-size:12px;font-weight:710}
-.seg {padding:4px;border-radius:12px;background:var(--bg2)}
-.seg button {border-radius:9px;font-size:12px;font-weight:680;min-width:29px}
-.seg button.on {background:var(--panel2);box-shadow:0 2px 9px rgba(0,0,0,.13)}
+.seg {padding:4px;border-radius:12px;background:var(--bg2);border-color:var(--control-border)}
+.seg button {border:1px solid transparent;border-radius:9px;font-size:12px;font-weight:550;min-width:29px}
+.seg button.on {background:var(--panel2);border:1px solid var(--a2);font-weight:700;box-shadow:inset 0 -2px 0 var(--a2),0 2px 9px rgba(0,0,0,.13)}
 .pill {padding:3px 10px;font-size:11px;border-radius:8px;font-weight:700;white-space:normal}
 .pill.accent {color:#173023;background:var(--grad)}
 .chip {font-size:12.5px;padding:7px 12px}
@@ -219,8 +219,8 @@ table {line-height:1.55}
 th {padding:12px 13px;letter-spacing:.03em}
 td {padding:13px}
 /* Provider selection */
-.pcard {padding:20px;min-height:180px;transition:transform .18s,border-color .18s,box-shadow .18s}
-.pcard:hover {transform:translateY(-3px);box-shadow:var(--shadow)}
+.pcard {border-radius:var(--r);border-color:var(--control-border);box-shadow:0 2px 0 rgba(0,0,0,.012);padding:20px;min-height:180px;transition:transform .18s,border-color .18s,box-shadow .18s}
+.pcard:hover {border-color:var(--faint);transform:translateY(-3px);box-shadow:var(--shadow)}
 .pcard.on {border-color:var(--a2);background:var(--panel);box-shadow:0 0 0 1px rgba(137,222,181,.15)}
 .pcard .check {background:var(--grad);color:#173023}
 .pcard .logo {border-radius:12px}

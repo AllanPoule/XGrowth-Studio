@@ -61,6 +61,10 @@ for (const [t, b] of Object.entries(themes)) {
     cases.push(["non-texte", 3.0, "--chart-start", "--" + base, solid("chart-start"), solid(base)]);
     cases.push(["non-texte", 3.0, "--chart-end", "--" + base, solid("chart-end"), solid(base)]);
   }
+  // indicateur d'onglet actif (.seg button.on) : bordure --a2 sur --bg2 et --panel2
+  for (const base of ["bg2", "panel2"]) {
+    cases.push(["non-texte", 3.0, "--a2", "--" + base + " (.seg button.on)", solid("a2"), solid(base)]);
+  }
   // zone de dépôt d'image : posée sur .tw-why (--okbg), dans une carte .tweet (--panel)
   cases.push(["non-texte", 3.0, "--control-border", "--okbg sur --panel (dépôt d'image)", solid("control-border"), over(v("okbg"), solid("panel"))]);
   // anneau de focus d'un bouton en attente
@@ -115,6 +119,17 @@ function collectRules(src, out = []) {
   }
   return out;
 }
+const INTERACTIVE_BORDER_RE = /^\.(?:aipill|pcard|seg)(?:$|[.:[])/;
+const isInteractiveControl = (sel) => {
+  const leaf = sel.trim().split(/[\s>+~]+/).pop() || "";
+  if (!leaf || /::?(?:before|after)\b/.test(leaf)) return false;
+  return INTERACTIVE_BORDER_RE.test(leaf);
+};
+const isRestingLinkClass = (sel) => {
+  const leaf = sel.trim().split(/[\s>+~]+/).pop() || "";
+  return leaf === ".post-link" || leaf === ".link-btn";
+};
+let linkBtnUnderlined = false;
 for (const rel of ["web/app.css", "web/brand.css"]) {
   const src = fs.readFileSync(path.join(__dirname, "..", rel), "utf8");
   for (const { selectors, body } of collectRules(src)) {
@@ -129,6 +144,28 @@ for (const rel of ["web/app.css", "web/brand.css"]) {
         }
       }
     }
+    if (/(?:^|;)\s*border(?:-(?:top|right|bottom|left))?(?:-color)?\s*:[^;]*var\(\s*--line2?\s*\)/i.test(body)) {
+      for (const sel of selectors) {
+        if (isInteractiveControl(sel)) {
+          fail = 1;
+          console.log(`${rel} | ${sel} | bordure var(--line/--line2) | ÉCHEC (bordure de contrôle < 3:1)`);
+        }
+      }
+    }
+    for (const sel of selectors) {
+      if (!isRestingLinkClass(sel)) continue;
+      if (/(?:^|;)\s*text-decoration(?:-line)?\s*:\s*none\b/i.test(body)) {
+        fail = 1;
+        console.log(`${rel} | ${sel} | text-decoration:none | ÉCHEC (lien sans soulignement au repos)`);
+      }
+      if (sel.trim().split(/[\s>+~]+/).pop() === ".link-btn" && /(?:^|;)\s*text-decoration(?:-line)?\s*:\s*underline\b/i.test(body)) {
+        linkBtnUnderlined = true;
+      }
+    }
   }
+}
+if (!linkBtnUnderlined) {
+  fail = 1;
+  console.log("web/app.css | .link-btn | text-decoration:underline manquant | ÉCHEC (lien-bouton sans soulignement au repos)");
 }
 process.exit(fail);
