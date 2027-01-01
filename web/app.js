@@ -414,12 +414,32 @@ function announce(msg) {
 // Zones qui défilent (semaine, tableaux) : au clavier, on n'y entre que si elles débordent. Mesuré après affichage,
 // puis à chaque changement de taille ; l'arrêt reste en place tant que la zone a le focus.
 function syncScrollers() {
-  for (const el of $$("[data-scroll]")) {
-    if (el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1) el.tabIndex = 0;
-    else if (el !== document.activeElement) el.removeAttribute("tabindex");
+  const active = document.activeElement;
+  const updates = $$("[data-scroll]").map(el => [
+    el,
+    el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1,
+  ]);
+  for (const [el, over] of updates) {
+    if (over) {
+      if (el.getAttribute("tabindex") !== "0") el.tabIndex = 0;
+    } else if (el !== active) {
+      if (el.hasAttribute("tabindex")) el.removeAttribute("tabindex");
+    }
   }
 }
-window.addEventListener("resize", syncScrollers);
+let resizeSyncQueued = false;
+function runResizeSync() {
+  resizeSyncQueued = false;
+  syncEvMore();
+  syncScrollers();
+}
+function scheduleResizeSync() {
+  if (typeof requestAnimationFrame !== "function") return runResizeSync();
+  if (resizeSyncQueued) return;
+  resizeSyncQueued = true;
+  requestAnimationFrame(runResizeSync);
+}
+window.addEventListener("resize", scheduleResizeSync);
 document.addEventListener("toggle", syncScrollers, true); // « toggle » ne remonte pas : écouté à la descente
 document.addEventListener("focusout", e => { if (e.target.dataset?.scroll !== undefined) syncScrollers() });
 // key : ce que la zone montre (compte, semaine). Un rendu ne repose le défilement que sur le même contenu.
@@ -1430,12 +1450,19 @@ function evMore(p) {
 }
 // Le bouton n'est là que si le texte est coupé ou déplié. Celui qui a le focus reste, sinon le focus se perdrait.
 function syncEvMore() {
-  for (const b of $$(".ev-toggle")) {
-    const x = $(".x", b.closest(".ev"));
-    b.hidden = !(evOpen.has(b.dataset.id) || x.scrollHeight > x.clientHeight + 1 || b === document.activeElement);
+  const active = document.activeElement;
+  const updates = $$(".ev-toggle").map(b => {
+    let show = evOpen.has(b.dataset.id) || b === active;
+    if (!show) {
+      const x = $(".x", b.closest(".ev"));
+      show = !!x && x.scrollHeight > x.clientHeight + 1;
+    }
+    return [b, !show];
+  });
+  for (const [b, hide] of updates) {
+    if (b.hidden !== hide) b.hidden = hide;
   }
 }
-window.addEventListener("resize", syncEvMore);
 
 function vCalendar(v) {
   // un calendrier = un compte : les jours et les heures sont ceux de son fuseau (celui que le serveur utilise pour programmer)
@@ -2392,19 +2419,42 @@ Object.assign(actions, {
   },
 });
 
-function autosize(ta) { ta.style.height = "auto"; ta.style.height = ta.scrollHeight + 4 + "px" }
+function autosizeAll(list) {
+  const active = [];
+  for (const ta of list) if (ta && ta.isConnected) active.push(ta);
+  if (!active.length) return;
+  for (const ta of active) ta.style.height = "auto";
+  const heights = active.map(ta => ta.scrollHeight);
+  for (let i = 0; i < active.length; i++) active[i].style.height = heights[i] + 4 + "px";
+}
+function autosize(ta) { autosizeAll([ta]) }
+const autosizeQueue = new Set();
+let autosizeQueued = false;
+function flushAutosize() {
+  autosizeQueued = false;
+  const batch = [...autosizeQueue];
+  autosizeQueue.clear();
+  autosizeAll(batch);
+}
+function scheduleAutosize(ta) {
+  if (typeof requestAnimationFrame !== "function") return autosizeAll([ta]);
+  autosizeQueue.add(ta);
+  if (autosizeQueued) return;
+  autosizeQueued = true;
+  requestAnimationFrame(flushAutosize);
+}
 
 // Champs de brouillon d'un écran : garde la frappe, tient à jour le compteur et les repères à compléter.
 // Un brouillon Reddit n'a ni l'un ni l'autre : seule sa frappe est gardée.
 function bindDraftEditors(root) {
-  $$("[data-edit]", root).forEach(ta => {
+  const editors = $$("[data-edit]", root);
+  editors.forEach(ta => {
     const id = ta.dataset.edit, cnt = document.getElementById("cnt-" + id), ph = document.getElementById("ph-" + id);
     const max = cnt && maxLen(S.posts.find(x => x.id === id)?.account);
     let wasOver = !!cnt && len(ta.value) > max;
-    autosize(ta);
     ta.oninput = () => {
       edits[id] = ta.value;
-      autosize(ta);
+      scheduleAutosize(ta);
       if (!cnt) return;
       const n = len(ta.value), over = n > max, holes = placeholders(ta.value).length > 0;
       cnt.textContent = cntText(n, max);
@@ -2418,6 +2468,7 @@ function bindDraftEditors(root) {
       wasOver = over;
     };
   });
+  autosizeAll(editors);
 }
 
 // Une demande répétée rend le post dans son état actuel : il a pu partir, ou échouer, depuis.

@@ -245,7 +245,7 @@ test("Calendrier : « Lire la suite » seulement si le texte est coupé, et reca
   const app = withLayout(open("calendar", [post("long", "a", 9, { text: LONG }), post("court", "a", 10, { text: "Bref." })], { ctx: "a" }));
   assert.equal(more(app, "long").hidden, false);
   assert.equal(more(app, "court").hidden, true, "rien à lire de plus");
-  const resize = () => { for (const { t, f } of app.windowListeners) if (t === "resize") f() };
+  const resize = () => { for (const { t, f } of app.windowListeners) if (t === "resize") f(); app.paint() };
   perLine = 1000; resize();
   assert.equal(more(app, "long").hidden, true, "tout tient sur la carte élargie");
   perLine = 30; resize();
@@ -338,3 +338,60 @@ test("Calendrier : le nom accessible d'un post publié utilise publishedAt, mêm
   assert.match(label, /^Lire la suite : le post de @alpha, 5 janv\. 2026.* : « Annonce publiée hier »$/);
   assert.doesNotMatch(label, /Invalid Date|NaN/);
 });
+
+test("Calendrier : syncEvMore lit tout avant d'écrire hidden, ignore les cartes ouvertes/focalisées et fusionne resize avant syncScrollers", async () => {
+  const posts = [
+    post("open1", "a", 9, { text: LONG }),
+    post("foc1", "a", 10, { text: LONG }),
+    post("long1", "a", 11, { text: LONG }),
+    post("short1", "a", 12, { text: "Bref." }),
+  ];
+  const app = withLayout(open("calendar", posts, { ctx: "a" }));
+  await press(app, more(app, "open1"));
+  more(app, "foc1").focus();
+
+  const ops = [];
+  const btns = app.$$(".ev-toggle");
+  for (const b of btns) {
+    const origSet = b.setAttribute.bind(b), origDel = b.removeAttribute.bind(b);
+    b.setAttribute = (k, v) => { if (k === "hidden") ops.push("write:" + b.dataset.id); return origSet(k, v) };
+    b.removeAttribute = k => { if (k === "hidden") ops.push("write:" + b.dataset.id); return origDel(k) };
+  }
+  const baseLayout = app.d.layout;
+  const readIds = [];
+  app.d.layout = el => {
+    if (el.classList.contains("x")) {
+      const id = el.id.replace("ev-text-", "");
+      ops.push("read:" + id);
+      readIds.push(id);
+      return baseLayout(el);
+    }
+    if (el.dataset.scroll !== undefined) {
+      ops.push("scroller");
+      return { scrollWidth: 900, clientWidth: 340, scrollHeight: 200, clientHeight: 200 };
+    }
+    return null;
+  };
+
+  perLine = 1000; // long1 passe de visible à caché, short1 reste caché
+  const fireResize = () => { for (const { t, f } of app.windowListeners) if (t === "resize") f() };
+  fireResize(); fireResize();
+  assert.deepEqual(ops, [], "rien avant l'image suivante");
+
+  app.paint();
+  assert.equal(readIds.includes("open1"), false, "carte dépliée non mesurée");
+  assert.equal(readIds.includes("foc1"), false, "bouton focalisé non mesuré");
+  assert.equal(more(app, "open1").hidden, false);
+  assert.equal(more(app, "foc1").hidden, false);
+  assert.equal(more(app, "long1").hidden, true);
+  assert.equal(more(app, "short1").hidden, true);
+
+  const lastRead = ops.findLastIndex(o => o.startsWith("read:"));
+  const firstWrite = ops.findIndex(o => o.startsWith("write:"));
+  const firstScroller = ops.indexOf("scroller");
+  assert.ok(lastRead >= 0 && firstWrite > lastRead, `lectures avant écritures : ${ops.join(",")}`);
+  assert.ok(firstScroller > firstWrite, `syncEvMore avant syncScrollers : ${ops.join(",")}`);
+  // short1 était déjà caché : pas d'écriture redondante
+  assert.equal(ops.includes("write:short1"), false);
+});
+

@@ -106,7 +106,7 @@ for (const [route, labels] of Object.entries(zones)) {
     app.render(); await settle(); // une relève redessine tout
     assert.deepEqual(names(), labels, "encore après un nouveau rendu");
 
-    const resize = () => { for (const l of app.windowListeners) if (l.t === "resize") l.f() };
+    const resize = () => { for (const l of app.windowListeners) if (l.t === "resize") l.f(); app.paint() };
     size = fits; resize();
     assert.deepEqual(names(), [], "fenêtre élargie");
     size = { ...over, scrollWidth: 341 }; resize();
@@ -117,7 +117,7 @@ for (const [route, labels] of Object.entries(zones)) {
 }
 
 test("zone qui ne déborde plus : l'arrêt reste tant qu'elle a le focus, puis part", () => {
-  const app = open("calendar"), resize = () => { for (const l of app.windowListeners) if (l.t === "resize") l.f() };
+  const app = open("calendar"), resize = () => { for (const l of app.windowListeners) if (l.t === "resize") l.f(); app.paint() };
   let size = over;
   app.document.layout = el => el.dataset.scroll !== undefined ? size : null;
   app.render();
@@ -171,3 +171,101 @@ for (const [res, said] of [
     assert.deepEqual(app.toasts(), [said]);
   });
 }
+
+// ---- regroupement des mesures de mise en page et fusion par image
+test("syncScrollers lit toutes les tailles avant d'écrire tabindex, et fusionne plusieurs resize dans une seule image", () => {
+  const app = open("settings", full);
+  let size = fits;
+  app.document.layout = el => el.dataset.scroll !== undefined ? size : null;
+  app.render();
+
+  const scrollers = app.$$("[data-scroll]");
+  assert.ok(scrollers.length >= 2, "plusieurs zones qui défilent");
+  assert.equal(app.windowListeners.filter(l => l.t === "resize").length, 1, "un seul écouteur resize");
+
+  const ops = [];
+  for (const el of scrollers) {
+    const origSet = el.setAttribute.bind(el), origDel = el.removeAttribute.bind(el);
+    el.setAttribute = (k, v) => { if (k === "tabindex") ops.push("write"); return origSet(k, v) };
+    el.removeAttribute = k => { if (k === "tabindex") ops.push("write"); return origDel(k) };
+  }
+  let layoutCalls = 0;
+  app.document.layout = el => {
+    if (el.dataset.scroll === undefined) return null;
+    layoutCalls++;
+    ops.push("read");
+    return size;
+  };
+
+  const fireResize = () => { for (const l of app.windowListeners) if (l.t === "resize") l.f() };
+  size = over;
+  fireResize(); fireResize(); fireResize();
+  assert.equal(layoutCalls, 0, "rien n'est mesuré avant l'image suivante");
+
+  app.paint();
+  assert.ok(ops.includes("read") && ops.includes("write"));
+  assert.ok(ops.lastIndexOf("read") < ops.indexOf("write"), `toutes les lectures avant les écritures : ${ops.join(",")}`);
+  // un seul passage de syncScrollers pour 3 resize : au plus 2 lectures par élément (scrollWidth + clientWidth)
+  assert.ok(layoutCalls <= scrollers.length * 4, `un seul passage : ${layoutCalls} lectures`);
+  assert.ok(scrollers.every(el => el.getAttribute("tabindex") === "0"));
+});
+
+test("bindDraftEditors regroupe autosize au rendu, fusionne les saisies dans une image et ignore les champs retirés", () => {
+  const drafts = ["p1", "p2", "p3"].map(id => ({ id, account: "moi", text: "brouillon " + id, status: "draft", version: 1, createdAt: "2026-01-01T10:00:00Z" }));
+  const app = loadStudio({ hash: "#/queue", names: ["render", "bindDraftEditors"] });
+  app.document.hidden = false;
+  app.setState(base({ posts: drafts }), []);
+  app.render();
+
+  const tas = app.document.querySelectorAll("[data-edit]");
+  assert.equal(tas.length, 3);
+  const ids = tas.map(t => t.dataset.edit);
+
+  const ops = [];
+  const heights = { [ids[0]]: 40, [ids[1]]: 80, [ids[2]]: 120 };
+  for (const ta of tas) {
+    let h = ta.style.height;
+    ta.style = {};
+    Object.defineProperty(ta.style, "height", {
+      get: () => h,
+      set: v => { h = v; ops.push(v === "auto" ? "auto:" + ta.dataset.edit : "set:" + ta.dataset.edit + "=" + v) },
+    });
+  }
+  app.document.layout = el => {
+    if (el.dataset.edit === undefined) return null;
+    ops.push("read:" + el.dataset.edit);
+    return { scrollHeight: heights[el.dataset.edit] };
+  };
+
+  app.bindDraftEditors(app.document.querySelector("#view"));
+  assert.deepEqual(ops, [
+    "auto:" + ids[0], "auto:" + ids[1], "auto:" + ids[2],
+    "read:" + ids[0], "read:" + ids[1], "read:" + ids[2],
+    `set:${ids[0]}=44px`, `set:${ids[1]}=84px`, `set:${ids[2]}=124px`,
+  ]);
+
+  // Plusieurs frappes rapides sur les mêmes champs fusionnent en un seul passage à l'image suivante
+  ops.length = 0;
+  heights[ids[0]] = 60; heights[ids[1]] = 100;
+  tas[0].value = "a"; tas[0].oninput();
+  tas[0].value = "ab"; tas[0].oninput();
+  tas[1].value = "x"; tas[1].oninput();
+  assert.deepEqual(ops, [], "pas de mesure synchrone à la frappe");
+
+  app.paint();
+  assert.deepEqual(ops, [
+    "auto:" + ids[0], "auto:" + ids[1],
+    "read:" + ids[0], "read:" + ids[1],
+    `set:${ids[0]}=64px`, `set:${ids[1]}=104px`,
+  ]);
+
+  // Si un nouveau rendu remplace #view avant l'image, les anciens champs détachés sont ignorés
+  ops.length = 0;
+  tas[0].value = "abc"; tas[0].oninput();
+  app.render();
+  assert.equal(tas[0].isConnected, false);
+  ops.length = 0;
+  app.paint();
+  assert.deepEqual(ops, [], "aucun champ détaché n'est mesuré ou modifié");
+});
+
