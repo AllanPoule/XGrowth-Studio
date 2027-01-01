@@ -18,6 +18,8 @@ import (
 	"net/url"
 	"sort"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -35,6 +37,7 @@ const (
 	inboxMaxWindow     = 30 // jours
 	inboxPostsPerPass  = 3  // posts relus au plus par passage
 	inboxMaxPage       = 100
+	inboxMaxWorkers    = 4  // lectures concurrentes au plus par passage
 	inboxKeepDays      = 90 // les réponses traitées plus anciennes sont purgées
 	inboxMax           = 2000
 )
@@ -170,152 +173,263 @@ func (s *Studio) SetInboxSettings(account string, in InboxSettings) (*Account, e
 	return out, err
 }
 
+type inboxPostJob struct {
+	post   Post
+	n      int
+	ran    bool
+	charge int
+	tweets []Tweet
+	err    error
+}
+
+type inboxAccountPlan struct {
+	account      Account
+	day          string
+	batchReserve int
+	posts        []inboxPostJob
+	rf           replyFetcher
+	skip         bool
+	failed       atomic.Bool
+	result       InboxResult
+}
+
+type inboxFetchJob struct {
+	planIdx int
+	postIdx int
+}
+
 // SyncInbox récupère les réponses reçues sur les posts publiés des comptes X
 // dont la boîte est activée. account vide = tous ; force ignore la fréquence
 // (jamais le plafond). Appelée par TickAI et jamais par TickPublish.
+//
+// Le passage se déroule en trois phases :
+//  1. une transaction Store.Update unique marque les brouillons publiés comme
+//     répondus, date les comptes dus et réserve en lot leur budget de lectures ;
+//  2. hors verrou Store, un pool borné de workers lit les réponses en parallèle ;
+//  3. une transaction Store.Update unique enregistre les réponses, met à jour
+//     PostAt, rend le budget non consommé, journalise et purge les anciennes.
 func (s *Studio) SyncInbox(ctx context.Context, account string, force bool) []InboxResult {
-	d := s.store.Snapshot()
-	var res []InboxResult
-	for _, a := range d.Accounts {
-		if account != "" && !strings.EqualFold(a.Name, account) {
-			continue
-		}
-		if isLinkedIn(a) || !a.Inbox.Enabled {
-			continue
-		}
-		s.markInboxAnswered(a.Name)
-		if r, ran := s.syncInboxAccount(ctx, d, a, force); ran {
-			res = append(res, r)
-		}
-	}
-	s.pruneInbox()
-	return res
-}
-
-func (s *Studio) syncInboxAccount(ctx context.Context, d *Data, a *Account, force bool) (InboxResult, bool) {
-	r := InboxResult{Account: a.Name}
 	now := s.now()
-	day := now.In(location(a)).Format("2006-01-02")
-	st := d.InboxState[a.Name]
-	if st != nil && !force && !st.LastAt.IsZero() && now.Sub(st.LastAt) < a.Inbox.every() {
-		return r, false
-	}
-	limit := a.Inbox.cap()
-	// le passage est daté AVANT toute lecture : un échec ne relance pas en boucle
-	name := a.Name
+	nowUTC := now.UTC()
+
+	// Phase 1 : pré-traitement et réservation atomique du budget en lot.
+	var plans []*inboxAccountPlan
 	_ = s.store.Update(func(d *Data) error {
-		x := d.inboxState(name)
-		x.LastAt = now.UTC()
-		if x.Day != day {
-			x.Day, x.Read = day, 0
-		}
-		return nil
-	})
-	be, err := s.backendFor(a)
-	if err != nil {
-		r.Error = err.Error()
-		return r, true
-	}
-	rf, ok := be.(replyFetcher)
-	if !ok {
-		r.Error = fmt.Sprintf("le backend %s ne permet pas de lire les réponses reçues", be.Name())
-		return r, true
-	}
-	// posts à suivre : publiés dans la fenêtre, les moins récemment relus d'abord
-	var posts []*Post
-	for _, p := range d.Posts {
-		if p.Account != a.Name || p.Status != StatusPublished || p.TweetID == "" || strings.HasPrefix(p.TweetID, "dry-") || p.PublishedAt == nil {
-			continue
-		}
-		if now.Sub(*p.PublishedAt) > a.Inbox.window() {
-			continue
-		}
-		posts = append(posts, p)
-	}
-	var last map[string]time.Time
-	if st != nil {
-		last = st.PostAt
-	}
-	sort.SliceStable(posts, func(i, j int) bool {
-		li, lj := last[posts[i].ID], last[posts[j].ID]
-		if !li.Equal(lj) {
-			return li.Before(lj)
-		}
-		return posts[i].PublishedAt.After(*posts[j].PublishedAt)
-	})
-	me := normHandle(a.Handle)
-	for _, p := range posts {
-		if r.Posts >= inboxPostsPerPass {
-			break
-		}
-		// réservation atomique du budget AVANT l'appel : deux passages
-		// concurrents ne peuvent pas lire deux fois le même reste.
-		n, capped := 0, false
-		_ = s.store.Update(func(d *Data) error {
-			x := d.inboxState(name)
+		for _, a := range d.Accounts {
+			if account != "" && !strings.EqualFold(a.Name, account) {
+				continue
+			}
+			if isLinkedIn(a) || !a.Inbox.Enabled {
+				continue
+			}
+			markInboxAnsweredData(d, a.Name, nowUTC)
+
+			st := d.InboxState[a.Name]
+			if st != nil && !force && !st.LastAt.IsZero() && now.Sub(st.LastAt) < a.Inbox.every() {
+				continue
+			}
+
+			day := now.In(location(a)).Format("2006-01-02")
+			limit := a.Inbox.cap()
+			// le passage est daté AVANT toute lecture : un échec ne relance pas en boucle
+			x := d.inboxState(a.Name)
+			x.LastAt = nowUTC
 			if x.Day != day {
 				x.Day, x.Read = day, 0
 			}
-			remaining := limit - x.Read
-			if remaining < inboxMinCap {
-				capped = true
-				return nil
+
+			plan := &inboxAccountPlan{
+				account: *a,
+				day:     day,
+				result:  InboxResult{Account: a.Name},
 			}
-			n = remaining
-			if n > inboxMaxPage {
-				n = inboxMaxPage
+
+			// posts à suivre : publiés dans la fenêtre, les moins récemment relus d'abord
+			var posts []*Post
+			for _, p := range d.Posts {
+				if p.Account != a.Name || p.Status != StatusPublished || p.TweetID == "" || strings.HasPrefix(p.TweetID, "dry-") || p.PublishedAt == nil {
+					continue
+				}
+				if now.Sub(*p.PublishedAt) > a.Inbox.window() {
+					continue
+				}
+				posts = append(posts, p)
 			}
-			x.Read += n
-			return nil
-		})
-		if capped {
-			r.Capped = true
-			break
+			last := x.PostAt
+			sort.SliceStable(posts, func(i, j int) bool {
+				li, lj := last[posts[i].ID], last[posts[j].ID]
+				if !li.Equal(lj) {
+					return li.Before(lj)
+				}
+				return posts[i].PublishedAt.After(*posts[j].PublishedAt)
+			})
+			if len(posts) > inboxPostsPerPass {
+				posts = posts[:inboxPostsPerPass]
+			}
+
+			if len(posts) > 0 {
+				// réservation atomique du budget AVANT l'appel : deux passages
+				// concurrents ne peuvent pas lire deux fois le même reste.
+				remaining := limit - x.Read
+				if remaining < inboxMinCap {
+					plan.result.Capped = true
+				} else {
+					m := len(posts)
+					if maxPosts := remaining / inboxMinCap; maxPosts < m {
+						m = maxPosts
+					}
+					batchReserve := m * inboxMaxPage
+					if remaining < batchReserve {
+						batchReserve = remaining
+					}
+					x.Read += batchReserve
+					plan.batchReserve = batchReserve
+					base, rem := batchReserve/m, batchReserve%m
+					plan.posts = make([]inboxPostJob, m)
+					for i := 0; i < m; i++ {
+						n := base
+						if i < rem {
+							n++
+						}
+						plan.posts[i] = inboxPostJob{post: *posts[i], n: n}
+					}
+				}
+			}
+
+			plans = append(plans, plan)
 		}
-		pid := p.ID
-		ts, err := rf.Replies(ctx, p.TweetID, n)
-		r.Posts++
-		// agentx ne sait pas limiter la page : on ne garde (et ne compte) que n
-		if len(ts) > n {
-			ts = ts[:n]
+		if len(plans) == 0 {
+			pruneInboxData(d, now)
 		}
-		// chaque appel coûte au moins une lecture, même vide ou en échec :
-		// un backend en panne ne vide pas le plafond d'un coup, il l'use.
-		charge := len(ts)
-		if charge < 1 {
-			charge = 1
-		}
-		r.Read += charge
+		return nil
+	})
+	if len(plans) == 0 {
+		return nil
+	}
+
+	// Phase 2 : résolution des backends et lectures concurrentes bornées (hors verrou Store).
+	maxPosts := 0
+	for _, plan := range plans {
+		be, err := s.backendFor(&plan.account)
 		if err != nil {
-			r.Error = err.Error()
+			plan.result.Error = err.Error()
+			plan.skip = true
+			continue
 		}
-		added := 0
-		_ = s.store.Update(func(d *Data) error {
-			x := d.inboxState(name)
-			if x.PostAt == nil {
-				x.PostAt = map[string]time.Time{}
-			}
-			x.PostAt[pid] = now.UTC()
-			if x.Day == day && n > charge {
-				x.Read -= n - charge // rend la part réservée non consommée
-			}
-			if err == nil {
-				added = d.addInbox(a, p, ts, me, now.UTC())
-			}
-			return nil
-		})
-		r.New += added
-		if err != nil {
-			break // on n'insiste pas sur un backend en échec
+		rf, ok := be.(replyFetcher)
+		if !ok {
+			plan.result.Error = fmt.Sprintf("le backend %s ne permet pas de lire les réponses reçues", be.Name())
+			plan.skip = true
+			continue
+		}
+		plan.rf = rf
+		if len(plan.posts) > maxPosts {
+			maxPosts = len(plan.posts)
 		}
 	}
-	if r.New > 0 {
-		_ = s.store.Update(func(d *Data) error {
-			d.AddLog("info", "boîte de réception @%s : %d nouvelle(s) réponse(s)", a.Handle, r.New)
-			return nil
-		})
+
+	var jobs []inboxFetchJob
+	for postIdx := 0; postIdx < maxPosts; postIdx++ {
+		for planIdx, plan := range plans {
+			if plan.skip || postIdx >= len(plan.posts) {
+				continue
+			}
+			jobs = append(jobs, inboxFetchJob{planIdx: planIdx, postIdx: postIdx})
+		}
 	}
-	return r, true
+
+	if len(jobs) > 0 {
+		workers := inboxMaxWorkers
+		if len(jobs) < workers {
+			workers = len(jobs)
+		}
+		jobCh := make(chan inboxFetchJob, len(jobs))
+		for _, job := range jobs {
+			jobCh <- job
+		}
+		close(jobCh)
+
+		var wg sync.WaitGroup
+		for range workers {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for job := range jobCh {
+					plan := plans[job.planIdx]
+					if plan.failed.Load() || ctx.Err() != nil {
+						continue
+					}
+					pj := &plan.posts[job.postIdx]
+					ts, err := plan.rf.Replies(ctx, pj.post.TweetID, pj.n)
+					// agentx ne sait pas limiter la page : on ne garde (et ne compte) que n
+					if len(ts) > pj.n {
+						ts = ts[:pj.n]
+					}
+					// chaque appel coûte au moins une lecture, même vide ou en échec :
+					// un backend en panne ne vide pas le plafond d'un coup, il l'use.
+					charge := len(ts)
+					if charge < 1 {
+						charge = 1
+					}
+					pj.ran = true
+					pj.charge = charge
+					pj.tweets = ts
+					pj.err = err
+					if err != nil {
+						plan.failed.Store(true)
+					}
+				}
+			}()
+		}
+		wg.Wait()
+	}
+
+	// Phase 3 : validation unique, remboursement du budget non consommé, journal et purge.
+	_ = s.store.Update(func(d *Data) error {
+		for _, plan := range plans {
+			x := d.inboxState(plan.account.Name)
+			totalCharged := 0
+			added := 0
+			me := normHandle(plan.account.Handle)
+			for i := range plan.posts {
+				pj := &plan.posts[i]
+				if !pj.ran {
+					continue
+				}
+				plan.result.Posts++
+				plan.result.Read += pj.charge
+				totalCharged += pj.charge
+				if pj.err != nil && plan.result.Error == "" {
+					plan.result.Error = pj.err.Error()
+				}
+				if x.PostAt == nil {
+					x.PostAt = map[string]time.Time{}
+				}
+				x.PostAt[pj.post.ID] = nowUTC
+				if pj.err == nil {
+					added += d.addInbox(&plan.account, &pj.post, pj.tweets, me, nowUTC)
+				}
+			}
+			if x.Day == plan.day && plan.batchReserve > totalCharged {
+				x.Read -= plan.batchReserve - totalCharged // rend la part réservée non consommée
+				if x.Read < 0 {
+					x.Read = 0
+				}
+			}
+			plan.result.New = added
+			if added > 0 {
+				d.AddLog("info", "boîte de réception @%s : %d nouvelle(s) réponse(s)", plan.account.Handle, added)
+			}
+		}
+		pruneInboxData(d, now)
+		return nil
+	})
+
+	res := make([]InboxResult, len(plans))
+	for i, plan := range plans {
+		res[i] = plan.result
+	}
+	return res
 }
 
 func (d *Data) inboxState(name string) *InboxState {
@@ -357,42 +471,36 @@ func (d *Data) addInbox(a *Account, p *Post, ts []Tweet, me string, now time.Tim
 	return n
 }
 
-// markInboxAnswered : une réponse dont le brouillon a été publié (par l'action
+// markInboxAnsweredData : une réponse dont le brouillon a été publié (par l'action
 // habituelle de l'utilisateur) passe à « Répondu ».
-func (s *Studio) markInboxAnswered(account string) {
-	_ = s.store.Update(func(d *Data) error {
-		for _, e := range d.Inbox {
-			if e.Account != account || e.Status != InboxTodo || e.DraftPostID == "" {
-				continue
-			}
-			if p := d.Post(e.DraftPostID); p != nil && p.Status == StatusPublished {
-				e.Status, e.UpdatedAt = InboxAnswered, s.now().UTC()
-			}
+func markInboxAnsweredData(d *Data, account string, now time.Time) {
+	for _, e := range d.Inbox {
+		if e.Account != account || e.Status != InboxTodo || e.DraftPostID == "" {
+			continue
 		}
-		return nil
-	})
+		if p := d.Post(e.DraftPostID); p != nil && p.Status == StatusPublished {
+			e.Status, e.UpdatedAt = InboxAnswered, now
+		}
+	}
 }
 
-// pruneInbox purge les réponses traitées anciennes et borne la liste.
-func (s *Studio) pruneInbox() {
-	_ = s.store.Update(func(d *Data) error {
-		if len(d.Inbox) == 0 {
-			return nil
+// pruneInboxData purge les réponses traitées anciennes et borne la liste.
+func pruneInboxData(d *Data, now time.Time) {
+	if len(d.Inbox) == 0 {
+		return
+	}
+	cut := now.Add(-inboxKeepDays * 24 * time.Hour)
+	kept := d.Inbox[:0]
+	for _, e := range d.Inbox {
+		if e.Status != InboxTodo && e.UpdatedAt.Before(cut) {
+			continue
 		}
-		cut := s.now().Add(-inboxKeepDays * 24 * time.Hour)
-		kept := d.Inbox[:0]
-		for _, e := range d.Inbox {
-			if e.Status != InboxTodo && e.UpdatedAt.Before(cut) {
-				continue
-			}
-			kept = append(kept, e)
-		}
-		if len(kept) > inboxMax {
-			kept = kept[len(kept)-inboxMax:]
-		}
-		d.Inbox = kept
-		return nil
-	})
+		kept = append(kept, e)
+	}
+	if len(kept) > inboxMax {
+		kept = kept[len(kept)-inboxMax:]
+	}
+	d.Inbox = kept
 }
 
 // SetInboxStatus : « À traiter », « Répondu » ou « Ignoré », par décision de l'utilisateur.
