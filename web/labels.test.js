@@ -51,9 +51,9 @@ test("boutons icône ✕ : nom accessible présent y compris sur ob-unwatch (KIN
 
 test("tableaux de données : en-têtes <thead>/<th> sur Règles apprises et Journal, et <th> sur chaque <table> (KIN-1168)", () => {
   const s = fs.readFileSync("web/app.js", "utf8");
-  const rulesThead = s.match(/<thead><tr><th>Portée<\/th><th>Règle<\/th><th>Actions<\/th><\/tr><\/thead><tbody>/g) || [];
+  const rulesThead = s.match(/<thead><tr><th scope="col">Portée<\/th><th scope="col">Règle<\/th><th scope="col">Actions<\/th><\/tr><\/thead><tbody>/g) || [];
   assert.equal(rulesThead.length, 2);
-  assert.match(s, /<thead><tr><th>Date<\/th><th>Niveau<\/th><th>Message<\/th><\/tr><\/thead><tbody>/);
+  assert.match(s, /<thead><tr><th scope="col">Date<\/th><th scope="col">Niveau<\/th><th scope="col">Message<\/th><\/tr><\/thead><tbody>/);
   const tablesWithoutTh = [...s.matchAll(/<table\b[^>]*>([\s\S]*?)<\/table>/g)].filter(m => !/<th\b/.test(m[1]));
   assert.deepEqual(tablesWithoutTh, []);
 });

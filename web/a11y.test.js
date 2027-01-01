@@ -699,3 +699,193 @@ test("Performances, tableau Historique : le lien d'un post n'est souligné qu'au
   assert.match(app.getEl("#statbody").innerHTML, /<td><a class="post-link" href="https:\/\/x\.com\/alice\/status\/1"[^>]*>Un post<\/a><\/td>/);
   assert.match(fs.readFileSync(path.join(__dirname, "app.css"), "utf8"), /\.post-link:hover,\.post-link:focus-visible\{text-decoration:underline\}/);
 });
+
+test("vPublished() utilise role=\"status\" au chargement et role=\"alert\" sans doublon sur erreur (WCAG 4.1.3)", async () => {
+  const settle = () => new Promise(r => setImmediate(r));
+  const queue = [];
+  const app = loadStudio({
+    hash: "#/published",
+    names: ["vPublished"],
+    api: () => new Promise((ok, ko) => queue.push({ ok, ko })),
+  });
+  app.setState({ accounts: [{ name: "acc", handle: "alice" }], posts: [], settings: {} });
+  const root = app.document.querySelector("#root");
+  root.innerHTML = '<div id="view"></div>';
+  const view = root.querySelector("#view");
+
+  // 1. Chargement initial : role="status" sur le paragraphe, jamais sur #statbody
+  app.vPublished(view);
+  const statbody = () => app.document.querySelector("#statbody");
+  assert.equal(statbody().getAttribute("role"), null, "#statbody ne porte pas role=\"status\"");
+  const loading = statbody().querySelector('p[role="status"]');
+  assert.ok(loading, "placeholder de chargement avec role=\"status\" attendu");
+  assert.equal(loading.textContent, "Chargement…");
+  assert.equal(app.document.querySelector("#sr-status").textContent, "", "vPublished n'appelle pas announce()");
+
+  // 2. Erreur sans données en cache : role="alert" et message échappé
+  queue.shift().ko(new Error('panne <img src=x>'));
+  await settle();
+  const errEmpty = statbody().querySelectorAll(':scope > [role="alert"]');
+  assert.equal(errEmpty.length, 1);
+  assert.equal(errEmpty[0].textContent, "Statistiques indisponibles : panne <img src=x>");
+  assert.equal(statbody().querySelectorAll("img").length, 0);
+  assert.equal(app.document.querySelector("#sr-status").textContent, "");
+
+  // 3. Réussite puis erreur avec données en cache : conserve les chiffres et remplace tout alert préalable
+  const okStats = {
+    totals: { posts: 1, measured: 1, views: 100, viewsPosts: 1, likes: 5, retweets: 1, replies: 0 },
+    lastMeasure: "2026-01-05T12:00:00Z",
+    note: "ok",
+    compare: { kind: [], length: [], media: [], origin: [] },
+    followers: [],
+    posts: [{ id: "p1", text: "Post 1", publishedAt: "2026-01-04T10:00:00Z", measured: true, views: 100, likes: 5, retweets: 1, engagementPct: 6 }],
+  };
+  app.vPublished(view);
+  queue.shift().ok(okStats);
+  await settle();
+  assert.ok(statbody().querySelector("table"), "les statistiques sont rendues");
+
+  app.vPublished(view);
+  // Simule un ancien bandeau d'alerte déjà présent avant l'arrivée de l'erreur suivante
+  statbody().insertAdjacentHTML("afterbegin", '<p class="muted" role="alert">Ancienne erreur</p>');
+  queue.shift().ko(new Error("coupure"));
+  await settle();
+  const alerts = statbody().querySelectorAll(':scope > [role="alert"]');
+  assert.equal(alerts.length, 1, "aucun bandeau role=\"alert\" dupliqué");
+  assert.equal(alerts[0].textContent, "Statistiques non mises à jour : coupure");
+  assert.ok(statbody().querySelector("table"), "les chiffres déjà affichés restent visibles");
+});
+
+test("sourcesBox, vReddit et loadSources() pré-montent des zones live frères status et alert (WCAG 4.1.3)", async () => {
+  let response = {
+    accounts: {
+      acc: {
+        changelogAt: "2026-01-05T10:00:00Z",
+        starsAt: "2026-01-05T10:05:00Z",
+        redditAt: "2026-01-05T10:10:00Z",
+        newsCount: 2,
+        lastError: "erreur <script>x</script>",
+        redditError: "timeout Arctic Shift",
+      },
+    },
+    defaults: {},
+  };
+  let failApi = false;
+  const app = loadStudio({
+    hash: "#/reddit",
+    names: ["vReddit", "loadSources"],
+    api: url => {
+      if (url === "/api/sources") {
+        if (failApi) throw new Error("réseau");
+        return response;
+      }
+      return new Promise(() => {});
+    },
+  });
+  app.setState({
+    accounts: [{ name: "acc", handle: "alice", displayName: "Alice", sources: { reddit: { subs: ["vibecoding"] } } }],
+    posts: [], items: [], learnings: [], rules: [], log: [], calendar: [],
+    settings: { onboarded: true },
+  });
+  const root = app.document.querySelector("#root");
+  root.innerHTML = '<div id="view"></div>';
+  app.vReddit(root.querySelector("#view"));
+
+  // vReddit rend à la fois son propre [data-src-status] et celui de sourcesBox()
+  const boxes = root.querySelectorAll('[data-src-status="acc"]');
+  assert.equal(boxes.length, 2, "vReddit et sourcesBox rendent chacun [data-src-status]");
+  const mounted = boxes.map(box => {
+    const info = box.querySelector("[data-src-info]");
+    const err = box.querySelector("[data-src-err]");
+    assert.ok(info, "[data-src-info] pré-monté attendu");
+    assert.ok(err, "[data-src-err] pré-monté attendu");
+    assert.equal(info.getAttribute("role"), "status");
+    assert.equal(err.getAttribute("role"), "alert");
+    assert.ok(err.classList.contains("txt-bad"));
+    assert.equal(info.parentElement, box, "[data-src-info] est enfant direct de [data-src-status]");
+    assert.equal(err.parentElement, box, "[data-src-err] est enfant direct de [data-src-status]");
+    assert.equal(info.contains(err), false, "role=\"alert\" ne doit pas être imbriqué dans role=\"status\"");
+    assert.equal(err.contains(info), false);
+    assert.equal(info.textContent, "");
+    assert.equal(err.textContent, "");
+    return { box, info, err };
+  });
+
+  await app.loadSources();
+  for (const { box, info, err } of mounted) {
+    assert.equal(box.querySelector("[data-src-info]"), info, "le nœud status reste monté en place");
+    assert.equal(box.querySelector("[data-src-err]"), err, "le nœud alert reste monté en place");
+    assert.match(info.textContent, /changelog relevé.*étoiles relevées.*Reddit relevé.*2 actualité\(s\) aujourd'hui/);
+    assert.doesNotMatch(info.textContent, /erreur|timeout/);
+    assert.equal(err.textContent, " erreur <script>x</script> · Reddit : timeout Arctic Shift");
+    assert.equal(box.querySelectorAll("script").length, 0, "les erreurs sont échappées");
+  }
+
+  // Un relevé ultérieur sans erreur vide le bandeau d'alerte
+  response = { accounts: { acc: { changelogAt: "2026-01-05T11:00:00Z" } }, defaults: {} };
+  await app.loadSources();
+  for (const { info, err } of mounted) {
+    assert.match(info.textContent, /changelog relevé/);
+    assert.equal(err.textContent, "");
+  }
+
+  // Un échec de /api/sources reste silencieux
+  failApi = true;
+  await app.loadSources();
+  for (const { err } of mounted) assert.equal(err.textContent, "");
+});
+
+test("vComments() utilise <h2 class=\"h-sub mt-18\"> pour « Écartés par l'IA » sans sauter de niveau (WCAG 1.3.1)", () => {
+  const app = loadStudio({ hash: "#/comments", names: ["vComments", "store"] });
+  app.store.set("cf", "out");
+  app.setState({
+    accounts: [{ name: "acc", handle: "alice" }],
+    campaigns: [{ id: "c1", name: "Campagne 1", account: "acc", active: true, repliesPerDay: 3, searchesPerDay: 5 }],
+    campaignStats: {},
+    candidates: [{ id: "cand1", campaignId: "c1", status: "dismissed", author: "bob", text: "Un post", reason: "hors sujet", score: 1 }],
+    posts: [], items: [], learnings: [], rules: [], log: [], calendar: [],
+    settings: {},
+  });
+  const root = app.document.querySelector("#root");
+  root.innerHTML = '<div id="view"></div>';
+  app.vComments(root.querySelector("#view"));
+
+  const headings = root.querySelectorAll("h1, h2, h3, h4, h5, h6");
+  assert.equal(headings[0].tagName, "H1");
+  assert.equal(headings[0].textContent, "Commentaires");
+  assert.equal(headings[1].tagName, "H2", "le premier sous-titre après h1 doit être un h2");
+  assert.equal(headings[1].textContent, "Écartés par l'IA");
+  assert.ok(headings[1].classList.contains("h-sub"));
+  assert.ok(headings[1].classList.contains("mt-18"));
+  assert.equal(computed(headings[1], "font-size"), "15px");
+  assert.equal(computed(headings[1], "margin-top"), "18px");
+  assert.equal(computed(headings[1], "font-weight"), "740");
+});
+
+test("vSettings() et rulesBlock() posent scope=\"col\" sur tous les <th> des trois tableaux (WCAG 1.3.1)", () => {
+  const app = loadStudio({ hash: "#/settings", names: ["vSettings"] });
+  app.setState({
+    accounts: [{ name: "acc", handle: "alice" }],
+    posts: [], items: [], learnings: [],
+    rules: [
+      { id: "r1", account: "acc", status: "accepted", text: "Rester concret" },
+      { id: "r2", account: "acc", status: "refused", text: "Règle refusée" },
+    ],
+    rulesReview: { due: [], duplicates: [], contradictions: [] },
+    log: [{ at: "2026-01-05T10:00:00Z", level: "info", message: "Démarrage" }],
+    calendar: [],
+    settings: { onboarded: true },
+    ai: { provider: "claude-code" },
+  }, [{ id: "claude-code", name: "Claude Code", kind: "cli", available: true }]);
+  const root = app.document.querySelector("#root");
+  root.innerHTML = '<div id="view"></div>';
+  app.vSettings(root.querySelector("#view"));
+
+  const tables = root.querySelectorAll("table");
+  assert.equal(tables.length, 3, "les 3 tableaux des réglages (règles actives, refusées/retirées, journal) sont rendus");
+  const ths = root.querySelectorAll("table th");
+  assert.equal(ths.length, 9);
+  for (const th of ths) {
+    assert.equal(th.getAttribute("scope"), "col", `scope="col" manquant sur <th>${th.textContent}</th>`);
+  }
+});
