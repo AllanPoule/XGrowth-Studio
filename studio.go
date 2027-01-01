@@ -13,6 +13,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 	"unicode/utf8"
@@ -422,6 +423,22 @@ func (s *Studio) GenerateDrafts(ctx context.Context, account, brief, itemID stri
 	if err != nil {
 		return nil, err
 	}
+	posts, err := s.buildDraftPosts(a, it, outs)
+	if err != nil {
+		return nil, err
+	}
+	return posts, s.store.Update(func(d *Data) error {
+		d.Posts = append(d.Posts, posts...)
+		if it != nil {
+			if x := d.Item(it.ID); x != nil {
+				x.Status = ItemDrafted
+			}
+		}
+		return nil
+	})
+}
+
+func (s *Studio) buildDraftPosts(a *Account, it *Item, outs []DraftOut) ([]*Post, error) {
 	var posts []*Post
 	for _, o := range outs {
 		if strings.TrimSpace(o.Text) == "" {
@@ -437,15 +454,7 @@ func (s *Studio) GenerateDrafts(ctx context.Context, account, brief, itemID stri
 	if len(posts) == 0 {
 		return nil, errAIEmpty // le contenu reste tel quel
 	}
-	return posts, s.store.Update(func(d *Data) error {
-		d.Posts = append(d.Posts, posts...)
-		if it != nil {
-			if x := d.Item(it.ID); x != nil {
-				x.Status = ItemDrafted
-			}
-		}
-		return nil
-	})
+	return posts, nil
 }
 
 // DraftReply récupère un post X et fait rédiger une réponse (ou une citation).
@@ -1543,33 +1552,8 @@ func (s *Studio) TriagePending(ctx context.Context, account string, onlyAuto, dr
 				return nil
 			})
 			r.Kept += len(kept)
-			if draft || a.AutoDraft {
-				for _, id := range kept {
-					// l'IA est tombée après le tri : pas un appel de plus par contenu
-					if draftFails >= maxDraftFails {
-						undrafted++
-						continue
-					}
-					_, err := s.GenerateDrafts(ctx, a.Name, "", id, 1, "")
-					if err == nil {
-						r.Drafted++
-						draftFails = 0
-					} else {
-						undrafted, draftErr = undrafted+1, err
-						draftFails++
-					}
-					if !onlyAuto {
-						continue
-					}
-					if err == nil {
-						s.aiLog("info", "brouillon IA de @%s rédigé après le tri", a.Handle)
-					} else {
-						s.aiLog("error", "brouillon IA de @%s après le tri : échec (%s)", a.Handle, aiFailureKind(err))
-						if draftFails == maxDraftFails {
-							s.aiLog("warn", "brouillons IA de @%s : rédaction arrêtée après %d échecs d'affilée, les contenus restants sont à rédiger à la main", a.Handle, maxDraftFails)
-						}
-					}
-				}
+			if (draft || a.AutoDraft) && len(kept) > 0 {
+				s.autoDraftKeptBatch(ctx, a, kept, onlyAuto, &r, &undrafted, &draftErr, &draftFails)
 			}
 			if len(answered) == 0 {
 				break // rien d'exploitable : la file attend
@@ -1582,6 +1566,129 @@ func (s *Studio) TriagePending(ctx context.Context, account string, onlyAuto, dr
 		res = append(res, r)
 	}
 	return res
+}
+
+type draftAuditLog struct {
+	level string
+	msg   string
+}
+
+type waveDraftResult struct {
+	it   *Item
+	outs []DraftOut
+	err  error
+}
+
+// autoDraftKeptBatch rédige les brouillons d'un lot trié par vagues bornées à
+// aiMaxConcurrent, puis enregistre brouillons, statuts et journal en une seule
+// écriture du store.
+func (s *Studio) autoDraftKeptBatch(ctx context.Context, a *Account, kept []string, onlyAuto bool, r *TriageResult, undrafted *int, draftErr *error, draftFails *int) {
+	if *draftFails >= maxDraftFails {
+		*undrafted += len(kept)
+		return
+	}
+	snap := s.store.Snapshot()
+	snapAcc := snap.Account(a.Name)
+	var ai AI
+	if snapAcc != nil {
+		ai = s.aiFor(snapAcc)
+	}
+	var (
+		batchPosts []*Post
+		draftedIDs []string
+		batchLogs  []draftAuditLog
+	)
+	for i := 0; i < len(kept); {
+		if *draftFails >= maxDraftFails {
+			*undrafted += len(kept) - i
+			break
+		}
+		budget := maxDraftFails - *draftFails
+		waveLen := min(aiMaxConcurrent, budget, len(kept)-i)
+		waveIDs := kept[i : i+waveLen]
+		results := make([]waveDraftResult, waveLen)
+		waveNow := s.now()
+
+		var wg sync.WaitGroup
+		for j, id := range waveIDs {
+			wg.Add(1)
+			go func(idx int, itemID string) {
+				defer wg.Done()
+				if snapAcc == nil {
+					results[idx].err = fmt.Errorf("compte %q inconnu", a.Name)
+					return
+				}
+				it := snap.Item(itemID)
+				if it == nil {
+					results[idx].err = fmt.Errorf("contenu %q inconnu", itemID)
+					return
+				}
+				results[idx].it = it
+				outs, err := GenerateDrafts(ctx, ai, snapAcc, snap, DraftRequest{Item: it, N: 1, Now: waveNow})
+				results[idx].outs = outs
+				results[idx].err = err
+			}(j, id)
+		}
+		wg.Wait()
+
+		for j := 0; j < waveLen; j++ {
+			res := results[j]
+			var (
+				posts []*Post
+				err   = res.err
+			)
+			if err == nil {
+				posts, err = s.buildDraftPosts(snapAcc, res.it, res.outs)
+			}
+			if err == nil {
+				r.Drafted++
+				*draftFails = 0
+				batchPosts = append(batchPosts, posts...)
+				snap.Posts = append(snap.Posts, posts...)
+				draftedIDs = append(draftedIDs, res.it.ID)
+			} else {
+				*undrafted++
+				*draftErr = err
+				*draftFails++
+			}
+			if !onlyAuto {
+				continue
+			}
+			if err == nil {
+				batchLogs = append(batchLogs, draftAuditLog{
+					level: "info",
+					msg:   fmt.Sprintf("brouillon IA de @%s rédigé après le tri", a.Handle),
+				})
+			} else {
+				batchLogs = append(batchLogs, draftAuditLog{
+					level: "error",
+					msg:   fmt.Sprintf("brouillon IA de @%s après le tri : échec (%s)", a.Handle, aiFailureKind(err)),
+				})
+				if *draftFails == maxDraftFails {
+					batchLogs = append(batchLogs, draftAuditLog{
+						level: "warn",
+						msg:   fmt.Sprintf("brouillons IA de @%s : rédaction arrêtée après %d échecs d'affilée, les contenus restants sont à rédiger à la main", a.Handle, maxDraftFails),
+					})
+				}
+			}
+		}
+		i += waveLen
+	}
+	if len(batchPosts) == 0 && len(draftedIDs) == 0 && len(batchLogs) == 0 {
+		return
+	}
+	_ = s.store.Update(func(d *Data) error {
+		d.Posts = append(d.Posts, batchPosts...)
+		for _, id := range draftedIDs {
+			if x := d.Item(id); x != nil {
+				x.Status = ItemDrafted
+			}
+		}
+		for _, l := range batchLogs {
+			d.AddLog(l.level, "%s", l.msg)
+		}
+		return nil
+	})
 }
 
 // ---------------------------------------------------------------- statistiques

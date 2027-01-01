@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -95,17 +96,17 @@ func TestNoDraftBurstWhenTheAIFallsAfterTriage(t *testing.T) {
 				ids = append(ids, fmt.Sprintf("agent%02d", i)) // suggérés par l'IA factice
 			}
 			e.pending(t, ids...)
-			drafts := 0
+			var drafts atomic.Int32
 			e.ai.fail = func(user string) error {
 				if strings.HasPrefix(user, "Trie ces contenus") {
 					return nil
 				}
-				drafts++
+				drafts.Add(1)
 				return errDown
 			}
 			r := e.st.TriagePending(context.Background(), "main", onlyAuto, true)
-			if drafts != maxDraftFails || len(r) != 1 || r[0].Triaged != 30 {
-				t.Fatalf("%d rédactions tentées, %+v", drafts, r)
+			if drafts.Load() != maxDraftFails || len(r) != 1 || r[0].Triaged != 30 {
+				t.Fatalf("%d rédactions tentées, %+v", drafts.Load(), r)
 			}
 			if !onlyAuto && !strings.Contains(r[0].Error, "30 brouillon(s) non rédigé(s)") {
 				t.Fatalf("bilan : %q", r[0].Error)
@@ -121,18 +122,19 @@ func TestNoDraftBurstWhenTheAIFallsAfterTriage(t *testing.T) {
 func TestOneFailingDraftDoesNotStopTheOthers(t *testing.T) {
 	e := newEnv(t)
 	e.pending(t, "agent1", "agent2", "agent3", "agent4")
-	drafts := 0
+	var drafts atomic.Int32
 	e.ai.fail = func(user string) error {
 		if strings.HasPrefix(user, "Trie ces contenus") {
 			return nil
 		}
-		// deux échecs, jamais d'affilée
-		if drafts++; drafts == 1 || drafts == 3 {
+		drafts.Add(1)
+		// deux échecs, jamais d'affilée (agent1 puis agent3)
+		if strings.Contains(user, "Contenu agent1") || strings.Contains(user, "Contenu agent3") {
 			return answered(errDown)
 		}
 		return nil
 	}
-	if r := e.st.TriagePending(context.Background(), "main", true, true); drafts != 4 || r[0].Drafted != 2 {
-		t.Fatalf("%d rédactions, %+v", drafts, r)
+	if r := e.st.TriagePending(context.Background(), "main", true, true); drafts.Load() != 4 || r[0].Drafted != 2 {
+		t.Fatalf("%d rédactions, %+v", drafts.Load(), r)
 	}
 }
